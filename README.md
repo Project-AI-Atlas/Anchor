@@ -3,14 +3,14 @@
 Zero-Data Progressive Web App hosted on GitHub Pages at:
 `https://project-ai-atlas.github.io/Anchor/`
 
-All confidential master pricing, engineering playbooks, and customer deals reside exclusively in a restricted Google Drive vault enforced by Google OAuth (Testing Mode) and Drive ACLs.
-
-## Milestone 1 Setup (Browser-Only)
-1. Upload all files from `anchor-m1-repo.zip` to the `main` branch of `Project-AI-Atlas/Anchor`.
-2. In GitHub: **Settings → Pages → Build and deployment → Source → GitHub Actions**.
-3. Open `public/anchor-config.json` in the GitHub web editor and paste your 4 non-secret IDs:
-   - `googleClientId` (from Google Cloud OAuth Client, Origin: `https://project-ai-atlas.github.io`)
-   - `catalogFileId`
-   - `playbooksFolderId`
-   - `dealsFolderId`
-4. Commit the edit. GitHub Actions will typecheck, run Vitest tests, build, and deploy to GitHub Pages automatically.
+## Milestone 2 — Deterministic Sizing & Commercial Engines
+Includes 9 pure, unit-tested TypeScript engines under `src/engines/`:
+1. `useCaseEngine.ts` — Workload & SLA → GPU baseline, VRAM floor, storage tier flags
+2. `computeEngine.ts` — Compute SKU selection, hardware BOM, initial Facility Envelope
+3. `networkEngine.ts` — 2/4/8-rail, Rail-Only & Dragonfly topology sizing + switch/optics heat
+4. `storageEngine.ts` — Tier 0 NVMe, G3.5 KV-Cache Offload, G4 Parallel/Object GDS sizing
+5. `mdcEngine.ts` — Convergent Facility Envelope, ASHRAE wet-bulb thermal check, RDHX/In-Row/Trim Chiller & IS 1893 Seismic sizing
+6. `optimizationEngine.ts` — vLLM / SGLang / TensorRT-LLM / Dynamo throughput, TTFT/TPOT modeling, container stack & GPU downsize delta
+7. `platformServicesEngine.ts` — Sovereign vs. Multi-Tenant control plane, optimization engineering, commissioning & AMC
+8. `commercialEngine.ts` — Tier 1/2 vs. Tier 3 BOM roll-up, GST, 12-month working-capital cash-flow curve & AI Factory unit-cost floor
+9. `critiqueEngine.ts` — Deterministic red-team audit across thermal, fabric, storage, commercial & governance risks

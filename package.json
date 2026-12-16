@@ -1,6 +1,6 @@
 {
   "name": "anchor-workbench",
-  "version": "1.0.0-m1",
+  "version": "2.0.0-m2",
   "private": true,
   "type": "module",
   "scripts": {
