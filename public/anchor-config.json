@@ -1,7 +1,7 @@
 {
   "appName": "Anchor",
   "auth": {
-    "googleClientId": "REPLACE_WITH_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+    "776531731529-l6orhffbgb74ponplinc98gnk8q2cgmr.apps.googleusercontent.com": "REPLACE_WITH_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
     "scopes": [
       "openid",
       "https://www.googleapis.com/auth/userinfo.email",
@@ -10,8 +10,8 @@
     ]
   },
   "drive": {
-    "catalogFileId": "REPLACE_WITH_CATALOG_FILE_ID",
-    "playbooksFolderId": "REPLACE_WITH_PLAYBOOKS_FOLDER_ID",
-    "dealsFolderId": "REPLACE_WITH_DEALS_FOLDER_ID"
+    "1i9Xb4NxZN2A7KzsqtHaLqw5ES0vwWWZX": "REPLACE_WITH_CATALOG_FILE_ID",
+    "1SSiDROdiy830u0-yZmqNiAhmU5G7WIiw": "REPLACE_WITH_PLAYBOOKS_FOLDER_ID",
+    "1SgHFd52iokpYdadrIYniVx5AJs8-1WMM": "REPLACE_WITH_DEALS_FOLDER_ID"
   }
 }
