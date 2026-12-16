@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.*
+*.local
+# Guardrail: Never commit private catalog or customer deals to GitHub
+atlas-catalog*.json
+*.anchor.json
+*.atlas.json
