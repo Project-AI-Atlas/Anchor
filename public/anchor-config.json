@@ -1,0 +1,17 @@
+{
+  "appName": "Anchor",
+  "auth": {
+    "googleClientId": "REPLACE_WITH_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+    "scopes": [
+      "openid",
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+      "https://www.googleapis.com/auth/drive"
+    ]
+  },
+  "drive": {
+    "catalogFileId": "REPLACE_WITH_CATALOG_FILE_ID",
+    "playbooksFolderId": "REPLACE_WITH_PLAYBOOKS_FOLDER_ID",
+    "dealsFolderId": "REPLACE_WITH_DEALS_FOLDER_ID"
+  }
+}
