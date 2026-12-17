@@ -672,24 +672,31 @@ export default function App() {
   }
 
   async function handleRunBoundedOptLoop(): Promise<void> {
+    interface OptLoopState {
+      gpus: number;
+      quant: 'fp16' | 'fp8' | 'fp4';
+    }
     const loop = new BoundedLoopController(2);
-    const outcome = await loop.run({
+    const outcome = await loop.run<OptLoopState>({
       loopId: 'opt-backpressure',
       initialState: {
         gpus: deal.sizing.computeSummary?.totalGpus ?? 32,
         quant: deal.sizing.optimizationProfile.quantization,
       },
-      step: async (cur, iter) => ({
-        nextState: {
-          gpus:
-            deal.sizing.optimizationProfile.potentialDownsizedGpus ||
-            Math.max(8, Math.round(cur.gpus * 0.75)),
-          quant: iter === 1 ? 'fp8' : 'fp4',
-        },
-        converged: false,
-        summary: `Pass ${iter}: modeled ${iter === 1 ? 'FP8 + Prefix Cache' : 'FP4 + KV Offload'}`,
-        checkpointQuestion: `2-Turn Guardrail Reached: Apply ${deal.sizing.optimizationProfile.potentialDownsizedGpus} GPU downsize on "${activeBranch.label}", or branch as a parallel workbook tab?`,
-      }),
+      step: async (cur: OptLoopState, iter: number) => {
+        const nextQuant: OptLoopState['quant'] = iter === 1 ? 'fp8' : 'fp4';
+        return {
+          nextState: {
+            gpus:
+              deal.sizing.optimizationProfile.potentialDownsizedGpus ||
+              Math.max(8, Math.round(cur.gpus * 0.75)),
+            quant: nextQuant,
+          },
+          converged: false,
+          summary: `Pass ${iter}: modeled ${iter === 1 ? 'FP8 + Prefix Cache' : 'FP4 + KV Offload'}`,
+          checkpointQuestion: `2-Turn Guardrail Reached: Apply ${deal.sizing.optimizationProfile.potentialDownsizedGpus} GPU downsize on "${activeBranch.label}", or branch as a parallel workbook tab?`,
+        };
+      },
     });
     setStreamNotes((prev) => [
       `${persona.name} (Bounded Loop): ${outcome.checkpointPrompt}`,
