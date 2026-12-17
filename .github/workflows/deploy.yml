@@ -37,11 +37,17 @@ jobs:
             echo "Unpacking $z..."
             case "$z" in
               *shell*)
+                mkdir -p archive/m2-backup
                 if [ -d src ] && [ ! -d archive/m2-backup/src ]; then
-                  mkdir -p archive/m2-backup
                   cp -R src archive/m2-backup/src
                 fi
-                rm -rf src package-lock.json
+                if [ -d tests ] && [ ! -d archive/m2-backup/tests ]; then
+                  cp -R tests archive/m2-backup/tests
+                fi
+                if [ -f vitest.config.ts ] && [ ! -f archive/m2-backup/vitest.config.ts ]; then
+                  cp vitest.config.ts archive/m2-backup/vitest.config.ts
+                fi
+                rm -rf src tests vitest.config.ts package-lock.json
                 ;;
             esac
             unzip -o "$z" -d . -x ".github/*"
@@ -55,15 +61,7 @@ jobs:
             if [ -f /tmp/anchor-manifest.backup.json ]; then
               cp /tmp/anchor-manifest.backup.json public/manifest.json
             elif [ ! -f public/manifest.json ]; then
-              printf '{
-  "name": "Anchor",
-  "short_name": "Anchor",
-  "start_url": "./",
-  "display": "standalone",
-  "background_color": "#FAF8F3",
-  "theme_color": "#1C1E21"
-}
-' > public/manifest.json
+              echo '{"name":"Anchor","short_name":"Anchor","start_url":"./","display":"standalone","background_color":"#FAF8F3","theme_color":"#1C1E21"}' > public/manifest.json
             fi
             git checkout -- .github/workflows/ || true
             git config user.name "github-actions[bot]"
@@ -84,7 +82,7 @@ jobs:
         run: npm install
 
       - name: Run Gate Unit Tests
-        run: npm test --if-present
+        run: npx vitest run src
 
       - name: Build Anchor PWA
         run: npm run build
