@@ -180,14 +180,18 @@ export default function App() {
         (ls.backgroundTools[0]?.status ?? 'none'),
     });
 
+    type Gate3NodeId = 'brief' | 'compute' | 'commercials';
+    interface Gate3Payload {
+      capexCr: number;
+    }
     const mem = new ScopedMemoryManager(driver);
-    const graph = new DirectedGraphRunner([
+    const graph = new DirectedGraphRunner<Gate3NodeId, Gate3Payload>([
       { id: 'brief', label: 'Brief', downstream: ['compute', 'commercials'] },
       { id: 'compute', label: 'Compute', downstream: ['commercials'] },
       { id: 'commercials', label: 'Commercials', downstream: [] },
     ]);
     graph.initBaseline({ initialPayload: { capexCr: 48 }, initialActiveNode: 'brief' });
-    const harness = new OrchestrationHarness({
+    const harness = new OrchestrationHarness<Gate3NodeId, Gate3Payload>({
       decision2: d2,
       memory: mem,
       graph,
@@ -208,7 +212,7 @@ export default function App() {
         ],
         changedNodes: ['brief'],
         affectedSpreads: ['Spread 1', 'Spread 6'],
-        mutatePreviewPayload: (p) => ({ capexCr: Math.round(p.capexCr * 0.85) }),
+        mutatePreviewPayload: (p: Gate3Payload) => ({ capexCr: Math.round(p.capexCr * 0.85) }),
       }),
     });
     const otherDeal = await mem.listLedger('DEAL-GATE3-B');
