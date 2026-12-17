@@ -1,0 +1,118 @@
+name: Build & Deploy Anchor
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-anchor
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-unpack uploaded Anchor ZIP if present
+        run: |
+          shopt -s nullglob
+          FOUND=0
+          if [ -f public/anchor-config.json ]; then
+            cp public/anchor-config.json /tmp/anchor-config.backup.json
+          fi
+          if [ -f public/manifest.json ]; then
+            cp public/manifest.json /tmp/anchor-manifest.backup.json
+          fi
+          for z in *-repo.zip *-shell.zip *-overlay.zip; do
+            [ -f "$z" ] || continue
+            FOUND=1
+            echo "Unpacking $z..."
+            case "$z" in
+              *shell*)
+                if [ -d src ] && [ ! -d archive/m2-backup/src ]; then
+                  mkdir -p archive/m2-backup
+                  cp -R src archive/m2-backup/src
+                fi
+                rm -rf src package-lock.json
+                ;;
+            esac
+            unzip -o "$z" -d . -x ".github/*"
+            git rm -f "$z" || rm -f "$z"
+          done
+          if [ "$FOUND" -eq 1 ]; then
+            mkdir -p public
+            if [ -f /tmp/anchor-config.backup.json ]; then
+              cp /tmp/anchor-config.backup.json public/anchor-config.json
+            fi
+            if [ -f /tmp/anchor-manifest.backup.json ]; then
+              cp /tmp/anchor-manifest.backup.json public/manifest.json
+            elif [ ! -f public/manifest.json ]; then
+              printf '{
+  "name": "Anchor",
+  "short_name": "Anchor",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FAF8F3",
+  "theme_color": "#1C1E21"
+}
+' > public/manifest.json
+            fi
+            git checkout -- .github/workflows/ || true
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: auto-unpack uploaded anchor bundle [skip ci]"
+              git push origin HEAD:main
+            fi
+          fi
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run Gate Unit Tests
+        run: npm test --if-present
+
+      - name: Build Anchor PWA
+        run: npm run build
+
+      - name: Preserve public/anchor-config.json in dist
+        run: |
+          if [ -f public/anchor-config.json ]; then
+            cp public/anchor-config.json dist/anchor-config.json
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Anchor artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait for artifact index consistency
+        run: sleep 10
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
