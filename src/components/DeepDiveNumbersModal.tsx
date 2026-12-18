@@ -92,7 +92,7 @@ export const DeepDiveNumbersModal: React.FC<DeepDiveNumbersModalProps> = ({
       return `Walk me concisely through the Step 2 RDMA Storage numbers on screen: ${str?.kvCacheUsableTb} TB G3.5 KV-cache offload, ${str?.parallelUsableTb} TB G4 parallel storage, and why ${str?.storageFabricPorts} 400G RDMA ports feed into the switch fabric.`;
     }
     if (currentTab === 2) {
-      return `Walk me concisely through the Step 3 AI Fabric numbers on screen: ${cmp?.totalNics} GPU NICs plus ${str?.storageFabricPorts} storage ports on ${net?.topology} (${net?.leafSwitches} leaf switches, ${net?.spineSwitches} spine switches, ${net?.opticsCount} optics, ${net?.switchAirHeatKw} kW air heat).`;
+      return `Walk me concisely through the Step 3 AI Fabric numbers on screen: ${cmp?.totalNics} GPU NICs plus ${str?.storageFabricPorts} storage ports on ${net?.topology} (${net?.leafSwitches} leaf switches, ${net?.spineSwitches} spine switches, ${net?.opticsCount} optics, ${net?.switchAndOpticsAirKw} kW air heat).`;
     }
     if (currentTab === 3) {
       return `Walk me concisely through the Step 4 Thermal, Wet-Bulb, and PUE math on screen for ${mdc?.cityMatched}: ${env.totalItLoadKw} kW IT (${env.dlcHeatKw} kW DLC + ${env.airHeatKw} kW Air), ${mdc?.designWetBulbC}°C wet-bulb + 6°C approach vs ${env.coolantSupplyTempC ?? 32}°C manifold limit, PUE ${mdc?.estimatedPue}, and ${mdc?.totalFacilityPowerKw} kW total grid load.`;
@@ -188,7 +188,7 @@ export const DeepDiveNumbersModal: React.FC<DeepDiveNumbersModalProps> = ({
                   <div>5. Active HBM Floor (0.65 active overlap) = ⌈{modelWeightsGb} + ({totalActiveKvGb} × 0.65)⌉ = <strong>{vramFloorGb} GB VRAM</strong></div>
                   <div>6. GPU Count by HBM (140 GB usable/GPU) = ⌈{vramFloorGb} / 140⌉ = <strong>{gpusByVram} GPUs</strong></div>
                   <div>7. GPU Count by Decode Throughput ({uc.concurrentUsers} × {perUserTokDemand} tok/s = {targetAggTokPerSec.toLocaleString()} tok/s ÷ {baselineTokPerGpu} tok/s/GPU) = <strong>{gpusByThroughput} GPUs</strong></div>
-                  <div>8. Allocated SKU Boundary = <strong>{cmp?.totalGpus} GPUs</strong> ({cmp?.totalNodesOrRacks}x <code>{cmp?.skuIdUsed}</code> = {Math.round((cmp?.totalVramGb ?? 0) / 1024)} TB HBM, {cmp?.totalNics}x 400G NICs)</div>
+                  <div>8. Engine-1 Baseline ({ucr?.baselineGpuCount ?? cmp?.totalGpus} GPUs) → Allocated SKU Boundary = <strong>{cmp?.totalGpus} GPUs</strong> ({cmp?.totalNodesOrRacks}x <code>{cmp?.skuIdUsed}</code> = {Math.round((cmp?.totalVramGb ?? 0) / 1024)} TB HBM, {cmp?.totalNics}x 400G NICs)</div>
                 </div>
                 <div style={{ fontSize: 12.8, lineHeight: 1.5 }}>
                   <strong>Trade-Off (DLC Rack vs. 8-GPU Air Server):</strong>{' '}
