@@ -231,7 +231,7 @@ export const MasterCatalogModal: React.FC<MasterCatalogModalProps> = ({
             hydronics: {
               maxCoolantInletTempC: maxCoolantInletC,
               designDeltaTC: 10,
-              flowRateLpmPerKw,
+              flowRateLpmPerKw: flowLpmPerKw,
               maxPressureBar,
               pressureDropBar,
             },

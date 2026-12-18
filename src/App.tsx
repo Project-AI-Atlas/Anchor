@@ -90,7 +90,6 @@ import type {
   AnchorProject,
   ComputeCatalogSku,
   ComputeCoolingClass,
-  ComputeFormFactor,
   CoolingStrategyChoice,
   CustomerArchetype,
   GpuFormFactorType,
