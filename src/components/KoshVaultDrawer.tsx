@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { INDIC_PERSONA_PRESETS } from '../platform/personas/agentPersonas';
+import { GLOBAL_PERSONA_REGISTRY } from '../platform/locale/geoVoiceLocale';
 import { SecretPasskeyInput } from '../platform/ui/SecretPasskeyInput';
 import type {
   DiscoveredDriveVault,
@@ -668,9 +668,9 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
               value={personaId}
               onChange={(e) => onSelectPersona(e.target.value)}
             >
-              {INDIC_PERSONA_PRESETS.map((p) => (
+              {GLOBAL_PERSONA_REGISTRY.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.gender} &middot; Voice: {p.voiceId}) — {p.inspiration}
+                  [{p.countryCode}] {p.name} ({p.gender} · Voice: {p.voiceId}) — {p.title}
                 </option>
               ))}
             </select>

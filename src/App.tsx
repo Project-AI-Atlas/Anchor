@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdvisorConfigModal } from './components/AdvisorConfigModal';
 import {
   MultiOptionComparisonChart,
   ThroughputLatencyComparisonChart,
   TopologyTradeoffChart,
 } from './components/ArchitectureCharts';
 import { BrandMark } from './components/BrandMark';
+import { DeepDiveNumbersModal } from './components/DeepDiveNumbersModal';
 import {
   FinancialGatePanel,
   type FinancialGateState,
@@ -31,6 +33,7 @@ import {
   listDealsInVault,
   loadDealFromVault,
   saveDealToVault,
+  trashDealInVault,
 } from './infra/driveVault';
 import {
   formatMoneyInCurrency,
@@ -57,13 +60,11 @@ import { DirectedGraphRunner, type CanvasBranch } from './platform/harness/graph
 import { OrchestrationHarness } from './platform/harness/orchestrationHarness';
 import {
   buildGeoDictionSystemInstruction,
+  findPersonaInGlobalRegistry,
   GEO_LOCALE_PROFILES,
+  GLOBAL_PERSONA_REGISTRY,
   resolveEffectivePersonaAndLocale,
-  SARVAM_BULBUL_SPEAKERS,
   type DealAdvisorProfileConfig,
-  type GeoCountryCode,
-  type LanguageRegisterMode,
-  type VoiceEngineChoice,
 } from './platform/locale/geoVoiceLocale';
 import { ScopedMemoryManager, type MemoryEntry } from './platform/memory/scopedMemory';
 import { Decision2Adapter } from './platform/models/decision2Adapter';
@@ -73,7 +74,6 @@ import {
   type LiveToolDeclaration,
 } from './platform/models/liveVoiceAdapter';
 import { createPersistenceDriver } from './platform/persistence/persistenceDriver';
-import { INDIC_PERSONA_PRESETS } from './platform/personas/agentPersonas';
 import { KoshVaultBridge } from './platform/vault/koshVaultBridge';
 import type {
   AnchorProject,
@@ -87,6 +87,47 @@ import type {
   ServingEngineChoice,
   WorkloadProfile,
 } from './types/anchorProject';
+
+export type WorkspaceViewLens = 'customer' | 'executive' | 'technical' | 'deal_desk';
+
+interface SavedUiPreferences {
+  canvasTheme: CanvasSurfaceThemeId;
+  viewLens: WorkspaceViewLens;
+  dockCollapsed: boolean;
+}
+
+const UI_PREFS_STORAGE_KEY = 'anchor_ui_prefs_v43';
+
+function loadSavedUiPreferences(): SavedUiPreferences {
+  if (typeof window === 'undefined') {
+    return { canvasTheme: 'manuscript', viewLens: 'executive', dockCollapsed: false };
+  }
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    if (!raw) {
+      return { canvasTheme: 'manuscript', viewLens: 'executive', dockCollapsed: false };
+    }
+    const parsed = JSON.parse(raw) as Partial<SavedUiPreferences>;
+    return {
+      canvasTheme:
+        parsed.canvasTheme === 'corporate' ||
+        parsed.canvasTheme === 'crucible' ||
+        parsed.canvasTheme === 'manuscript'
+          ? parsed.canvasTheme
+          : 'manuscript',
+      viewLens:
+        parsed.viewLens === 'customer' ||
+        parsed.viewLens === 'executive' ||
+        parsed.viewLens === 'technical' ||
+        parsed.viewLens === 'deal_desk'
+          ? parsed.viewLens
+          : 'executive',
+      dockCollapsed: Boolean(parsed.dockCollapsed),
+    };
+  } catch {
+    return { canvasTheme: 'manuscript', viewLens: 'executive', dockCollapsed: false };
+  }
+}
 
 interface ExternalAppConfig {
   auth?: { googleClientId?: string; microsoftClientId?: string; appleClientId?: string };
@@ -108,7 +149,7 @@ interface ChatFeedItem {
 const STAGES = [
   '1. Brief',
   '2. Shape & MDC',
-  '3. Walkthrough & Math',
+  '3. Walkthrough',
   '4. Blueprint',
   '5. Commercials',
   '6. Freeze',
@@ -128,7 +169,7 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
   {
     name: 'update_anchor_deal',
     description:
-      'Updates active AI infrastructure deal parameters (city, GPU count, DLC/air form factor, archetype, workload, network fabric, quantization, option branching) OR switches the visual screen to the Solution Walkthrough & Deep-Dive Math view or MDC Builder.',
+      'Updates active AI infrastructure deal parameters (city, GPU count, DLC/air form factor, archetype, workload, network fabric, quantization, option branching) OR pops open the Deep-Dive Numbers dialog on screen.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -166,20 +207,20 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
           type: 'STRING',
           description: 'If set, branches a new parallel option tab with this label before applying changes.',
         },
-        openWalkthroughDeepDive: {
+        openDeepDiveModal: {
           type: 'BOOLEAN',
           description:
-            'Set true when the user asks to see original requirements, walkthrough build-up, assumptions, trade-offs, or deep-dive calculation numbers on screen.',
+            'Set true when the user asks to pop open or walk through a deep dive of the numbers, calculations, VRAM math, or trade-offs on screen.',
         },
-        walkthroughFocusStep: {
+        deepDiveFocusTab: {
           type: 'NUMBER',
           description:
-            'Optional walkthrough step 0..5 (0=All, 1=Compute Floor, 2=Storage, 3=Fabric Trade-Offs, 4=Thermal & MDC, 5=Runtime Uplift).',
+            'Optional tab index 0..5 inside the Deep-Dive Numbers dialog (0=Compute & VRAM, 1=RDMA Storage, 2=Fabric & Ports, 3=Thermal & PUE, 4=Runtime Uplift, 5=Unit Economics).',
         },
         goToStage: {
           type: 'NUMBER',
           description:
-            'Optional stage number 1 to 6 (1=Brief, 2=Shape & MDC, 3=Walkthrough & Math, 4=Blueprint, 5=Commercials, 6=Freeze).',
+            'Optional stage number 1 to 6 (1=Brief, 2=Shape & MDC, 3=Walkthrough, 4=Blueprint, 5=Commercials, 6=Freeze).',
         },
       },
     },
@@ -209,33 +250,44 @@ function createInitialGuwahatiDeal(catalog: MasterCatalog): AnchorProject {
 }
 
 export default function App() {
+  const initialPrefs = useMemo(() => loadSavedUiPreferences(), []);
+
   const [session, setSession] = useState<ShellAuthSession | null>(null);
   const [extConfig, setExtConfig] = useState<ExternalAppConfig | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [catalog, setCatalog] = useState<MasterCatalog>(STARTER_MASTER_CATALOG);
+  const catalogRef = useRef<MasterCatalog>(STARTER_MASTER_CATALOG);
+  catalogRef.current = catalog;
   const [catalogSourceLabel, setCatalogSourceLabel] = useState<string>('Starter v2 Catalog');
   const [playbooks, setPlaybooks] = useState<PlaybookFile[]>([]);
 
-  const [canvasTheme, setCanvasTheme] = useState<CanvasSurfaceThemeId>('manuscript');
-  const [whiteLabel, setWhiteLabel] = useState<boolean>(false);
+  // Persisted UI Palette, View Lens & Dock state
+  const [canvasTheme, setCanvasTheme] = useState<CanvasSurfaceThemeId>(initialPrefs.canvasTheme);
+  const [viewLens, setViewLens] = useState<WorkspaceViewLens>(initialPrefs.viewLens);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(initialPrefs.dockCollapsed);
+  const whiteLabel = viewLens === 'customer';
+
   const [logos, setLogos] = useState<Partial<Record<BrandLogoSlot, StoredBrandLogo>>>(() =>
     loadBrandLogos('anchor')
   );
 
   const [activeStage, setActiveStage] = useState<number>(0);
-  const [showAdvancedBrief, setShowAdvancedBrief] = useState<boolean>(false);
-  const [showAdvisorConfig, setShowAdvisorConfig] = useState<boolean>(false);
+  const [showAdvancedBrief, setShowAdvancedBrief] = useState<boolean>(
+    initialPrefs.viewLens === 'technical'
+  );
+  const [advisorModalOpen, setAdvisorModalOpen] = useState<boolean>(false);
+  const [deepDiveModalOpen, setDeepDiveModalOpen] = useState<boolean>(false);
+  const [deepDiveTab, setDeepDiveTab] = useState<number>(0);
+  const [vaultKeyPromptVisible, setVaultKeyPromptVisible] = useState<boolean>(false);
+  const [expandedRawTurnIds, setExpandedRawTurnIds] = useState<Record<string, boolean>>({});
   const [toolsMenuOpen, setToolsMenuOpen] = useState<boolean>(false);
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [utterance, setUtterance] = useState<string>('');
   const [busyTurn, setBusyTurn] = useState<boolean>(false);
 
-  // Walkthrough & Deep-Dive Math State
   const [showDeepMath, setShowDeepMath] = useState<boolean>(true);
   const [walkthroughStep, setWalkthroughStep] = useState<number>(0);
 
-  // Strict Financial Confidentiality Gate (ALWAYS starts LOCKED!)
   const [financialGate, setFinancialGate] = useState<FinancialGateState>({
     unlocked: false,
     audienceMode: 'client_indicative',
@@ -262,6 +314,17 @@ export default function App() {
   const handleVaultUpdated = useCallback(() => {
     setVaultTick((t) => t + 1);
   }, []);
+
+  // Persist palette, view lens, and dock preferences across refreshes & sign-outs!
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const prefs: SavedUiPreferences = { canvasTheme, viewLens, dockCollapsed };
+      window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [canvasTheme, viewLens, dockCollapsed]);
 
   const driver = useMemo(
     () => createPersistenceDriver('indexeddb', { indexedDbName: 'anchor_gate4_store' }),
@@ -302,6 +365,13 @@ export default function App() {
     Record<string, WorkbookHistoryStack<AnchorProject>>
   >({});
 
+  // Live refs prevent stale closures during multi-step voice tool calls!
+  const activeCanvasIdRef = useRef<string>(activeCanvasId);
+  activeCanvasIdRef.current = activeCanvasId;
+  const annotationsRef = useRef<Record<string, SpatialBoardAnnotations>>(annotationsByCanvas);
+  annotationsRef.current = annotationsByCanvas;
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+
   const activeBranch = useMemo(
     () => canvases.find((c) => c.canvasId === activeCanvasId) ?? canvases[0],
     [canvases, activeCanvasId]
@@ -310,7 +380,6 @@ export default function App() {
   const activeAnnotations =
     annotationsByCanvas[activeBranch.canvasId] ?? createEmptyAnnotations();
 
-  // Per-Deal Resolved Advisor Persona + Geo/Country Voice & Diction Profile!
   const resolvedAdvisor = useMemo(
     () => resolveEffectivePersonaAndLocale(deal.meta.advisorProfile, deal.brief.siteCity),
     [deal.meta.advisorProfile, deal.brief.siteCity]
@@ -332,13 +401,17 @@ export default function App() {
   const [chatFeed, setChatFeed] = useState<ChatFeedItem[]>([]);
 
   const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
+  const micBarDomRef = useRef<HTMLDivElement | null>(null);
+
   const liveVoice = useMemo(
     () =>
       new LiveVoiceAdapter({
         vaultManager: vault,
         appId: 'anchor',
-        initialPersona: INDIC_PERSONA_PRESETS[0],
+        initialPersona: GLOBAL_PERSONA_REGISTRY[0],
         toolDeclarations: ANCHOR_LIVE_TOOLS,
+        transcriptNormalizer: (raw, spk) =>
+          vault.normalizeTranscriptTurnToEnglish(raw, spk),
       }),
     [vault]
   );
@@ -348,20 +421,35 @@ export default function App() {
     return unsub;
   }, [liveVoice]);
 
+  // Direct zero-lag DOM width subscription for the live mic meter!
   useEffect(() => {
+    const unsub = liveVoice.subscribeMicLevel((lvl) => {
+      if (micBarDomRef.current) {
+        micBarDomRef.current.style.width = `${Math.max(6, Math.round(lvl * 100))}%`;
+      }
+    });
+    return unsub;
+  }, [liveVoice]);
+
+  // Sync persona to LiveVoiceAdapter ONLY after IndexedDB hydration so saved deals never flash default Vidur
+  useEffect(() => {
+    if (!isHydrated) return;
     liveVoice.setPersona(persona);
-  }, [liveVoice, persona]);
+  }, [liveVoice, persona, isHydrated]);
 
   useEffect(() => {
     applyMultiCanvasThemeToDom(canvasTheme, whiteLabel);
-    if (whiteLabel) {
+    if (viewLens === 'customer') {
       setFinancialGate((prev) =>
         prev.audienceMode === 'internal_deal_desk'
           ? { ...prev, unlocked: false, audienceMode: 'client_indicative' }
           : prev
       );
+    } else if (viewLens === 'technical') {
+      setShowAdvancedBrief(true);
+      setShowDeepMath(true);
     }
-  }, [canvasTheme, whiteLabel]);
+  }, [canvasTheme, whiteLabel, viewLens]);
 
   useEffect(() => {
     fetch('./anchor-config.json')
@@ -377,33 +465,42 @@ export default function App() {
     driver
       .get<PersistedWorkbookBundle>('workbooks', 'active_workbook')
       .then((rec) => {
-        if (!rec || !Array.isArray(rec.data.canvases) || rec.data.canvases.length === 0) return;
-        const first = rec.data.canvases[0];
-        graph.initBaseline({
-          canvasId: first.canvasId,
-          label: first.label,
-          initialPayload: normalizeDeal(first.payload),
-          initialActiveNode: 'brief',
-        });
-        for (let i = 1; i < rec.data.canvases.length; i++) {
-          const b = rec.data.canvases[i];
-          graph.branchCanvas({
-            sourceCanvasId: first.canvasId,
-            newCanvasId: b.canvasId,
-            label: b.label,
-            versionTag: b.versionTag,
-            mutatePayload: () => normalizeDeal(b.payload),
+        if (rec && Array.isArray(rec.data.canvases) && rec.data.canvases.length > 0) {
+          const first = rec.data.canvases[0];
+          graph.initBaseline({
+            canvasId: first.canvasId,
+            label: first.label,
+            initialPayload: normalizeDeal(first.payload),
+            initialActiveNode: 'brief',
           });
-        }
-        const targetId = rec.data.activeCanvasId || first.canvasId;
-        graph.setActiveCanvas(targetId);
-        setCanvases(graph.listCanvases());
-        setActiveCanvasId(targetId);
-        if (rec.data.annotationsByCanvas) {
-          setAnnotationsByCanvas(rec.data.annotationsByCanvas);
+          for (let i = 1; i < rec.data.canvases.length; i++) {
+            const b = rec.data.canvases[i];
+            graph.branchCanvas({
+              sourceCanvasId: first.canvasId,
+              newCanvasId: b.canvasId,
+              label: b.label,
+              versionTag: b.versionTag,
+              mutatePayload: () => normalizeDeal(b.payload),
+            });
+          }
+          const targetId = rec.data.activeCanvasId || first.canvasId;
+          const validTarget = rec.data.canvases.some((c) => c.canvasId === targetId)
+            ? targetId
+            : first.canvasId;
+          graph.setActiveCanvas(validTarget);
+          setCanvases(graph.listCanvases());
+          setActiveCanvasId(validTarget);
+          activeCanvasIdRef.current = validTarget;
+          if (rec.data.annotationsByCanvas) {
+            setAnnotationsByCanvas(rec.data.annotationsByCanvas);
+            annotationsRef.current = rec.data.annotationsByCanvas;
+          }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setIsHydrated(true);
+      });
   }, [driver, graph]);
 
   const persistWorkbook = useCallback(
@@ -438,7 +535,7 @@ export default function App() {
     void refreshMemoryLedger(deal.meta.dealId);
   }, [deal.meta.dealId, refreshMemoryLedger]);
 
-  // On Google OAuth sign-in: pull restricted Master Catalog, Playbooks & pre-discover cloud .yantra-vault
+  // Pull restricted Master Catalog, Playbooks & pre-discover cloud .yantra-vault on Google login
   useEffect(() => {
     if (session?.provider === 'google' && session.accessToken) {
       if (extConfig?.drive?.catalogFileId) {
@@ -476,26 +573,39 @@ export default function App() {
     }
   }, [session, extConfig, vault]);
 
+  /**
+   * Live-ref safe deal mutation — works reliably from both UI controls and asynchronous voice agent tool calls!
+   */
   function commitDealMutation(
     changedPillar: PillarId,
     mutator: (draft: AnchorProject) => AnchorProject,
     recordUndo = true,
     overrideCanvasId?: string
   ): AnchorProject {
-    const cid = overrideCanvasId || activeBranch.canvasId;
+    const cid = overrideCanvasId || activeCanvasIdRef.current;
+    const currentInGraph =
+      graph.listCanvases().find((c) => c.canvasId === cid)?.payload || deal;
+
     if (recordUndo) {
       setHistoryByCanvas((prev) => ({
         ...prev,
-        [cid]: pushHistorySnapshot(prev[cid], deal),
+        [cid]: pushHistorySnapshot(prev[cid], currentInGraph),
       }));
     }
 
-    let computedOut: AnchorProject = deal;
+    let computedOut: AnchorProject = currentInGraph;
     graph.lockAndPropagate(
       changedPillar,
       (currentPayload: AnchorProject) => {
         const draft = mutator(normalizeDeal(currentPayload));
-        const sized = runFullDealPipeline(draft, catalog);
+        // Auto-resolve advisor profile if siteCity changed so regional persona persists inside deal JSON!
+        const resolved = resolveEffectivePersonaAndLocale(
+          draft.meta.advisorProfile,
+          draft.brief.siteCity
+        );
+        draft.meta.advisorProfile = resolved.profile;
+
+        const sized = runFullDealPipeline(draft, catalogRef.current);
         sized.pillars = applyPillarRipple(currentPayload.pillars, changedPillar);
         sized.meta.updatedAt = new Date().toISOString();
         computedOut = sized;
@@ -506,13 +616,11 @@ export default function App() {
 
     const updatedList = graph.listCanvases();
     setCanvases(updatedList);
-    persistWorkbook(updatedList, cid, annotationsByCanvas);
+    persistWorkbook(updatedList, activeCanvasIdRef.current, annotationsRef.current);
     return computedOut;
   }
 
-  function updateDealAdvisorProfile(
-    patch: Partial<DealAdvisorProfileConfig>
-  ): void {
+  function updateDealAdvisorProfile(patch: Partial<DealAdvisorProfileConfig>): void {
     const nextProfile: DealAdvisorProfileConfig = {
       ...advisorCfg,
       ...patch,
@@ -533,27 +641,55 @@ export default function App() {
   }
 
   function handleBranchCanvas(customLabel?: string): string {
-    const nextIndex = canvases.length;
+    const currentList = graph.listCanvases();
+    const nextIndex = currentList.length;
     const label = customLabel || `Option ${String.fromCharCode(65 + nextIndex)}`;
+    const srcId = activeCanvasIdRef.current;
     const branched = graph.branchCanvas({
-      sourceCanvasId: activeBranch.canvasId,
+      sourceCanvasId: srcId,
       label,
       versionTag: `v1.${nextIndex}`,
     });
     graph.setActiveCanvas(branched.canvasId);
+    activeCanvasIdRef.current = branched.canvasId;
+
+    const srcAnns = annotationsRef.current[srcId] ?? createEmptyAnnotations();
     const clonedAnn: SpatialBoardAnnotations = JSON.parse(
-      JSON.stringify(activeAnnotations)
+      JSON.stringify(srcAnns)
     ) as SpatialBoardAnnotations;
     const nextAnns = {
-      ...annotationsByCanvas,
+      ...annotationsRef.current,
       [branched.canvasId]: clonedAnn,
     };
+    annotationsRef.current = nextAnns;
     const nextList = graph.listCanvases();
     setAnnotationsByCanvas(nextAnns);
     setCanvases(nextList);
     setActiveCanvasId(branched.canvasId);
     persistWorkbook(nextList, branched.canvasId, nextAnns);
     return branched.canvasId;
+  }
+
+  function handleDeleteCanvas(targetCanvasId: string, label: string): void {
+    if (targetCanvasId === 'canvas-baseline') return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Delete iteration tab "${label}" from this deal workbook?`)
+    ) {
+      return;
+    }
+    const nextActive = graph.deleteCanvas(targetCanvasId, 'canvas-baseline');
+    const nextAnns = { ...annotationsRef.current };
+    delete nextAnns[targetCanvasId];
+    annotationsRef.current = nextAnns;
+    activeCanvasIdRef.current = nextActive.canvasId;
+
+    const nextList = graph.listCanvases();
+    setAnnotationsByCanvas(nextAnns);
+    setCanvases(nextList);
+    setActiveCanvasId(nextActive.canvasId);
+    setRenamingCanvas(false);
+    persistWorkbook(nextList, nextActive.canvasId, nextAnns);
   }
 
   const voiceToolExecRef = useRef<
@@ -565,19 +701,16 @@ export default function App() {
       return `Executed ${toolName}.`;
     }
 
-    if (args.openWalkthroughDeepDive === true) {
-      setActiveStage(2);
-      setShowDeepMath(true);
-      if (typeof args.walkthroughFocusStep === 'number') {
-        setWalkthroughStep(Math.max(0, Math.min(5, Math.round(args.walkthroughFocusStep))));
-      } else {
-        setWalkthroughStep(0);
+    if (args.openDeepDiveModal === true) {
+      setDeepDiveModalOpen(true);
+      if (typeof args.deepDiveFocusTab === 'number') {
+        setDeepDiveTab(Math.max(0, Math.min(5, Math.round(args.deepDiveFocusTab))));
       }
     } else if (typeof args.goToStage === 'number' && args.goToStage >= 1 && args.goToStage <= 6) {
       setActiveStage(Math.round(args.goToStage) - 1);
     }
 
-    let targetCanvasId = activeBranch.canvasId;
+    let targetCanvasId = activeCanvasIdRef.current;
     if (typeof args.branchOptionName === 'string' && args.branchOptionName.trim()) {
       targetCanvasId = handleBranchCanvas(args.branchOptionName.trim());
     }
@@ -621,10 +754,11 @@ export default function App() {
             ) {
               const arch = args.archetype;
               draft.brief.archetype = arch;
-              draft.commercial.marginPct = catalog.archetypes[arch].defaultMarginPct;
-              draft.commercial.contingencyPct = catalog.archetypes[arch].defaultContingencyPct;
+              draft.commercial.marginPct = catalogRef.current.archetypes[arch].defaultMarginPct;
+              draft.commercial.contingencyPct =
+                catalogRef.current.archetypes[arch].defaultContingencyPct;
               draft.commercial.paymentMilestones =
-                catalog.archetypes[arch].defaultPaymentMilestones;
+                catalogRef.current.archetypes[arch].defaultPaymentMilestones;
             }
             if (
               args.workloadProfile === 'sovereign_rag' ||
@@ -659,7 +793,7 @@ export default function App() {
           true,
           targetCanvasId
         )
-      : deal;
+      : graph.listCanvases().find((c) => c.canvasId === targetCanvasId)?.payload || deal;
 
     const priceClause = financialGate.unlocked
       ? `, customer turnkey investment ${formatMoneyInCurrency(
@@ -667,9 +801,9 @@ export default function App() {
           financialGate.currency,
           activeFxRate
         )} incl. tax`
-      : ' (financials currently locked for client privacy)';
+      : ' (financials locked)';
 
-    return `Screen updated: ${updated.meta.clientName} in ${updated.brief.siteCity}, ${
+    return `Saved & updated on screen: ${updated.meta.clientName} in ${updated.brief.siteCity}, ${
       updated.sizing.computeSummary?.totalGpus ?? 0
     } GPUs (${updated.sizing.computeSummary?.formFactorUsed}), ${
       updated.sizing.facilityEnvelope.totalItLoadKw
@@ -680,8 +814,8 @@ export default function App() {
 
   const handleTurnRef = useRef<(text: string) => Promise<string>>(async () => '');
 
-  // Keep LiveVoiceAdapter synced with Geo-Diction, Locale, Playbooks & Financial Confidentiality Gate
   useEffect(() => {
+    if (!isHydrated) return;
     const geoDictionPrompt = buildGeoDictionSystemInstruction({
       profile: advisorCfg,
       geo: activeGeo,
@@ -709,17 +843,22 @@ export default function App() {
     liveVoice.setHandlers({
       toolHandler: (name, args) => voiceToolExecRef.current(name, args),
       fallbackHandler: (spoken) => handleTurnRef.current(spoken),
+      transcriptNormalizer: (raw, spk) =>
+        vault.normalizeTranscriptTurnToEnglish(raw, spk),
       toolDeclarations: ANCHOR_LIVE_TOOLS,
       systemContext: dealContext,
       localeConfig: {
         bcp47LanguageCode: resolvedAdvisor.effectiveBcp47,
         voiceEngine: advisorCfg.voiceEngine,
         sarvamSpeaker: advisorCfg.sarvamSpeaker,
+        multilingualRoomAutoDetect: advisorCfg.multilingualRoomAutoDetect,
         geoDictionInstruction: geoDictionPrompt,
       },
     });
   }, [
+    isHydrated,
     liveVoice,
+    vault,
     deal,
     activeBranch.label,
     advisorCfg,
@@ -732,7 +871,7 @@ export default function App() {
   ]);
 
   function handleUndo(): void {
-    const cid = activeBranch.canvasId;
+    const cid = activeCanvasIdRef.current;
     const stack = historyByCanvas[cid];
     if (!stack || stack.past.length === 0) return;
     const previousDeal = stack.past[stack.past.length - 1];
@@ -746,11 +885,11 @@ export default function App() {
       [cid]: { past: remainingPast, future: nextFuture },
     }));
     setCanvases(updatedList);
-    persistWorkbook(updatedList, cid, annotationsByCanvas);
+    persistWorkbook(updatedList, cid, annotationsRef.current);
   }
 
   function handleRedo(): void {
-    const cid = activeBranch.canvasId;
+    const cid = activeCanvasIdRef.current;
     const stack = historyByCanvas[cid];
     if (!stack || stack.future.length === 0) return;
     const nextDeal = stack.future[0];
@@ -764,23 +903,36 @@ export default function App() {
       [cid]: { past: nextPast, future: remainingFuture },
     }));
     setCanvases(updatedList);
-    persistWorkbook(updatedList, cid, annotationsByCanvas);
+    persistWorkbook(updatedList, cid, annotationsRef.current);
   }
 
   function handleSwitchCanvas(canvasId: string): void {
     graph.setActiveCanvas(canvasId);
+    activeCanvasIdRef.current = canvasId;
     setActiveCanvasId(canvasId);
     setRenamingCanvas(false);
-    persistWorkbook(canvases, canvasId, annotationsByCanvas);
+    persistWorkbook(graph.listCanvases(), canvasId, annotationsRef.current);
+  }
+
+  function handleCommitCanvasRename(): void {
+    const clean = renameDraft.trim();
+    if (clean) {
+      graph.renameCanvas(activeBranch.canvasId, clean);
+      const updated = graph.listCanvases();
+      setCanvases(updated);
+      persistWorkbook(updated, activeBranch.canvasId, annotationsRef.current);
+    }
+    setRenamingCanvas(false);
   }
 
   function handlePromoteToBaseline(): void {
     if (activeBranch.canvasId === 'canvas-baseline') return;
     graph.promoteBranchToBaseline(activeBranch.canvasId, 'canvas-baseline');
+    activeCanvasIdRef.current = 'canvas-baseline';
     const nextList = graph.listCanvases();
     setCanvases(nextList);
     setActiveCanvasId('canvas-baseline');
-    persistWorkbook(nextList, 'canvas-baseline', annotationsByCanvas);
+    persistWorkbook(nextList, 'canvas-baseline', annotationsRef.current);
     setChatFeed((prev) =>
       prev.concat([
         {
@@ -801,7 +953,8 @@ export default function App() {
         [cardKey]: !cur.foldedNodes[cardKey],
       },
     };
-    const nextAll = { ...annotationsByCanvas, [cid]: nextForCanvas };
+    const nextAll = { ...annotationsRef.current, [cid]: nextForCanvas };
+    annotationsRef.current = nextAll;
     setAnnotationsByCanvas(nextAll);
     persistWorkbook(canvases, cid, nextAll);
   }
@@ -809,7 +962,7 @@ export default function App() {
   function handleResolveAllRipples(): void {
     const cid = activeBranch.canvasId;
     graph.resolveAllRipples((payload: AnchorProject) => {
-      const sized = runFullDealPipeline(payload, catalog);
+      const sized = runFullDealPipeline(payload, catalogRef.current);
       sized.pillars = {
         brief: 'locked',
         compute: 'locked',
@@ -823,7 +976,7 @@ export default function App() {
     }, cid);
     const nextList = graph.listCanvases();
     setCanvases(nextList);
-    persistWorkbook(nextList, cid, annotationsByCanvas);
+    persistWorkbook(nextList, cid, annotationsRef.current);
   }
 
   async function handleLogin(provider: 'google' | 'microsoft' | 'apple' | 'sandbox'): Promise<void> {
@@ -849,13 +1002,24 @@ export default function App() {
   function handleLogout(): void {
     liveVoice.disconnect();
     setFinancialGate((prev) => ({ ...prev, unlocked: false }));
+    setVaultKeyPromptVisible(false);
     signOutShellSession(() => {
       vault.lockAndWipe();
     });
     setSession(null);
   }
 
-  async function handleConnectVoiceSession(startListeningNow: boolean): Promise<void> {
+  async function handleConnectVoiceSession(
+    startListeningNow: boolean,
+    allowBrowserFallback = false
+  ): Promise<void> {
+    // Prevent silent fallback to generic OS voice after Sign-Out -> Sign-In when Vault is locked!
+    const snap = vault.getSnapshot();
+    if (!snap.hasGoogleKey && !allowBrowserFallback) {
+      setVaultKeyPromptVisible(true);
+      return;
+    }
+    setVaultKeyPromptVisible(false);
     const resumePkt = await memory.getResumePacket(deal.meta.dealId, { maxTokens: 400 });
     await liveVoice.startInteractiveVoiceSession({
       silentMemoryPacket: resumePkt.formattedContext,
@@ -870,24 +1034,26 @@ export default function App() {
 
     const low = text.toLowerCase();
 
-    // Auto-open visual Walkthrough & Deep-Dive Math screen when requested in text!
+    // Pop open the Deep-Dive Numbers Dialog on request!
     if (
-      low.indexOf('walk me') >= 0 ||
-      low.indexOf('walkthrough') >= 0 ||
       low.indexOf('deep dive') >= 0 ||
-      low.indexOf('assumptions') >= 0 ||
-      low.indexOf('how was this') >= 0 ||
-      low.indexOf('trade off') >= 0 ||
-      low.indexOf('trade-off') >= 0
+      low.indexOf('deep-dive') >= 0 ||
+      (low.indexOf('walk') >= 0 && low.indexOf('number') >= 0) ||
+      (low.indexOf('show') >= 0 && low.indexOf('math') >= 0)
     ) {
-      setActiveStage(2);
-      setShowDeepMath(true);
-      setWalkthroughStep(0);
-    } else if (low.indexOf('mdc') >= 0 && low.indexOf('build') >= 0) {
-      setActiveStage(1);
+      setDeepDiveModalOpen(true);
+      if (low.indexOf('storage') >= 0 || low.indexOf('kv') >= 0) setDeepDiveTab(1);
+      else if (low.indexOf('fabric') >= 0 || low.indexOf('network') >= 0) setDeepDiveTab(2);
+      else if (low.indexOf('thermal') >= 0 || low.indexOf('cooling') >= 0 || low.indexOf('pue') >= 0) setDeepDiveTab(3);
+      else if (low.indexOf('runtime') >= 0 || low.indexOf('uplift') >= 0) setDeepDiveTab(4);
+      else setDeepDiveTab(0);
     }
 
-    if (liveSnap?.connected && (liveSnap.transportMode === 'live_socket' || liveSnap.transportMode === 'sarvam_hybrid')) {
+    if (
+      liveSnap?.connected &&
+      !liveSnap.paused &&
+      (liveSnap.transportMode === 'live_socket' || liveSnap.transportMode === 'sarvam_hybrid')
+    ) {
       const sentToSocket = liveVoice.sendLiveTextTurn(text);
       if (sentToSocket) return '';
     }
@@ -934,9 +1100,9 @@ export default function App() {
               next.sizing.optimizationProfile.prefixCaching = true;
               next.sizing.optimizationProfile.kvCacheOffload = true;
               next.sizing.optimizationProfile.downsizeApplied = true;
-              const prelim = runFullDealPipeline(next, catalog);
+              const prelim = runFullDealPipeline(next, catalogRef.current);
               prelim.sizing.optimizationProfile.downsizeApplied = true;
-              const downsized = runFullDealPipeline(prelim, catalog);
+              const downsized = runFullDealPipeline(prelim, catalogRef.current);
               downsized.pillars = applyPillarRipple(draft.pillars, 'optimization');
               return downsized;
             },
@@ -944,10 +1110,12 @@ export default function App() {
         });
 
         graph.setActiveCanvas(delta.previewCanvas.canvasId);
+        activeCanvasIdRef.current = delta.previewCanvas.canvasId;
         const nextAnns = {
-          ...annotationsByCanvas,
+          ...annotationsRef.current,
           [delta.previewCanvas.canvasId]: createEmptyAnnotations(),
         };
+        annotationsRef.current = nextAnns;
         const nextList = graph.listCanvases();
         setAnnotationsByCanvas(nextAnns);
         setCanvases(nextList);
@@ -997,6 +1165,10 @@ export default function App() {
           }
           return draft;
         });
+        const newResolved = resolveEffectivePersonaAndLocale(
+          updated.meta.advisorProfile,
+          updated.brief.siteCity
+        );
         const finNote = financialGate.unlocked
           ? `, ${formatMoneyInCurrency(
               updated.commercial.totalCustomerPriceInclTax,
@@ -1004,7 +1176,7 @@ export default function App() {
               activeFxRate
             )}`
           : '';
-        replyText = `${persona.name}: Resized "${activeBranch.label}" to ${updated.brief.siteCity} with ${updated.sizing.computeSummary?.totalGpus} GPUs (${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.25}${finNote}).`;
+        replyText = `${newResolved.persona.name}: Resized "${activeBranch.label}" to ${updated.brief.siteCity} with ${updated.sizing.computeSummary?.totalGpus} GPUs (${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.25}${finNote}).`;
       } else {
         const geoDiction = buildGeoDictionSystemInstruction({
           profile: advisorCfg,
@@ -1021,8 +1193,11 @@ export default function App() {
         });
         if (liveText) {
           replyText = `${persona.name}: ${liveText}`;
-        } else if (low.indexOf('walk') >= 0 || low.indexOf('deep dive') >= 0 || low.indexOf('assumption') >= 0) {
-          replyText = `${persona.name}: Opened the visual Solution Walkthrough & Deep-Dive Math view on the right—showing how ${deal.brief.useCase.concurrentUsers} sessions at ${deal.brief.useCase.avgContextTokens} tokens drove ${deal.sizing.computeSummary?.totalGpus} GPUs, ${deal.sizing.storageSummary?.storageFabricPorts} RDMA storage ports, and ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load.`;
+          if (liveSnap?.connected && liveSnap.transportMode === 'browser_speech' && !liveSnap.paused) {
+            liveVoice.speakWithBrowserTts(liveText);
+          }
+        } else if (low.indexOf('deep dive') >= 0 || low.indexOf('math') >= 0 || low.indexOf('walk') >= 0) {
+          replyText = `${persona.name}: Opened the Deep-Dive Numbers dialog on screen—showing how ${deal.brief.useCase.concurrentUsers} sessions at ${deal.brief.useCase.avgContextTokens.toLocaleString()} tokens drove ${deal.sizing.computeSummary?.totalGpus} GPUs, ${deal.sizing.storageSummary?.storageFabricPorts} RDMA storage ports, and ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load.`;
         } else if (classified.stance === 'open_vision') {
           const vision = await harness.runVisionBrainstorm({
             scopeId: deal.meta.dealId,
@@ -1031,7 +1206,7 @@ export default function App() {
           });
           replyText = `${persona.name}: ${vision.visionHeadline} — ${vision.flywheels[0]}`;
         } else {
-          replyText = `${persona.name}: Active on ${deal.meta.clientName} (${deal.sizing.computeSummary?.totalGpus} GPUs · ${deal.brief.siteCity}). Ask me to "Walk through the deep-dive math", specify a city or GPU count, or unlock your Gemini key in Vault for open dialog.`;
+          replyText = `${persona.name}: Active on ${deal.meta.clientName} (${deal.sizing.computeSummary?.totalGpus} GPUs · ${deal.brief.siteCity}). Tap "∑ Numbers" or ask for a "deep dive of numbers" anytime, or unlock your Gemini key in Vault for live spoken dialog.`;
         }
       }
 
@@ -1101,7 +1276,28 @@ export default function App() {
     }
   }
 
-  async function handleSaveDealToDrive(): Promise<void> {
+  async function handleTrashDriveDeal(fileId: string, name: string): Promise<void> {
+    if (!session || session.provider !== 'google') return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Move deal iteration "${name}" to Google Drive Trash?`)
+    ) {
+      return;
+    }
+    setDriveStatus(`Moving "${name}" to Google Drive Trash...`);
+    try {
+      await trashDealInVault(session.accessToken, fileId);
+      if (activeDriveFileId === fileId) {
+        setActiveDriveFileId(undefined);
+      }
+      setDriveDeals((prev) => prev.filter((d) => d.fileId !== fileId));
+      setDriveStatus(`Moved "${name}" to Google Drive Trash.`);
+    } catch (err: unknown) {
+      setDriveStatus(err instanceof Error ? err.message : 'Failed to delete deal file.');
+    }
+  }
+
+  async function handleSaveDealToDrive(saveAsNewIteration = false): Promise<void> {
     if (!session || session.provider !== 'google' || !extConfig?.drive?.dealsFolderId) {
       setDriveStatus('Local IndexedDB auto-save is active. Sign in with Google to push to Drive.');
       return;
@@ -1112,10 +1308,11 @@ export default function App() {
         session.accessToken,
         extConfig.drive.dealsFolderId,
         deal,
-        activeDriveFileId
+        saveAsNewIteration ? undefined : activeDriveFileId
       );
       setActiveDriveFileId(res.fileId);
       setDriveStatus(`Saved ${res.fileName} to Google Drive.`);
+      void handleRefreshDriveDeals();
     } catch (err: unknown) {
       setDriveStatus(err instanceof Error ? err.message : 'Drive save failed.');
     }
@@ -1126,7 +1323,7 @@ export default function App() {
     setDriveStatus('Loading deal from Google Drive...');
     try {
       const loaded = await loadDealFromVault(session.accessToken, fileId);
-      const hydrated = runFullDealPipeline(normalizeDeal(loaded), catalog);
+      const hydrated = runFullDealPipeline(normalizeDeal(loaded), catalogRef.current);
       setActiveDriveFileId(fileId);
       setFinancialGate((prev) => ({
         ...prev,
@@ -1146,10 +1343,14 @@ export default function App() {
         initialPayload: hydrated,
         initialActiveNode: 'brief',
       });
+      activeCanvasIdRef.current = 'canvas-baseline';
+      const freshAnns = { 'canvas-baseline': createEmptyAnnotations() };
+      annotationsRef.current = freshAnns;
       const list = graph.listCanvases();
+      setAnnotationsByCanvas(freshAnns);
       setCanvases(list);
       setActiveCanvasId('canvas-baseline');
-      persistWorkbook(list, 'canvas-baseline', annotationsByCanvas);
+      persistWorkbook(list, 'canvas-baseline', freshAnns);
       setDriveStatus(`Loaded "${hydrated.meta.dealName}".`);
       setOpenDrawer('none');
     } catch (err: unknown) {
@@ -1219,9 +1420,9 @@ export default function App() {
     const rec = await driver.upsert('gate3_ping', 'ping-1', { ok: true });
     const readBack = await driver.get<{ ok: boolean }>('gate3_ping', 'ping-1');
     checks.push({
-      name: '1. Identity & PersistenceDriver API',
+      name: '1. Identity, Palette & Workbook Persistence',
       ok: Boolean(readBack?.data.ok && rec.etag),
-      detail: `Provider=${session?.provider ?? 'none'} | Driver=${driver.driverName}`,
+      detail: `Provider=${session?.provider ?? 'none'} | Theme=${canvasTheme} | Lens=${viewLens}`,
     });
 
     const snap = vault.getSnapshot();
@@ -1245,21 +1446,21 @@ export default function App() {
     });
 
     checks.push({
-      name: '4. Geo-Adaptive Voice, Listen ON/OFF Gate & Locale Engine',
+      name: '4. Multilingual Room, Pause/Resume & Hot-Swap Voice',
       ok: true,
-      detail: `Advisor=${persona.name} | Region=${activeGeo.shortTag} (${resolvedAdvisor.effectiveBcp47}) | Listen=${liveSnap?.listeningEnabled ? 'ON' : 'OFF'}`,
+      detail: `Advisor=${persona.name} (${persona.voiceId}) | Region=${activeGeo.shortTag} | RoomAutodetect=${advisorCfg.multilingualRoomAutoDetect ? 'ON' : 'OFF'}`,
     });
 
     checks.push({
-      name: '5. 9 Deterministic Engines, MDC Builder & Walkthrough Math',
+      name: '5. 9 Deterministic Engines, Iteration Pruning & Deep-Dive Popup',
       ok: (deal.sizing.computeSummary?.totalGpus ?? 0) > 0 && canvases.length >= 1,
-      detail: `Canvases=${canvases.length} | GPUs=${deal.sizing.computeSummary?.totalGpus} | Playbooks=${playbooks.length}`,
+      detail: `Options=${canvases.length} | GPUs=${deal.sizing.computeSummary?.totalGpus} | Playbooks=${playbooks.length}`,
     });
 
     checks.push({
-      name: '6. Financial Confidentiality Gate & Multi-Currency',
+      name: '6. Financial Confidentiality Gate & Role View Lens',
       ok: true,
-      detail: `Financials=${financialGate.unlocked ? 'UNLOCKED (' + financialGate.currency + ')' : 'LOCKED (Client Safe)'}`,
+      detail: `View=${viewLens.toUpperCase()} | Financials=${financialGate.unlocked ? 'UNLOCKED (' + financialGate.currency + ')' : 'LOCKED'}`,
     });
 
     setGate3Results(checks);
@@ -1318,7 +1519,7 @@ export default function App() {
             logoDataUrl={logos.corporate?.dataUrl}
           />
           <p style={{ color: 'var(--anvaya-ink-muted)', fontSize: 13.5, lineHeight: 1.55, marginTop: 14 }}>
-            Sign in to connect your Two-Gate Drive Catalog, Kosh Key Vault, and country-adaptive
+            Sign in to connect your Two-Gate Drive Catalog, Kosh Key Vault, and multilingual
             co-architect workspace.
           </p>
           {authError && (
@@ -1394,6 +1595,16 @@ export default function App() {
         </nav>
 
         <div className="rail-group">
+          {/* 1-Tap Pop-Open Deep-Dive Numbers Dialog Trigger */}
+          <button
+            type="button"
+            className="stage-pill"
+            title="Pop open Deep-Dive Numbers & Equations Dialog"
+            onClick={() => setDeepDiveModalOpen(true)}
+          >
+            ∑ Numbers
+          </button>
+
           {financialGate.unlocked && (
             <button
               type="button"
@@ -1401,7 +1612,7 @@ export default function App() {
               title="Immediately hide all financial figures"
               onClick={() => setFinancialGate((prev) => ({ ...prev, unlocked: false }))}
             >
-              🔒 Lock Financials
+              🔒 Lock
             </button>
           )}
 
@@ -1421,10 +1632,39 @@ export default function App() {
               className="stage-pill"
               onClick={() => setToolsMenuOpen((o) => !o)}
             >
-              Tools ▾
+              View: {viewLens === 'deal_desk' ? 'Deal-Desk' : viewLens.charAt(0).toUpperCase() + viewLens.slice(1)} ▾
             </button>
             {toolsMenuOpen && (
               <div className="tools-popover">
+                <div className="mono-tag" style={{ padding: '4px 10px', opacity: 0.7 }}>
+                  ROLE / VIEW LENS
+                </div>
+                {(
+                  [
+                    { id: 'customer', label: 'Customer Safe View' },
+                    { id: 'executive', label: 'Executive Summary View' },
+                    { id: 'technical', label: 'Technical Deep-Dive View' },
+                    { id: 'deal_desk', label: 'Deal-Desk Commercial View' },
+                  ] as Array<{ id: WorkspaceViewLens; label: string }>
+                ).map((lens) => (
+                  <button
+                    key={lens.id}
+                    type="button"
+                    onClick={() => {
+                      setViewLens(lens.id);
+                      setToolsMenuOpen(false);
+                      if (lens.id === 'deal_desk') {
+                        setActiveStage(4);
+                      }
+                    }}
+                  >
+                    <span>{lens.label}</span>
+                    {viewLens === lens.id && <span className="mono-tag">✓</span>}
+                  </button>
+                ))}
+
+                <div style={{ borderTop: '1px solid var(--anvaya-border)', margin: '4px 0' }} />
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1460,16 +1700,6 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setToolsMenuOpen(false);
-                    setWhiteLabel((w) => !w);
-                  }}
-                >
-                  <span>Client White-Label</span>
-                  <span className="mono-tag">{whiteLabel ? 'ON' : 'OFF'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setToolsMenuOpen(false);
                     setOpenDrawer('gate3');
                     void runGate3Diagnostics();
                   }}
@@ -1491,24 +1721,43 @@ export default function App() {
         </div>
       </header>
 
-      {/* Slim Single-Row Option Tabs Bar (Zero Financial Leakage!) */}
+      {/* Slim Single-Row Option Tabs Bar With Iteration Delete (✕) */}
       <div className="canvas-workbook-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {canvases.map((c) => {
             const isAct = c.canvasId === activeBranch.canvasId;
             const gpus = c.payload.sizing.computeSummary?.totalGpus ?? 0;
+            const isBaseline = c.canvasId === 'canvas-baseline';
             return (
-              <button
+              <span
                 key={c.canvasId}
-                type="button"
-                onClick={() => handleSwitchCanvas(c.canvasId)}
-                className={'canvas-tab ' + (isAct ? 'active' : '')}
+                className={'canvas-tab-wrap ' + (isAct ? 'active' : '')}
               >
-                <span>{c.label}</span>
-                <span className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
-                  {gpus}G
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchCanvas(c.canvasId)}
+                  className={'canvas-tab ' + (isAct ? 'active' : '')}
+                  style={{ border: 'none', boxShadow: 'none' }}
+                >
+                  <span>{c.label}</span>
+                  <span className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
+                    {gpus}G
+                  </span>
+                </button>
+                {!isBaseline && (
+                  <button
+                    type="button"
+                    className="canvas-tab-close"
+                    title={`Delete iteration "${c.label}"`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteCanvas(c.canvasId, c.label);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </span>
             );
           })}
           <button
@@ -1528,52 +1777,30 @@ export default function App() {
                 value={renameDraft}
                 onChange={(e) => setRenameDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && renameDraft.trim()) {
-                    const updated = canvases.map((c) =>
-                      c.canvasId === activeBranch.canvasId
-                        ? { ...c, label: renameDraft.trim() }
-                        : c
-                    );
-                    setCanvases(updated);
-                    persistWorkbook(updated, activeBranch.canvasId, annotationsByCanvas);
-                    setRenamingCanvas(false);
-                  }
+                  if (e.key === 'Enter') handleCommitCanvasRename();
                 }}
               />
               <button
                 type="button"
                 className="shell-btn"
                 style={{ padding: '3px 8px', fontSize: 11 }}
-                onClick={() => {
-                  if (renameDraft.trim()) {
-                    const updated = canvases.map((c) =>
-                      c.canvasId === activeBranch.canvasId
-                        ? { ...c, label: renameDraft.trim() }
-                        : c
-                    );
-                    setCanvases(updated);
-                    persistWorkbook(updated, activeBranch.canvasId, annotationsByCanvas);
-                  }
-                  setRenamingCanvas(false);
-                }}
+                onClick={handleCommitCanvasRename}
               >
                 OK
               </button>
             </span>
           ) : (
-            activeBranch.canvasId !== 'canvas-baseline' && (
-              <button
-                type="button"
-                className="canvas-tab"
-                style={{ fontSize: 11.5 }}
-                onClick={() => {
-                  setRenameDraft(activeBranch.label);
-                  setRenamingCanvas(true);
-                }}
-              >
-                Rename
-              </button>
-            )
+            <button
+              type="button"
+              className="canvas-tab"
+              style={{ fontSize: 11.5 }}
+              onClick={() => {
+                setRenameDraft(activeBranch.label);
+                setRenamingCanvas(true);
+              }}
+            >
+              Rename
+            </button>
           )}
         </div>
 
@@ -1615,169 +1842,77 @@ export default function App() {
       <main className={'spatial-grid ' + (dockCollapsed ? 'dock-collapsed' : '')}>
         {!dockCollapsed && (
           <aside className="voice-dock">
-            {/* Per-Deal Advisor Name + Geo/Locale Selector Header */}
+            {/* Per-Deal Advisor Header — Opens Unclipped Modal! */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <h3 className="editorial-title" style={{ fontSize: 21 }}>
                   {persona.name}
                 </h3>
                 <div className="mono-tag" style={{ fontSize: 10, opacity: 0.8 }}>
                   {activeGeo.shortTag} &middot;{' '}
-                  {advisorCfg.languageMode === 'hinglish_codemix'
-                    ? 'Hinglish'
-                    : advisorCfg.languageMode === 'native_local'
-                      ? activeGeo.nativeLanguageLabel.split(' ')[0]
-                      : 'Regional English'}
+                  {advisorCfg.multilingualRoomAutoDetect ? 'Multilingual Room' : 'Single Locale'}
                 </div>
               </div>
               <button
                 type="button"
                 className="shell-btn"
-                style={{ padding: '4px 8px', fontSize: 11 }}
-                onClick={() => setShowAdvisorConfig((s) => !s)}
+                style={{ padding: '4px 9px', fontSize: 11 }}
+                onClick={() => setAdvisorModalOpen(true)}
               >
-                {showAdvisorConfig ? 'Done ▴' : 'Deal Advisor ▾'}
+                Advisor &amp; Locale ⚙
               </button>
             </div>
 
-            {/* Collapsible Per-Deal Advisor Name, Country, Accent & Diction Customizer */}
-            {showAdvisorConfig && (
-              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
-                <strong style={{ fontSize: 12.5 }}>Per-Deal Advisor &amp; Country Voice Setup</strong>
-
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <span>Deal Country / Locale Profile</span>
-                  <select
-                    className="shell-input"
-                    value={advisorCfg.countryAutoFromCity ? 'AUTO' : advisorCfg.countryCode}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'AUTO') {
-                        updateDealAdvisorProfile({ countryAutoFromCity: true });
-                      } else {
-                        const code = val as GeoCountryCode;
-                        const suggestion = GEO_LOCALE_PROFILES[code].regionalPersonas[0];
-                        updateDealAdvisorProfile({
-                          countryAutoFromCity: false,
-                          countryCode: code,
-                          presetId: suggestion.id,
-                          customName: suggestion.name,
-                          gender: suggestion.gender,
-                          voiceId: suggestion.voiceId,
-                        });
-                      }
+            {/* Inline Vault Unlock Prompt After Sign-Out -> Sign-In (Prevents Silent OS Voice Downgrade!) */}
+            {vaultKeyPromptVisible && !vaultSnap.hasGoogleKey && (
+              <div
+                className="card-calm"
+                style={{
+                  marginBottom: 0,
+                  borderColor: 'var(--anvaya-accent)',
+                  display: 'grid',
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 12.2, lineHeight: 1.45 }}>
+                  <strong>Key Vault is locked.</strong> Unlock your Vault (with Passkey or passphrase) to hear{' '}
+                  <strong>{persona.name}</strong>’s native regional voice ({activeGeo.shortTag}).
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    style={{ padding: '5px 10px', fontSize: 11.5 }}
+                    onClick={() => {
+                      setVaultKeyPromptVisible(false);
+                      setOpenDrawer('vault');
                     }}
                   >
-                    <option value="AUTO">Auto from Deal City ({activeGeo.label})</option>
-                    {(Object.keys(GEO_LOCALE_PROFILES) as GeoCountryCode[]).map((code) => (
-                      <option key={code} value={code}>
-                        {GEO_LOCALE_PROFILES[code].label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                  {activeGeo.regionalPersonas.map((rp) => (
-                    <button
-                      key={rp.id}
-                      type="button"
-                      className={'shell-btn ' + (persona.name === rp.name ? 'primary' : '')}
-                      style={{ padding: '3px 8px', fontSize: 11 }}
-                      onClick={() =>
-                        updateDealAdvisorProfile({
-                          presetId: rp.id,
-                          customName: rp.name,
-                          gender: rp.gender,
-                          voiceId: rp.voiceId,
-                          sarvamSpeaker: rp.gender === 'female' ? 'anushka' : 'manan',
-                        })
-                      }
-                    >
-                      {rp.name}
-                    </button>
-                  ))}
+                    🔑 Unlock Vault
+                  </button>
+                  <button
+                    type="button"
+                    className="shell-btn"
+                    style={{ padding: '5px 9px', fontSize: 11 }}
+                    onClick={() => void handleConnectVoiceSession(true, true)}
+                  >
+                    Use Browser Voice
+                  </button>
                 </div>
-
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <span>Custom Advisor Name for This Deal</span>
-                  <input
-                    className="shell-input"
-                    value={advisorCfg.customName}
-                    placeholder="Type any advisor name..."
-                    onChange={(e) =>
-                      updateDealAdvisorProfile({ customName: e.target.value })
-                    }
-                  />
-                </label>
-
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <span>Spoken Diction &amp; Language Register</span>
-                  <select
-                    className="shell-input"
-                    value={advisorCfg.languageMode}
-                    onChange={(e) =>
-                      updateDealAdvisorProfile({
-                        languageMode: e.target.value as LanguageRegisterMode,
-                      })
-                    }
-                  >
-                    <option value="regional_english">
-                      Regional Executive English ({activeGeo.englishBcp47})
-                    </option>
-                    {activeGeo.supportsHinglish && (
-                      <option value="hinglish_codemix">
-                        Hinglish Boardroom Code-Mix (English + Hindi)
-                      </option>
-                    )}
-                    <option value="native_local">
-                      Native Language ({activeGeo.nativeLanguageLabel})
-                    </option>
-                  </select>
-                </label>
-
-                {activeGeo.supportsSarvamBulbul && (
-                  <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                    <span>Indian Voice Engine</span>
-                    <select
-                      className="shell-input"
-                      value={advisorCfg.voiceEngine}
-                      onChange={(e) =>
-                        updateDealAdvisorProfile({
-                          voiceEngine: e.target.value as VoiceEngineChoice,
-                        })
-                      }
-                    >
-                      <option value="gemini_live">
-                        Gemini Live Native ({activeGeo.englishBcp47} · {persona.voiceId})
-                      </option>
-                      <option value="sarvam_bulbul">
-                        Sarvam Bulbul Indian Studio Voice (Requires Sarvam Key)
-                      </option>
-                    </select>
-                  </label>
-                )}
-
-                {activeGeo.supportsSarvamBulbul && advisorCfg.voiceEngine === 'sarvam_bulbul' && (
-                  <select
-                    className="shell-input"
-                    value={advisorCfg.sarvamSpeaker}
-                    onChange={(e) =>
-                      updateDealAdvisorProfile({ sarvamSpeaker: e.target.value })
-                    }
-                  >
-                    {SARVAM_BULBUL_SPEAKERS.map((sp) => (
-                      <option key={sp.id} value={sp.id}>
-                        {sp.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
               </div>
             )}
 
-            {/* Explicit Voice Listening ON / OFF Card (Zero Unwanted Hot-Mic!) */}
-            <div className={'voice-hero-card ' + (liveSnap?.listeningEnabled ? 'live' : '')}>
+            {/* Voice Control Card with Dedicated PAUSE / RESUME + Mic ON/OFF */}
+            <div
+              className={
+                'voice-hero-card ' +
+                (liveSnap?.paused
+                  ? 'paused'
+                  : liveSnap?.listeningEnabled
+                    ? 'live'
+                    : '')
+              }
+            >
               {!liveSnap?.connected && !liveSnap?.connecting ? (
                 <div style={{ display: 'grid', gap: 6 }}>
                   <div style={{ display: 'flex', gap: 6 }}>
@@ -1792,67 +1927,92 @@ export default function App() {
                     <button
                       type="button"
                       className="shell-btn"
-                      style={{ padding: '8px 10px', fontSize: 12 }}
-                      title="Connect voice session with microphone muted"
+                      style={{ padding: '8px 9px', fontSize: 11.5 }}
+                      title="Connect voice session with microphone off"
                       onClick={() => void handleConnectVoiceSession(false)}
                     >
-                      Standby (Mic Off)
+                      Standby
                     </button>
                   </div>
                   <div className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
-                    Mic is OFF. Tap Speak when ready ({resolvedAdvisor.effectiveBcp47}).
+                    Mic OFF &middot; {persona.voiceId} ({resolvedAdvisor.effectiveBcp47})
                   </div>
                 </div>
               ) : (
                 <div style={{ display: 'grid', gap: 8 }}>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    {/* Dedicated Pause / Resume Conversation Button */}
+                    <button
+                      type="button"
+                      className={'shell-btn ' + (liveSnap?.paused ? 'pause-btn-active' : 'primary')}
+                      style={{ flex: 1, padding: '7px 9px', fontSize: 12 }}
+                      onClick={() => {
+                        if (liveSnap?.paused) {
+                          void liveVoice.resumeConversation();
+                        } else {
+                          liveVoice.pauseConversation();
+                        }
+                      }}
+                    >
+                      {liveSnap?.paused ? '▶ Resume' : '⏸ Pause'}
+                    </button>
+
+                    {/* Mic ON / Mute Toggle */}
                     <button
                       type="button"
                       className={
                         'shell-btn ' +
-                        (liveSnap?.listeningEnabled ? 'listen-btn-on' : 'listen-btn-paused')
+                        (liveSnap?.listeningEnabled && !liveSnap?.paused
+                          ? 'listen-btn-on'
+                          : 'listen-btn-paused')
                       }
-                      style={{ flex: 1, padding: '8px 10px', fontSize: 12.5 }}
+                      style={{ flex: 1, padding: '7px 9px', fontSize: 12 }}
                       disabled={liveSnap?.connecting}
                       onClick={() =>
                         void liveVoice.setListeningEnabled(!liveSnap?.listeningEnabled)
                       }
                     >
                       {liveSnap?.connecting
-                        ? 'Connecting...'
-                        : liveSnap?.listeningEnabled
-                          ? '🔴 Listening ON — Tap to Mute Mic'
-                          : '🎙 Mic OFF — Tap to Listen'}
+                        ? '...'
+                        : liveSnap?.listeningEnabled && !liveSnap?.paused
+                          ? '🔴 Mic ON'
+                          : '🎙 Mic Off'}
                     </button>
+
                     <button
                       type="button"
                       className="shell-btn"
-                      style={{ padding: '8px 10px', fontSize: 12 }}
+                      style={{ padding: '7px 9px', fontSize: 11.5 }}
                       onClick={() => liveVoice.disconnect()}
                     >
                       End
                     </button>
                   </div>
 
-                  {liveSnap?.listeningEnabled && (
+                  {liveSnap?.paused && (
+                    <div className="mono-tag" style={{ fontSize: 10.5, color: '#92400E', fontWeight: 700 }}>
+                      ⏸ Conversation Paused — mic &amp; speaker halted. Tap Resume to continue.
+                    </div>
+                  )}
+
+                  {liveSnap?.listeningEnabled && !liveSnap?.paused && (
                     <div className="mic-meter-track">
                       <div
+                        ref={micBarDomRef}
                         className="mic-meter-fill"
-                        style={{
-                          width: `${Math.max(6, Math.round((liveSnap.micLevel || 0) * 100))}%`,
-                        }}
+                        style={{ width: '8%' }}
                       />
                     </div>
                   )}
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, cursor: 'pointer' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.2, cursor: 'pointer' }}>
                       <input
                         type="checkbox"
                         checked={Boolean(liveSnap?.autoPauseAfterTurn)}
                         onChange={(e) => liveVoice.setAutoPauseAfterTurn(e.target.checked)}
                       />
-                      <span>Auto-pause mic after reply</span>
+                      <span>Auto-mute after reply</span>
                     </label>
 
                     <button
@@ -1874,7 +2034,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Dynamic Deal-Grounded Conversation Feed (Zero Price Leakage When Locked!) */}
+            {/* Multilingual English-Normalized Transcript & Chat Feed */}
             <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="chat-bubble-agent">
                 <strong>{deal.meta.clientName}</strong> ({deal.brief.siteCity} &middot;{' '}
@@ -1889,17 +2049,70 @@ export default function App() {
                       financialGate.currency,
                       activeFxRate
                     )}.`
-                  : ' Financials locked for client safety.'}
+                  : ''}
               </div>
 
-              {visibleVoiceTurns.map((t, i) => (
-                <div
-                  key={`v-${i}`}
-                  className={t.speaker === 'user' ? 'chat-bubble-user' : 'chat-bubble-agent'}
-                >
-                  {t.text}
-                </div>
-              ))}
+              {visibleVoiceTurns.map((t) => {
+                const showRaw = Boolean(expandedRawTurnIds[t.id]);
+                return (
+                  <div
+                    key={t.id}
+                    className={t.speaker === 'user' ? 'chat-bubble-user' : 'chat-bubble-agent'}
+                  >
+                    {t.detectedLanguage && (
+                      <div
+                        className="mono-tag"
+                        style={{
+                          fontSize: 9.5,
+                          marginBottom: 3,
+                          opacity: 0.85,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                        }}
+                      >
+                        <span>🌐 Detected: {t.detectedLanguage} (English Log)</span>
+                        {t.rawOriginalText && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedRawTurnIds((prev) => ({
+                                ...prev,
+                                [t.id]: !prev[t.id],
+                              }))
+                            }
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'inherit',
+                              textDecoration: 'underline',
+                              cursor: 'pointer',
+                              fontSize: 9.5,
+                              padding: 0,
+                            }}
+                          >
+                            {showRaw ? 'Hide original' : 'Original'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div>{t.text}</div>
+                    {showRaw && t.rawOriginalText && (
+                      <div
+                        style={{
+                          marginTop: 5,
+                          paddingTop: 4,
+                          borderTop: '1px dashed rgba(140,140,140,0.4)',
+                          fontSize: 11.5,
+                          opacity: 0.85,
+                        }}
+                      >
+                        {t.rawOriginalText}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
 
               {chatFeed.map((item, idx) => (
                 <div
@@ -1911,20 +2124,16 @@ export default function App() {
               ))}
             </div>
 
-            {/* Quick Walkthrough & Sizing Chips + Chat Input */}
+            {/* Quick Action Chips & Input */}
             <div style={{ display: 'grid', gap: 7 }}>
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="shell-btn"
                   style={{ fontSize: 11, padding: '4px 8px' }}
-                  onClick={() =>
-                    void handleSendTurn(
-                      'Walk me through the assumptions, trade-offs, and deep-dive numbers'
-                    )
-                  }
+                  onClick={() => setDeepDiveModalOpen(true)}
                 >
-                  ∑ Walkthrough &amp; Math
+                  ∑ Deep-Dive Popup
                 </button>
                 <button
                   type="button"
@@ -1934,7 +2143,7 @@ export default function App() {
                     void handleSendTurn('Switch site to Chennai with 144 GPUs DLC')
                   }
                 >
-                  144-GPU Chennai DLC
+                  144G Chennai
                 </button>
                 <button
                   type="button"
@@ -1971,7 +2180,7 @@ export default function App() {
 
         {/* Zone 3: Active Stage Canvas */}
         <section className="anchored-canvas">
-          {/* 4-Tile Executive KPI Strip — Strictly Masks Financials Until Unlocked! */}
+          {/* 4-Tile Executive KPI Strip */}
           <div className="kpi-grid">
             <div className="kpi-tile">
               <div className="mono-tag" style={{ opacity: 0.72 }}>COMPUTE</div>
@@ -2090,13 +2299,13 @@ export default function App() {
                     {persona.name} ({activeGeo.shortTag})
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="shell-btn"
-                    onClick={() => setActiveStage(2)}
+                    onClick={() => setDeepDiveModalOpen(true)}
                   >
-                    ∑ Walkthrough &amp; Math
+                    ∑ Pop-Open Deep-Dive Numbers
                   </button>
                   <button
                     type="button"
@@ -2151,7 +2360,7 @@ export default function App() {
                   </label>
 
                   <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Deployment City (Climate, Seismic &amp; Country Locale)</strong>
+                    <strong>Deployment City (Auto-Adapts Climate, Seismic &amp; Regional Advisor)</strong>
                     <select
                       className="shell-input"
                       value={deal.brief.siteCity}
@@ -2357,13 +2566,22 @@ export default function App() {
                 <h2 className="editorial-title" style={{ fontSize: 24 }}>
                   2. Compute, Fabric, Guided MDC Builder &amp; Runtime
                 </h2>
-                <button
-                  type="button"
-                  className="shell-btn accent"
-                  onClick={() => setActiveStage(2)}
-                >
-                  Next: 3. Walkthrough &amp; Math →
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="shell-btn"
+                    onClick={() => setDeepDiveModalOpen(true)}
+                  >
+                    ∑ Numbers Popup
+                  </button>
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    onClick={() => setActiveStage(2)}
+                  >
+                    Next: 3. Walkthrough →
+                  </button>
+                </div>
               </div>
 
               <div className="card-calm" style={{ marginBottom: 0 }}>
@@ -2423,7 +2641,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* AI Network Fabric + Visual Trade-Off Chart (Zero Price Leak!) */}
               <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong>
@@ -2504,14 +2721,12 @@ export default function App() {
                 )}
               </div>
 
-              {/* Guided 5-Step MDC & Facility Builder */}
               <MdcVisualBuilder
                 deal={deal}
                 catalog={catalog}
                 onUpdateMdc={(mutator) => commitDealMutation('mdc', mutator)}
               />
 
-              {/* RDMA Storage + Inference Runtime & Throughput Chart */}
               <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
                 <strong>RDMA Context Storage &amp; Inference Runtime Optimization</strong>
                 <div className="form-grid-2">
@@ -2618,7 +2833,7 @@ export default function App() {
             </div>
           )}
 
-          {/* STAGE 3: SOLUTION WALKTHROUGH, ASSUMPTIONS, TRADE-OFFS & DEEP-DIVE MATH */}
+          {/* STAGE 3: SOLUTION WALKTHROUGH */}
           {activeStage === 2 && (
             <SolutionWalkthroughPanel
               deal={deal}
@@ -2660,9 +2875,10 @@ export default function App() {
                 annotations={activeAnnotations}
                 onChangeAnnotations={(next) => {
                   const updated = {
-                    ...annotationsByCanvas,
+                    ...annotationsRef.current,
                     [activeBranch.canvasId]: next,
                   };
+                  annotationsRef.current = updated;
                   setAnnotationsByCanvas(updated);
                   persistWorkbook(canvases, activeBranch.canvasId, updated);
                 }}
@@ -2684,6 +2900,7 @@ export default function App() {
                         {financialGate.unlocked && (
                           <th>Turnkey ({financialGate.currency})</th>
                         )}
+                        <th>Manage</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2713,6 +2930,20 @@ export default function App() {
                               </strong>
                             </td>
                           )}
+                          <td>
+                            {c.canvasId !== 'canvas-baseline' ? (
+                              <button
+                                type="button"
+                                className="shell-btn"
+                                style={{ padding: '3px 8px', fontSize: 11 }}
+                                onClick={() => handleDeleteCanvas(c.canvasId, c.label)}
+                              >
+                                Delete
+                              </button>
+                            ) : (
+                              <span className="mono-tag">Primary</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -2722,7 +2953,7 @@ export default function App() {
             </div>
           )}
 
-          {/* STAGE 5: STRICT ON-REQUEST FINANCIAL GATE (MULTI-CURRENCY + COST/MARGIN PROMPT) */}
+          {/* STAGE 5: STRICT ON-REQUEST FINANCIAL GATE */}
           {activeStage === 4 && (
             <FinancialGatePanel
               deal={deal}
@@ -2884,7 +3115,7 @@ export default function App() {
                 <button
                   type="button"
                   className="shell-btn accent"
-                  onClick={() => void handleSaveDealToDrive()}
+                  onClick={() => void handleSaveDealToDrive(false)}
                 >
                   Save to Google Drive
                 </button>
@@ -2895,6 +3126,36 @@ export default function App() {
         </section>
       </main>
 
+      {/* Unclipped Centered Advisor & Multilingual Room Modal */}
+      <AdvisorConfigModal
+        isOpen={advisorModalOpen}
+        onClose={() => setAdvisorModalOpen(false)}
+        advisorCfg={advisorCfg}
+        activeGeo={activeGeo}
+        persona={persona}
+        siteCity={deal.brief.siteCity}
+        onUpdateProfile={updateDealAdvisorProfile}
+      />
+
+      {/* Pop-Open Deep-Dive Numbers & Live Math Walkthrough Modal */}
+      <DeepDiveNumbersModal
+        isOpen={deepDiveModalOpen}
+        onClose={() => setDeepDiveModalOpen(false)}
+        deal={deal}
+        catalog={catalog}
+        topologyRows={topologyRows}
+        activeStep={deepDiveTab}
+        onSelectStep={setDeepDiveTab}
+        advisorName={persona.name}
+        onNarrateStep={(prompt) => {
+          void handleSendTurn(prompt);
+        }}
+        financialsUnlocked={financialGate.unlocked}
+        financialAudienceMode={financialGate.audienceMode}
+        currency={financialGate.currency}
+        fxRate={activeFxRate}
+      />
+
       {/* Slide-Over Drawers */}
       {openDrawer !== 'none' && (
         <div className="drawer-overlay" onClick={() => setOpenDrawer('none')}>
@@ -2902,9 +3163,9 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h3 className="editorial-title" style={{ fontSize: 22 }}>
                 {openDrawer === 'vault'
-                  ? 'Key Vault, Kosh Models & Surface Theme'
+                  ? 'Key Vault, Kosh Models & Theme'
                   : openDrawer === 'deals'
-                    ? 'Deal Workbooks & Drive Vault'
+                    ? 'Deal Workbooks & Iteration Pruning'
                     : openDrawer === 'bom'
                       ? 'Bill of Materials'
                       : openDrawer === 'memory'
@@ -2924,20 +3185,26 @@ export default function App() {
                 userEmail={session.email}
                 personaId={advisorCfg.presetId}
                 onSelectPersona={(pid) => {
-                  const found = INDIC_PERSONA_PRESETS.find((p) => p.id === pid);
+                  const found = findPersonaInGlobalRegistry(pid);
                   if (found) {
                     updateDealAdvisorProfile({
+                      countryAutoFromCity: false,
+                      countryCode: found.countryCode,
                       presetId: found.id,
                       customName: found.name,
+                      customNamePinned: false,
                       gender: found.gender,
                       voiceId: found.voiceId,
+                      sarvamSpeaker:
+                        found.defaultSarvamSpeaker ||
+                        (found.gender === 'female' ? 'anushka' : 'manan'),
                     });
                   }
                 }}
                 canvasTheme={canvasTheme}
                 onSelectCanvasTheme={setCanvasTheme}
                 whiteLabel={whiteLabel}
-                onToggleWhiteLabel={setWhiteLabel}
+                onToggleWhiteLabel={(val) => setViewLens(val ? 'customer' : 'executive')}
                 logos={logos}
                 onLogosChanged={() => setLogos(loadBrandLogos('anchor'))}
                 onVaultUpdated={handleVaultUpdated}
@@ -2970,22 +3237,24 @@ export default function App() {
                         initialPayload: fresh,
                         initialActiveNode: 'brief',
                       });
+                      activeCanvasIdRef.current = 'canvas-baseline';
+                      const freshAnns = { 'canvas-baseline': createEmptyAnnotations() };
+                      annotationsRef.current = freshAnns;
                       const list = graph.listCanvases();
+                      setAnnotationsByCanvas(freshAnns);
                       setCanvases(list);
                       setActiveCanvasId('canvas-baseline');
                       setChatFeed([]);
-                      persistWorkbook(list, 'canvas-baseline', {
-                        'canvas-baseline': createEmptyAnnotations(),
-                      });
+                      persistWorkbook(list, 'canvas-baseline', freshAnns);
                       setOpenDrawer('none');
                     }}
                   >
-                    + New Deal
+                    + New Blank Deal
                   </button>
                   <button
                     type="button"
                     className="shell-btn accent"
-                    onClick={() => void handleSaveDealToDrive()}
+                    onClick={() => void handleSaveDealToDrive(false)}
                   >
                     Save to Drive
                   </button>
@@ -2997,26 +3266,74 @@ export default function App() {
                     Refresh Drive
                   </button>
                 </div>
+
+                {/* Active Workbook Option Tabs Pruning */}
+                {canvases.length > 1 && (
+                  <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 6 }}>
+                    <strong>Active Workbook Option Iterations ({canvases.length})</strong>
+                    {canvases.map((c) => (
+                      <div
+                        key={c.canvasId}
+                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}
+                      >
+                        <span>
+                          <strong>{c.label}</strong> ({c.payload.sizing.computeSummary?.totalGpus ?? 0} GPUs)
+                        </span>
+                        {c.canvasId !== 'canvas-baseline' ? (
+                          <button
+                            type="button"
+                            className="shell-btn"
+                            style={{ padding: '3px 8px', fontSize: 11 }}
+                            onClick={() => handleDeleteCanvas(c.canvasId, c.label)}
+                          >
+                            Delete Tab
+                          </button>
+                        ) : (
+                          <span className="mono-tag">Baseline</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {driveStatus && <div className="card-calm mono-tag">{driveStatus}</div>}
+
                 {driveDeals.map((d) => (
                   <div
                     key={d.fileId}
                     className="card-calm"
-                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 0 }}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      marginBottom: 0,
+                    }}
                   >
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <strong>{d.name}</strong>
                       <div className="mono-tag" style={{ fontSize: 10 }}>
                         {d.modifiedTime?.slice(0, 16).replace('T', ' ')}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="shell-btn"
-                      onClick={() => void handleLoadDealFromDrive(d.fileId)}
-                    >
-                      Open
-                    </button>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="shell-btn"
+                        onClick={() => void handleLoadDealFromDrive(d.fileId)}
+                      >
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        className="shell-btn"
+                        style={{ color: 'var(--anvaya-accent)' }}
+                        title="Move old deal iteration to Google Drive Trash"
+                        onClick={() => void handleTrashDriveDeal(d.fileId, d.name)}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

@@ -249,6 +249,8 @@ export type DisplayCurrencyCode = 'INR' | 'USD' | 'EUR';
 export interface DealAdvisorSavedConfig {
   presetId: string;
   customName: string;
+  customNamePinned?: boolean;
+  multilingualRoomAutoDetect?: boolean;
   gender: 'male' | 'female';
   voiceId: string;
   countryCode: 'IN' | 'FR' | 'DE' | 'ES' | 'AE_SG' | 'GLOBAL';

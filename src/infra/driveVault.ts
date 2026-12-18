@@ -184,3 +184,20 @@ export async function saveDealToVault(
   const saved = (await res.json()) as { id: string; name: string };
   return { fileId: saved.id, fileName: saved.name };
 }
+
+export async function trashDealInVault(
+  accessToken: string,
+  fileId: string
+): Promise<void> {
+  const res = await fetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ trashed: true }),
+  });
+  if (!res.ok) {
+    await handleDriveError(res, 'Trash Deal Iteration');
+  }
+}

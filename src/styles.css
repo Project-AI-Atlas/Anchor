@@ -438,3 +438,99 @@ body {
   border: 1.5px solid var(--anvaya-ink) !important;
   color: var(--anvaya-ink) !important;
 }
+
+
+/* Anti-clipping safeguards for left voice dock on Pixel Fold */
+.voice-dock {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.voice-dock select,
+.voice-dock input,
+.voice-dock button {
+  max-width: 100%;
+}
+
+/* Pause state styling */
+.voice-hero-card.paused {
+  border-color: #C29B38;
+  background: rgba(194, 155, 56, 0.12);
+}
+
+.pause-btn-active {
+  background: #C29B38 !important;
+  border-color: #C29B38 !important;
+  color: #FFFFFF !important;
+}
+
+/* Option Tab Inline Delete Button */
+.canvas-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  border: 1px solid transparent;
+}
+
+.canvas-tab-wrap.active {
+  background: var(--anvaya-surface);
+  border-color: var(--anvaya-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.canvas-tab-close {
+  border: none;
+  background: transparent;
+  color: var(--anvaya-ink-muted);
+  cursor: pointer;
+  padding: 3px 7px 3px 2px;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.72;
+}
+
+.canvas-tab-close:hover {
+  color: var(--anvaya-accent);
+  opacity: 1;
+}
+
+/* Centered Unclipped Modals (Advisor Config & Pop-Open Deep-Dive Numbers) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 12, 16, 0.56);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 85;
+  overflow-y: auto;
+}
+
+.modal-card-md {
+  width: min(640px, 96vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--anvaya-bg);
+  color: var(--anvaya-ink);
+  border: 1px solid var(--anvaya-border);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.25);
+  display: grid;
+  gap: 12px;
+}
+
+.modal-card-lg {
+  width: min(980px, 97vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--anvaya-bg);
+  color: var(--anvaya-ink);
+  border: 1px solid var(--anvaya-border);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.28);
+  display: grid;
+  gap: 14px;
+}
