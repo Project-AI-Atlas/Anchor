@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MultiOptionComparisonChart,
+  ThroughputLatencyComparisonChart,
+  TopologyTradeoffChart,
+} from './components/ArchitectureCharts';
 import { BrandMark } from './components/BrandMark';
+import {
+  FinancialGatePanel,
+  type FinancialGateState,
+} from './components/FinancialGatePanel';
 import { KoshVaultDrawer } from './components/KoshVaultDrawer';
 import { MandalaSpatialBoard } from './components/MandalaSpatialBoard';
+import { MdcVisualBuilder } from './components/MdcVisualBuilder';
+import { SolutionWalkthroughPanel } from './components/SolutionWalkthroughPanel';
 import { STARTER_MASTER_CATALOG } from './data/starterCatalog';
 import { compareNetworkTopologies } from './engines/networkEngine';
 import {
@@ -16,11 +27,15 @@ import {
 } from './engines/pillarHealth';
 import {
   fetchRestrictedCatalog,
+  fetchRestrictedPlaybooks,
   listDealsInVault,
   loadDealFromVault,
   saveDealToVault,
 } from './infra/driveVault';
-import { formatInrCrore } from './infra/formatters';
+import {
+  formatMoneyInCurrency,
+  resolveFxRateInrPerUnit,
+} from './infra/formatters';
 import {
   signInWithShellProvider,
   signOutShellSession,
@@ -40,6 +55,16 @@ import {
 import { BoundedLoopController } from './platform/harness/boundedLoop';
 import { DirectedGraphRunner, type CanvasBranch } from './platform/harness/graphRunner';
 import { OrchestrationHarness } from './platform/harness/orchestrationHarness';
+import {
+  buildGeoDictionSystemInstruction,
+  GEO_LOCALE_PROFILES,
+  resolveEffectivePersonaAndLocale,
+  SARVAM_BULBUL_SPEAKERS,
+  type DealAdvisorProfileConfig,
+  type GeoCountryCode,
+  type LanguageRegisterMode,
+  type VoiceEngineChoice,
+} from './platform/locale/geoVoiceLocale';
 import { ScopedMemoryManager, type MemoryEntry } from './platform/memory/scopedMemory';
 import { Decision2Adapter } from './platform/models/decision2Adapter';
 import {
@@ -53,12 +78,12 @@ import { KoshVaultBridge } from './platform/vault/koshVaultBridge';
 import type {
   AnchorProject,
   ComputeFormFactor,
-  CoolingStrategyChoice,
   CustomerArchetype,
   DriveDealSummary,
   MasterCatalog,
   NetworkTopologyOption,
   PillarId,
+  PlaybookFile,
   ServingEngineChoice,
   WorkloadProfile,
 } from './types/anchorProject';
@@ -80,7 +105,14 @@ interface ChatFeedItem {
   text: string;
 }
 
-const STAGES = ['1. Brief', '2. Shape', '3. Blueprint', '4. Commercials', '5. Freeze'];
+const STAGES = [
+  '1. Brief',
+  '2. Shape & MDC',
+  '3. Walkthrough & Math',
+  '4. Blueprint',
+  '5. Commercials',
+  '6. Freeze',
+];
 
 const GRAPH_SPECS: Array<{ id: PillarId; label: string; downstream: PillarId[] }> = [
   { id: 'brief', label: '1. Brief', downstream: ['compute', 'network', 'mdc', 'storage', 'optimization', 'commercials'] },
@@ -96,14 +128,15 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
   {
     name: 'update_anchor_deal',
     description:
-      'Updates the active AI infrastructure deal parameters (city, GPU count, cooling/DLC form factor, archetype, workload, network fabric, quantization, option branching, or active UI stage) and recalculates all 9 deterministic sizing engines.',
+      'Updates active AI infrastructure deal parameters (city, GPU count, DLC/air form factor, archetype, workload, network fabric, quantization, option branching) OR switches the visual screen to the Solution Walkthrough & Deep-Dive Math view or MDC Builder.',
     parameters: {
       type: 'OBJECT',
       properties: {
         clientName: { type: 'STRING', description: 'Optional updated client or mission name.' },
         siteCity: {
           type: 'STRING',
-          description: 'Deployment city such as Guwahati, Chennai, Navi Mumbai, Bengaluru, Hyderabad, or New Delhi.',
+          description:
+            'Deployment city such as Guwahati, Chennai, Navi Mumbai, Bengaluru, Hyderabad, New Delhi, Paris, Munich, Zurich, or Singapore.',
         },
         targetGpus: { type: 'NUMBER', description: 'Target GPU count (e.g. 32, 64, 72, 144, 288).' },
         formFactor: {
@@ -133,9 +166,20 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
           type: 'STRING',
           description: 'If set, branches a new parallel option tab with this label before applying changes.',
         },
+        openWalkthroughDeepDive: {
+          type: 'BOOLEAN',
+          description:
+            'Set true when the user asks to see original requirements, walkthrough build-up, assumptions, trade-offs, or deep-dive calculation numbers on screen.',
+        },
+        walkthroughFocusStep: {
+          type: 'NUMBER',
+          description:
+            'Optional walkthrough step 0..5 (0=All, 1=Compute Floor, 2=Storage, 3=Fabric Trade-Offs, 4=Thermal & MDC, 5=Runtime Uplift).',
+        },
         goToStage: {
           type: 'NUMBER',
-          description: 'Optional stage number 1 to 5 (1=Brief, 2=Shape, 3=Blueprint, 4=Commercials, 5=Freeze).',
+          description:
+            'Optional stage number 1 to 6 (1=Brief, 2=Shape & MDC, 3=Walkthrough & Math, 4=Blueprint, 5=Commercials, 6=Freeze).',
         },
       },
     },
@@ -171,6 +215,7 @@ export default function App() {
 
   const [catalog, setCatalog] = useState<MasterCatalog>(STARTER_MASTER_CATALOG);
   const [catalogSourceLabel, setCatalogSourceLabel] = useState<string>('Starter v2 Catalog');
+  const [playbooks, setPlaybooks] = useState<PlaybookFile[]>([]);
 
   const [canvasTheme, setCanvasTheme] = useState<CanvasSurfaceThemeId>('manuscript');
   const [whiteLabel, setWhiteLabel] = useState<boolean>(false);
@@ -180,11 +225,23 @@ export default function App() {
 
   const [activeStage, setActiveStage] = useState<number>(0);
   const [showAdvancedBrief, setShowAdvancedBrief] = useState<boolean>(false);
+  const [showAdvisorConfig, setShowAdvisorConfig] = useState<boolean>(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState<boolean>(false);
-  const [personaId, setPersonaId] = useState<string>('vidur');
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [utterance, setUtterance] = useState<string>('');
   const [busyTurn, setBusyTurn] = useState<boolean>(false);
+
+  // Walkthrough & Deep-Dive Math State
+  const [showDeepMath, setShowDeepMath] = useState<boolean>(true);
+  const [walkthroughStep, setWalkthroughStep] = useState<number>(0);
+
+  // Strict Financial Confidentiality Gate (ALWAYS starts LOCKED!)
+  const [financialGate, setFinancialGate] = useState<FinancialGateState>({
+    unlocked: false,
+    audienceMode: 'client_indicative',
+    currency: 'INR',
+    customFxRate: null,
+  });
 
   const [openDrawer, setOpenDrawer] = useState<
     'none' | 'vault' | 'deals' | 'memory' | 'bom' | 'gate3'
@@ -202,7 +259,6 @@ export default function App() {
   const [renameDraft, setRenameDraft] = useState<string>('');
   const [vaultTick, setVaultTick] = useState<number>(0);
 
-  // Stable callback so KoshVaultDrawer never re-triggers mount effects
   const handleVaultUpdated = useCallback(() => {
     setVaultTick((t) => t + 1);
   }, []);
@@ -211,7 +267,6 @@ export default function App() {
     () => createPersistenceDriver('indexeddb', { indexedDbName: 'anchor_gate4_store' }),
     []
   );
-  // Start locked until a real .yantra-vault or API key is unlocked!
   const vault = useMemo(() => new KoshVaultBridge({ walletCapUsd: 10 }), []);
 
   const decision2 = useMemo(
@@ -234,11 +289,6 @@ export default function App() {
     [decision2, memory, graph]
   );
 
-  const persona = useMemo(
-    () => INDIC_PERSONA_PRESETS.find((p) => p.id === personaId) ?? INDIC_PERSONA_PRESETS[0],
-    [personaId]
-  );
-
   const [canvases, setCanvases] = useState<Array<CanvasBranch<PillarId, AnchorProject>>>(() =>
     graph.listCanvases()
   );
@@ -259,6 +309,25 @@ export default function App() {
   const deal = activeBranch.payload;
   const activeAnnotations =
     annotationsByCanvas[activeBranch.canvasId] ?? createEmptyAnnotations();
+
+  // Per-Deal Resolved Advisor Persona + Geo/Country Voice & Diction Profile!
+  const resolvedAdvisor = useMemo(
+    () => resolveEffectivePersonaAndLocale(deal.meta.advisorProfile, deal.brief.siteCity),
+    [deal.meta.advisorProfile, deal.brief.siteCity]
+  );
+  const persona = resolvedAdvisor.persona;
+  const activeGeo = resolvedAdvisor.geo;
+  const advisorCfg = resolvedAdvisor.profile;
+
+  const activeFxRate = useMemo(
+    () =>
+      resolveFxRateInrPerUnit(
+        financialGate.currency,
+        catalog.meta.fxRates,
+        financialGate.customFxRate
+      ),
+    [financialGate.currency, financialGate.customFxRate, catalog.meta.fxRates]
+  );
 
   const [chatFeed, setChatFeed] = useState<ChatFeedItem[]>([]);
 
@@ -285,6 +354,13 @@ export default function App() {
 
   useEffect(() => {
     applyMultiCanvasThemeToDom(canvasTheme, whiteLabel);
+    if (whiteLabel) {
+      setFinancialGate((prev) =>
+        prev.audienceMode === 'internal_deal_desk'
+          ? { ...prev, unlocked: false, audienceMode: 'client_indicative' }
+          : prev
+      );
+    }
   }, [canvasTheme, whiteLabel]);
 
   useEffect(() => {
@@ -362,18 +438,39 @@ export default function App() {
     void refreshMemoryLedger(deal.meta.dealId);
   }, [deal.meta.dealId, refreshMemoryLedger]);
 
-  // On Google OAuth sign-in: pull restricted Master Catalog AND pre-discover cloud .yantra-vault!
+  // On Google OAuth sign-in: pull restricted Master Catalog, Playbooks & pre-discover cloud .yantra-vault
   useEffect(() => {
     if (session?.provider === 'google' && session.accessToken) {
       if (extConfig?.drive?.catalogFileId) {
         fetchRestrictedCatalog(session.accessToken, extConfig.drive.catalogFileId)
           .then((remoteCat) => {
-            setCatalog(remoteCat);
+            setCatalog({
+              ...remoteCat,
+              facility: {
+                ...remoteCat.facility,
+                siteBaselines: [
+                  ...remoteCat.facility.siteBaselines,
+                  ...STARTER_MASTER_CATALOG.facility.siteBaselines.filter(
+                    (sb) =>
+                      !remoteCat.facility.siteBaselines.some(
+                        (r) => r.city.toLowerCase() === sb.city.toLowerCase()
+                      )
+                  ),
+                ],
+              },
+            });
             setCatalogSourceLabel(`Drive Catalog ${remoteCat.meta.catalogVersion}`);
           })
           .catch(() => {
             setCatalogSourceLabel('Starter v2 Catalog');
           });
+      }
+      if (extConfig?.drive?.playbooksFolderId) {
+        fetchRestrictedPlaybooks(session.accessToken, extConfig.drive.playbooksFolderId)
+          .then((loadedPlaybooks) => {
+            setPlaybooks(loadedPlaybooks);
+          })
+          .catch(() => {});
       }
       void vault.discoverDriveVaults(session.accessToken).catch(() => {});
     }
@@ -413,6 +510,28 @@ export default function App() {
     return computedOut;
   }
 
+  function updateDealAdvisorProfile(
+    patch: Partial<DealAdvisorProfileConfig>
+  ): void {
+    const nextProfile: DealAdvisorProfileConfig = {
+      ...advisorCfg,
+      ...patch,
+    };
+    commitDealMutation(
+      'brief',
+      (draft) => {
+        draft.meta.advisorProfile = nextProfile;
+        if (patch.countryCode && !financialGate.unlocked) {
+          const nextDefaultCur = GEO_LOCALE_PROFILES[patch.countryCode].defaultCurrency;
+          draft.commercial.displayCurrency = nextDefaultCur;
+          setFinancialGate((fg) => ({ ...fg, currency: nextDefaultCur }));
+        }
+        return draft;
+      },
+      false
+    );
+  }
+
   function handleBranchCanvas(customLabel?: string): string {
     const nextIndex = canvases.length;
     const label = customLabel || `Option ${String.fromCharCode(65 + nextIndex)}`;
@@ -437,7 +556,6 @@ export default function App() {
     return branched.canvasId;
   }
 
-  // Keep a live ref to voice tool execution so WebSocket callbacks always use fresh state!
   const voiceToolExecRef = useRef<
     (toolName: string, args: Record<string, unknown>) => Promise<string>
   >(async () => 'Ready');
@@ -447,101 +565,171 @@ export default function App() {
       return `Executed ${toolName}.`;
     }
 
+    if (args.openWalkthroughDeepDive === true) {
+      setActiveStage(2);
+      setShowDeepMath(true);
+      if (typeof args.walkthroughFocusStep === 'number') {
+        setWalkthroughStep(Math.max(0, Math.min(5, Math.round(args.walkthroughFocusStep))));
+      } else {
+        setWalkthroughStep(0);
+      }
+    } else if (typeof args.goToStage === 'number' && args.goToStage >= 1 && args.goToStage <= 6) {
+      setActiveStage(Math.round(args.goToStage) - 1);
+    }
+
     let targetCanvasId = activeBranch.canvasId;
     if (typeof args.branchOptionName === 'string' && args.branchOptionName.trim()) {
       targetCanvasId = handleBranchCanvas(args.branchOptionName.trim());
     }
 
-    if (typeof args.goToStage === 'number' && args.goToStage >= 1 && args.goToStage <= 5) {
-      setActiveStage(Math.round(args.goToStage) - 1);
-    }
-
-    const updated = commitDealMutation(
-      'brief',
-      (draft) => {
-        if (typeof args.clientName === 'string' && args.clientName.trim()) {
-          draft.meta.clientName = args.clientName.trim();
-        }
-        if (typeof args.siteCity === 'string' && args.siteCity.trim()) {
-          draft.brief.siteCity = args.siteCity.trim();
-        }
-        if (typeof args.targetGpus === 'number' && args.targetGpus >= 8) {
-          draft.brief.useCase.overrideGpuCount = Math.round(args.targetGpus);
-        }
-        if (
-          args.formFactor === 'dlc_rack' ||
-          args.formFactor === 'air_server' ||
-          args.formFactor === 'auto'
-        ) {
-          draft.brief.computeFormFactor = args.formFactor;
-        }
-        if (
-          args.archetype === 'public_psu_ministry' ||
-          args.archetype === 'commercial_ai_factory' ||
-          args.archetype === 'private_enterprise'
-        ) {
-          const arch = args.archetype;
-          draft.brief.archetype = arch;
-          draft.commercial.marginPct = catalog.archetypes[arch].defaultMarginPct;
-          draft.commercial.contingencyPct = catalog.archetypes[arch].defaultContingencyPct;
-          draft.commercial.paymentMilestones =
-            catalog.archetypes[arch].defaultPaymentMilestones;
-        }
-        if (
-          args.workloadProfile === 'sovereign_rag' ||
-          args.workloadProfile === 'agentic_long_context' ||
-          args.workloadProfile === 'commercial_maas' ||
-          args.workloadProfile === 'multi_node_training' ||
-          args.workloadProfile === 'hybrid_train_infer'
-        ) {
-          draft.brief.useCase.workloadProfile = args.workloadProfile;
-        }
-        if (
-          args.networkTopology === 'roce_2rail_oversub' ||
-          args.networkTopology === 'roce_4rail_balanced' ||
-          args.networkTopology === 'ib_8rail_fat_tree' ||
-          args.networkTopology === 'rail_only' ||
-          args.networkTopology === 'dragonfly'
-        ) {
-          draft.sizing.networkTopologyChoice = args.networkTopology;
-        }
-        if (
-          args.quantization === 'fp16' ||
-          args.quantization === 'fp8' ||
-          args.quantization === 'fp4'
-        ) {
-          draft.sizing.optimizationProfile.quantization = args.quantization;
-        }
-        if (typeof args.applyDownsize === 'boolean') {
-          draft.sizing.optimizationProfile.downsizeApplied = args.applyDownsize;
-        }
-        return draft;
-      },
-      true,
-      targetCanvasId
+    const hasDealFieldChanges = Boolean(
+      args.clientName ||
+        args.siteCity ||
+        args.targetGpus ||
+        args.formFactor ||
+        args.archetype ||
+        args.workloadProfile ||
+        args.networkTopology ||
+        args.quantization ||
+        typeof args.applyDownsize === 'boolean'
     );
 
-    const summary = `Canvas updated: ${updated.meta.clientName} in ${updated.brief.siteCity}, ${
+    const updated = hasDealFieldChanges
+      ? commitDealMutation(
+          'brief',
+          (draft) => {
+            if (typeof args.clientName === 'string' && args.clientName.trim()) {
+              draft.meta.clientName = args.clientName.trim();
+            }
+            if (typeof args.siteCity === 'string' && args.siteCity.trim()) {
+              draft.brief.siteCity = args.siteCity.trim();
+            }
+            if (typeof args.targetGpus === 'number' && args.targetGpus >= 8) {
+              draft.brief.useCase.overrideGpuCount = Math.round(args.targetGpus);
+            }
+            if (
+              args.formFactor === 'dlc_rack' ||
+              args.formFactor === 'air_server' ||
+              args.formFactor === 'auto'
+            ) {
+              draft.brief.computeFormFactor = args.formFactor;
+            }
+            if (
+              args.archetype === 'public_psu_ministry' ||
+              args.archetype === 'commercial_ai_factory' ||
+              args.archetype === 'private_enterprise'
+            ) {
+              const arch = args.archetype;
+              draft.brief.archetype = arch;
+              draft.commercial.marginPct = catalog.archetypes[arch].defaultMarginPct;
+              draft.commercial.contingencyPct = catalog.archetypes[arch].defaultContingencyPct;
+              draft.commercial.paymentMilestones =
+                catalog.archetypes[arch].defaultPaymentMilestones;
+            }
+            if (
+              args.workloadProfile === 'sovereign_rag' ||
+              args.workloadProfile === 'agentic_long_context' ||
+              args.workloadProfile === 'commercial_maas' ||
+              args.workloadProfile === 'multi_node_training' ||
+              args.workloadProfile === 'hybrid_train_infer'
+            ) {
+              draft.brief.useCase.workloadProfile = args.workloadProfile;
+            }
+            if (
+              args.networkTopology === 'roce_2rail_oversub' ||
+              args.networkTopology === 'roce_4rail_balanced' ||
+              args.networkTopology === 'ib_8rail_fat_tree' ||
+              args.networkTopology === 'rail_only' ||
+              args.networkTopology === 'dragonfly'
+            ) {
+              draft.sizing.networkTopologyChoice = args.networkTopology;
+            }
+            if (
+              args.quantization === 'fp16' ||
+              args.quantization === 'fp8' ||
+              args.quantization === 'fp4'
+            ) {
+              draft.sizing.optimizationProfile.quantization = args.quantization;
+            }
+            if (typeof args.applyDownsize === 'boolean') {
+              draft.sizing.optimizationProfile.downsizeApplied = args.applyDownsize;
+            }
+            return draft;
+          },
+          true,
+          targetCanvasId
+        )
+      : deal;
+
+    const priceClause = financialGate.unlocked
+      ? `, customer turnkey investment ${formatMoneyInCurrency(
+          updated.commercial.totalCustomerPriceInclTax,
+          financialGate.currency,
+          activeFxRate
+        )} incl. tax`
+      : ' (financials currently locked for client privacy)';
+
+    return `Screen updated: ${updated.meta.clientName} in ${updated.brief.siteCity}, ${
       updated.sizing.computeSummary?.totalGpus ?? 0
     } GPUs (${updated.sizing.computeSummary?.formFactorUsed}), ${
       updated.sizing.facilityEnvelope.totalItLoadKw
-    } kW IT load at PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.3}, turnkey customer investment ${formatInrCrore(
-      updated.commercial.totalCustomerPriceInclTax
-    )} including GST.`;
-    return summary;
+    } kW IT load across ${updated.sizing.facilityEnvelope.totalRacks} racks at PUE ${
+      updated.sizing.mdcSummary?.estimatedPue ?? 1.25
+    }, ${updated.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s${priceClause}.`;
   };
 
   const handleTurnRef = useRef<(text: string) => Promise<string>>(async () => '');
 
+  // Keep LiveVoiceAdapter synced with Geo-Diction, Locale, Playbooks & Financial Confidentiality Gate
   useEffect(() => {
-    const dealContext = `Active Deal: ${deal.meta.clientName} (${deal.meta.dealName}) in ${deal.brief.siteCity} on canvas "${activeBranch.label}". Current sizing: ${deal.sizing.computeSummary?.totalGpus ?? 0} GPUs (${deal.sizing.computeSummary?.formFactorUsed}), ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.3}, ${deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s, Turnkey price ${formatInrCrore(deal.commercial.totalCustomerPriceInclTax)} incl. GST.`;
+    const geoDictionPrompt = buildGeoDictionSystemInstruction({
+      profile: advisorCfg,
+      geo: activeGeo,
+      persona,
+      financialsUnlocked: financialGate.unlocked,
+      financialAudienceMode: financialGate.audienceMode,
+      displayCurrency: financialGate.currency,
+    });
+
+    const priceContext = financialGate.unlocked
+      ? `Turnkey investment: ${formatMoneyInCurrency(
+          deal.commercial.totalCustomerPriceInclTax,
+          financialGate.currency,
+          activeFxRate
+        )} incl. tax.`
+      : 'Financials: LOCKED (do not quote prices, costs, or margins).';
+
+    const playbookNote =
+      playbooks.length > 0
+        ? `Loaded Engineering Playbooks: ${playbooks.map((p) => p.name).join(', ')}.`
+        : '';
+
+    const dealContext = `Active Deal: ${deal.meta.clientName} (${deal.meta.dealName}) in ${deal.brief.siteCity} (${deal.sizing.mdcSummary?.seismicZone ?? ''}) on option "${activeBranch.label}". Sizing: ${deal.sizing.computeSummary?.totalGpus ?? 0} GPUs (${deal.sizing.computeSummary?.formFactorUsed}), ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, ${deal.sizing.facilityEnvelope.totalRacks} racks, PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.25}, ${deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s. ${priceContext} ${playbookNote}`;
+
     liveVoice.setHandlers({
       toolHandler: (name, args) => voiceToolExecRef.current(name, args),
       fallbackHandler: (spoken) => handleTurnRef.current(spoken),
       toolDeclarations: ANCHOR_LIVE_TOOLS,
       systemContext: dealContext,
+      localeConfig: {
+        bcp47LanguageCode: resolvedAdvisor.effectiveBcp47,
+        voiceEngine: advisorCfg.voiceEngine,
+        sarvamSpeaker: advisorCfg.sarvamSpeaker,
+        geoDictionInstruction: geoDictionPrompt,
+      },
     });
-  }, [liveVoice, deal, activeBranch.label]);
+  }, [
+    liveVoice,
+    deal,
+    activeBranch.label,
+    advisorCfg,
+    activeGeo,
+    persona,
+    resolvedAdvisor.effectiveBcp47,
+    financialGate,
+    activeFxRate,
+    playbooks,
+  ]);
 
   function handleUndo(): void {
     const cid = activeBranch.canvasId;
@@ -660,21 +848,18 @@ export default function App() {
 
   function handleLogout(): void {
     liveVoice.disconnect();
+    setFinancialGate((prev) => ({ ...prev, unlocked: false }));
     signOutShellSession(() => {
       vault.lockAndWipe();
     });
     setSession(null);
   }
 
-  async function handleToggleLiveVoice(): Promise<void> {
-    if (liveSnap?.connected || liveSnap?.connecting) {
-      liveVoice.disconnect();
-      return;
-    }
+  async function handleConnectVoiceSession(startListeningNow: boolean): Promise<void> {
     const resumePkt = await memory.getResumePacket(deal.meta.dealId, { maxTokens: 400 });
     await liveVoice.startInteractiveVoiceSession({
       silentMemoryPacket: resumePkt.formattedContext,
-      systemContext: `Active Deal: ${deal.meta.clientName} in ${deal.brief.siteCity} (${deal.sizing.computeSummary?.totalGpus ?? 0} GPUs, ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT, ${formatInrCrore(deal.commercial.totalCustomerPriceInclTax)} incl. GST).`,
+      startListening: startListeningNow,
     });
   }
 
@@ -683,8 +868,26 @@ export default function App() {
     if (!text) return '';
     setUtterance('');
 
-    // If a live Gemini audio WebSocket is open, send the text right into the active voice session so Vidur speaks back!
-    if (liveSnap?.connected && liveSnap.transportMode === 'live_socket') {
+    const low = text.toLowerCase();
+
+    // Auto-open visual Walkthrough & Deep-Dive Math screen when requested in text!
+    if (
+      low.indexOf('walk me') >= 0 ||
+      low.indexOf('walkthrough') >= 0 ||
+      low.indexOf('deep dive') >= 0 ||
+      low.indexOf('assumptions') >= 0 ||
+      low.indexOf('how was this') >= 0 ||
+      low.indexOf('trade off') >= 0 ||
+      low.indexOf('trade-off') >= 0
+    ) {
+      setActiveStage(2);
+      setShowDeepMath(true);
+      setWalkthroughStep(0);
+    } else if (low.indexOf('mdc') >= 0 && low.indexOf('build') >= 0) {
+      setActiveStage(1);
+    }
+
+    if (liveSnap?.connected && (liveSnap.transportMode === 'live_socket' || liveSnap.transportMode === 'sarvam_hybrid')) {
       const sentToSocket = liveVoice.sendLiveTextTurn(text);
       if (sentToSocket) return '';
     }
@@ -694,10 +897,8 @@ export default function App() {
 
     try {
       const classified = await harness.classifyTurnStance(text);
-      const low = text.toLowerCase();
       let replyText = '';
 
-      // 1. Meeting Delta Branching
       if (
         classified.stance === 'meeting_delta' ||
         low.indexOf('meeting 3') >= 0 ||
@@ -720,7 +921,7 @@ export default function App() {
               {
                 category: 'constraint',
                 topicKey: 'y1_capex_target',
-                statement: 'Trim Year-1 CapEx via FP8 + KV-offload optimization downsize.',
+                statement: 'Optimize GPU footprint via FP8 + KV-offload downsize.',
                 visibility: 'shared',
                 meetingNumber: mNum,
               },
@@ -755,16 +956,20 @@ export default function App() {
         await refreshMemoryLedger(deal.meta.dealId);
 
         const newGpus = delta.previewCanvas.payload.sizing.computeSummary?.totalGpus ?? 0;
-        const newPrice = formatInrCrore(
-          delta.previewCanvas.payload.commercial.totalCustomerPriceInclTax
-        );
-        replyText = `${persona.name}: Branched "${delta.previewCanvas.label}" at ${newGpus} GPUs (${newPrice} incl. GST) using FP8 + KV offload and saved your Meeting-3 constraints to Deal Memory.`;
+        const newKw = delta.previewCanvas.payload.sizing.facilityEnvelope.totalItLoadKw;
+        const finNote = financialGate.unlocked
+          ? `, ${formatMoneyInCurrency(
+              delta.previewCanvas.payload.commercial.totalCustomerPriceInclTax,
+              financialGate.currency,
+              activeFxRate
+            )}`
+          : '';
+        replyText = `${persona.name}: Branched "${delta.previewCanvas.label}" at ${newGpus} GPUs (${newKw} kW IT${finNote}) using FP8 + KV offload and recorded your Meeting-3 deltas in Deal Memory.`;
         setChatFeed((prev) => prev.concat([{ speaker: 'agent', text: replyText }]));
         return replyText;
       }
 
-      // 2. Direct Co-Architect Parameter Shaping via Natural Language
-      const cities = ['Chennai', 'Guwahati', 'Navi Mumbai', 'Bengaluru', 'Hyderabad', 'New Delhi'];
+      const cities = catalog.facility.siteBaselines.map((s) => s.city);
       let matchedCity = '';
       for (let i = 0; i < cities.length; i++) {
         if (low.indexOf(cities[i].toLowerCase()) >= 0) {
@@ -792,15 +997,32 @@ export default function App() {
           }
           return draft;
         });
-        replyText = `${persona.name}: Resized "${activeBranch.label}" to ${updated.brief.siteCity} with ${updated.sizing.computeSummary?.totalGpus} GPUs (${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.3}, ${formatInrCrore(updated.commercial.totalCustomerPriceInclTax)} incl. GST).`;
+        const finNote = financialGate.unlocked
+          ? `, ${formatMoneyInCurrency(
+              updated.commercial.totalCustomerPriceInclTax,
+              financialGate.currency,
+              activeFxRate
+            )}`
+          : '';
+        replyText = `${persona.name}: Resized "${activeBranch.label}" to ${updated.brief.siteCity} with ${updated.sizing.computeSummary?.totalGpus} GPUs (${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.25}${finNote}).`;
       } else {
+        const geoDiction = buildGeoDictionSystemInstruction({
+          profile: advisorCfg,
+          geo: activeGeo,
+          persona,
+          financialsUnlocked: financialGate.unlocked,
+          financialAudienceMode: financialGate.audienceMode,
+          displayCurrency: financialGate.currency,
+        });
         const liveText = await vault.runDeepSynthesis({
           appId: 'anchor',
-          systemPrompt: `You are ${persona.name} (${persona.toneSummary}). Reply in 2 to 3 crisp, candid sentences grounded in ${deal.meta.clientName} at ${deal.brief.siteCity} (${deal.sizing.computeSummary?.totalGpus} GPUs, ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, ${formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}).`,
+          systemPrompt: `${geoDiction} Reply in 2 to 4 crisp, grounded sentences anchored in ${deal.meta.clientName} at ${deal.brief.siteCity} (${deal.sizing.computeSummary?.totalGpus} GPUs, ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.25}).`,
           userPrompt: text,
         });
         if (liveText) {
           replyText = `${persona.name}: ${liveText}`;
+        } else if (low.indexOf('walk') >= 0 || low.indexOf('deep dive') >= 0 || low.indexOf('assumption') >= 0) {
+          replyText = `${persona.name}: Opened the visual Solution Walkthrough & Deep-Dive Math view on the right—showing how ${deal.brief.useCase.concurrentUsers} sessions at ${deal.brief.useCase.avgContextTokens} tokens drove ${deal.sizing.computeSummary?.totalGpus} GPUs, ${deal.sizing.storageSummary?.storageFabricPorts} RDMA storage ports, and ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load.`;
         } else if (classified.stance === 'open_vision') {
           const vision = await harness.runVisionBrainstorm({
             scopeId: deal.meta.dealId,
@@ -809,7 +1031,7 @@ export default function App() {
           });
           replyText = `${persona.name}: ${vision.visionHeadline} — ${vision.flywheels[0]}`;
         } else {
-          replyText = `${persona.name}: Anchored against ${deal.meta.clientName} (${deal.sizing.computeSummary?.totalGpus} GPUs · ${deal.brief.siteCity}). Unlock your Gemini key in Key Vault for open-ended live dialog, or tell me a city, GPU count, or "Meeting 3 delta" to reshape the cluster.`;
+          replyText = `${persona.name}: Active on ${deal.meta.clientName} (${deal.sizing.computeSummary?.totalGpus} GPUs · ${deal.brief.siteCity}). Ask me to "Walk through the deep-dive math", specify a city or GPU count, or unlock your Gemini key in Vault for open dialog.`;
         }
       }
 
@@ -860,9 +1082,7 @@ export default function App() {
       },
     });
     setChatFeed((prev) =>
-      prev.concat([
-        { speaker: 'agent', text: `${persona.name}: ${outcome.checkpointPrompt}` },
-      ])
+      prev.concat([{ speaker: 'agent', text: `${persona.name}: ${outcome.checkpointPrompt}` }])
     );
   }
 
@@ -908,6 +1128,18 @@ export default function App() {
       const loaded = await loadDealFromVault(session.accessToken, fileId);
       const hydrated = runFullDealPipeline(normalizeDeal(loaded), catalog);
       setActiveDriveFileId(fileId);
+      setFinancialGate((prev) => ({
+        ...prev,
+        unlocked: false,
+        currency:
+          hydrated.commercial.displayCurrency ||
+          GEO_LOCALE_PROFILES[
+            resolveEffectivePersonaAndLocale(
+              hydrated.meta.advisorProfile,
+              hydrated.brief.siteCity
+            ).geo.code
+          ].defaultCurrency,
+      }));
       graph.initBaseline({
         canvasId: 'canvas-baseline',
         label: 'Baseline',
@@ -926,9 +1158,24 @@ export default function App() {
   }
 
   function handleExportSanitizedBriefingMd(): void {
+    const commercialSection = financialGate.unlocked
+      ? [
+          `## 3. Indicative Customer Investment (${financialGate.currency})`,
+          `- **Turnkey Investment (Excl. Tax):** ${formatMoneyInCurrency(deal.commercial.sellPriceExclTax, financialGate.currency, activeFxRate)}`,
+          `- **Applicable Tax:** ${formatMoneyInCurrency(deal.commercial.gstAmount, financialGate.currency, activeFxRate)}`,
+          `- **Total Turnkey Investment (Incl. Tax):** ${formatMoneyInCurrency(deal.commercial.totalCustomerPriceInclTax, financialGate.currency, activeFxRate)}`,
+          `- **Payment Schedule:** ${deal.commercial.paymentMilestones.map((m) => `${m.stage} (${m.pct}% @ M${m.month})`).join(' · ')}`,
+          '',
+        ]
+      : [
+          '## 3. Commercial Summary',
+          '- *Commercial figures withheld (Technical Architecture Brief — unlock Financials in Stage 5 when pricing appendix is required).*',
+          '',
+        ];
+
     const md = [
       `# ${deal.meta.clientName} — ${deal.meta.dealName}`,
-      `**Option:** ${activeBranch.label} (${activeBranch.versionTag}) | **Site:** ${deal.brief.siteCity} (${deal.sizing.mdcSummary?.seismicZone ?? 'IS 1893'})`,
+      `**Option:** ${activeBranch.label} (${activeBranch.versionTag}) | **Site:** ${deal.brief.siteCity} (${deal.sizing.mdcSummary?.seismicZone ?? 'IS 1893'}) | **Advisor:** ${persona.name}`,
       '',
       '## 1. Executive Workload & Compute Envelope',
       `- **Workload Profile:** ${deal.brief.useCase.workloadProfile} (${deal.brief.useCase.modelParamsB}B parameters, ${deal.brief.useCase.concurrentUsers} concurrent sessions @ ${deal.brief.useCase.avgContextTokens} tokens)`,
@@ -938,15 +1185,10 @@ export default function App() {
       '',
       '## 2. Facility, Thermal & Runtime Optimization',
       `- **Convergent IT Load:** ${deal.sizing.facilityEnvelope.totalItLoadKw} kW (DLC ${deal.sizing.facilityEnvelope.dlcHeatKw} kW / Air ${deal.sizing.facilityEnvelope.airHeatKw} kW across ${deal.sizing.facilityEnvelope.totalRacks} racks)`,
-      `- **Facility Power & PUE:** ${deal.sizing.mdcSummary?.totalFacilityPowerKw ?? 0} kW @ Design PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.3}`,
+      `- **Facility Power & PUE:** ${deal.sizing.mdcSummary?.totalFacilityPowerKw ?? 0} kW @ Design PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.25}`,
       `- **Runtime Blueprint:** ${deal.sizing.optimizationProfile.containerBlueprint.summary} (${deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s, TTFT ${deal.sizing.optimizationProfile.optimizedTtftMs} ms)`,
       '',
-      '## 3. Customer Investment Summary (Sanitized)',
-      `- **Turnkey Investment (Excl. GST):** ${formatInrCrore(deal.commercial.sellPriceExclTax)}`,
-      `- **Applicable GST:** ${formatInrCrore(deal.commercial.gstAmount)}`,
-      `- **Total Turnkey Investment (Incl. GST):** ${formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}`,
-      `- **Payment Schedule:** ${deal.commercial.paymentMilestones.map((m) => `${m.stage} (${m.pct}% @ M${m.month})`).join(' · ')}`,
-      '',
+      ...commercialSection,
     ].join('\n');
 
     const blob = new Blob([md], { type: 'text/markdown' });
@@ -979,14 +1221,14 @@ export default function App() {
     checks.push({
       name: '1. Identity & PersistenceDriver API',
       ok: Boolean(readBack?.data.ok && rec.etag),
-      detail: `Provider=${session?.provider ?? 'none'} | Driver=${driver.driverName} | ETag=${rec.etag}`,
+      detail: `Provider=${session?.provider ?? 'none'} | Driver=${driver.driverName}`,
     });
 
     const snap = vault.getSnapshot();
     checks.push({
       name: '2. Kosh Catalog, Encrypted Vault & Passkey Primitives',
       ok: snap.catalogModels.length >= 6,
-      detail: `Vault=${snap.isKeyed ? 'Unlocked (' + snap.configuredProviders.join(',') + ')' : 'Dry-Run'} | Models=${snap.catalogModels.length}`,
+      detail: `Vault=${snap.isKeyed ? 'Unlocked (' + snap.configuredProviders.join(',') + ')' : 'Locked'} | Models=${snap.catalogModels.length}`,
     });
 
     const triage = await decision2.evaluateBatch({
@@ -1003,21 +1245,21 @@ export default function App() {
     });
 
     checks.push({
-      name: '4. Live Voice Web Audio & BidiGenerateContent Engine',
+      name: '4. Geo-Adaptive Voice, Listen ON/OFF Gate & Locale Engine',
       ok: true,
-      detail: `Transport=${liveSnap?.connected ? liveSnap.transportMode : 'Standby'} | Voice=${persona.voiceId}`,
+      detail: `Advisor=${persona.name} | Region=${activeGeo.shortTag} (${resolvedAdvisor.effectiveBcp47}) | Listen=${liveSnap?.listeningEnabled ? 'ON' : 'OFF'}`,
     });
 
     checks.push({
-      name: '5. 9 Deterministic Engines & Multi-Canvas Graph',
+      name: '5. 9 Deterministic Engines, MDC Builder & Walkthrough Math',
       ok: (deal.sizing.computeSummary?.totalGpus ?? 0) > 0 && canvases.length >= 1,
-      detail: `Canvases=${canvases.length} | GPUs=${deal.sizing.computeSummary?.totalGpus} | IT=${deal.sizing.facilityEnvelope.totalItLoadKw}kW`,
+      detail: `Canvases=${canvases.length} | GPUs=${deal.sizing.computeSummary?.totalGpus} | Playbooks=${playbooks.length}`,
     });
 
     checks.push({
-      name: '6. Multi-Canvas Palette, Logo Slots & White-Label Boundary',
+      name: '6. Financial Confidentiality Gate & Multi-Currency',
       ok: true,
-      detail: `Palette=${canvasTheme} | WhiteLabel=${whiteLabel ? 'ON' : 'OFF'} | ${catalogSourceLabel}`,
+      detail: `Financials=${financialGate.unlocked ? 'UNLOCKED (' + financialGate.currency + ')' : 'LOCKED (Client Safe)'}`,
     });
 
     setGate3Results(checks);
@@ -1037,6 +1279,11 @@ export default function App() {
       deal.sizing.storageSummary?.storageFabricPorts,
       catalog,
     ]
+  );
+
+  const minTopologyCapex = useMemo(
+    () => Math.max(1, Math.min(...topologyRows.map((r) => r.totalCapexInr))),
+    [topologyRows]
   );
 
   const allBomItems = useMemo(() => getAllBomItems(deal), [deal]);
@@ -1071,7 +1318,7 @@ export default function App() {
             logoDataUrl={logos.corporate?.dataUrl}
           />
           <p style={{ color: 'var(--anvaya-ink-muted)', fontSize: 13.5, lineHeight: 1.55, marginTop: 14 }}>
-            Sign in to connect your Two-Gate Drive Catalog, Kosh Key Vault, and live spoken
+            Sign in to connect your Two-Gate Drive Catalog, Kosh Key Vault, and country-adaptive
             co-architect workspace.
           </p>
           {authError && (
@@ -1098,6 +1345,9 @@ export default function App() {
     );
   }
 
+  const showDealDeskCosts =
+    financialGate.unlocked && financialGate.audienceMode === 'internal_deal_desk';
+
   return (
     <div className="shell-root" onClick={() => toolsMenuOpen && setToolsMenuOpen(false)}>
       {/* Zone 1: Clean Single-Row Top Command Rail */}
@@ -1123,28 +1373,45 @@ export default function App() {
         </div>
 
         <nav className="stage-strip" aria-label="Deal Stages">
-          {STAGES.map((st, idx) => (
-            <button
-              key={st}
-              type="button"
-              className={'stage-pill ' + (activeStage === idx ? 'active' : '')}
-              onClick={() => setActiveStage(idx)}
-            >
-              {st}
-            </button>
-          ))}
+          {STAGES.map((st, idx) => {
+            const label =
+              idx === 4
+                ? financialGate.unlocked
+                  ? `5. Commercials (${financialGate.currency})`
+                  : '5. Commercials 🔒'
+                : st;
+            return (
+              <button
+                key={st}
+                type="button"
+                className={'stage-pill ' + (activeStage === idx ? 'active' : '')}
+                onClick={() => setActiveStage(idx)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </nav>
 
         <div className="rail-group">
+          {financialGate.unlocked && (
+            <button
+              type="button"
+              className="stage-pill active"
+              title="Immediately hide all financial figures"
+              onClick={() => setFinancialGate((prev) => ({ ...prev, unlocked: false }))}
+            >
+              🔒 Lock Financials
+            </button>
+          )}
+
           <button
             type="button"
-            className={
-              'stage-pill ' + (vaultSnap.isKeyed ? 'vault-unlocked' : 'vault-locked')
-            }
+            className={'stage-pill ' + (vaultSnap.isKeyed ? 'vault-unlocked' : 'vault-locked')}
             onClick={() => setOpenDrawer('vault')}
           >
             {vaultSnap.isKeyed
-              ? `● Vault Unlocked (${vaultSnap.configuredProviders.length})`
+              ? `● Vault (${vaultSnap.configuredProviders.length})`
               : 'Unlock Vault'}
           </button>
 
@@ -1187,7 +1454,7 @@ export default function App() {
                     setDockCollapsed((d) => !d);
                   }}
                 >
-                  <span>{dockCollapsed ? 'Show Voice Dock' : 'Full-Screen Canvas'}</span>
+                  <span>{dockCollapsed ? 'Show Advisor Dock' : 'Full-Screen Canvas'}</span>
                 </button>
                 <button
                   type="button"
@@ -1224,11 +1491,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* Slim Single-Row Option Tabs Bar */}
+      {/* Slim Single-Row Option Tabs Bar (Zero Financial Leakage!) */}
       <div className="canvas-workbook-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {canvases.map((c) => {
             const isAct = c.canvasId === activeBranch.canvasId;
+            const gpus = c.payload.sizing.computeSummary?.totalGpus ?? 0;
             return (
               <button
                 key={c.canvasId}
@@ -1237,6 +1505,9 @@ export default function App() {
                 className={'canvas-tab ' + (isAct ? 'active' : '')}
               >
                 <span>{c.label}</span>
+                <span className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
+                  {gpus}G
+                </span>
               </button>
             );
           })}
@@ -1340,109 +1611,259 @@ export default function App() {
         </div>
       </div>
 
-      {/* Zones 2 & 3: Clean Side-by-Side Workspace */}
+      {/* Zones 2 & 3: Side-by-Side Workspace */}
       <main className={'spatial-grid ' + (dockCollapsed ? 'dock-collapsed' : '')}>
         {!dockCollapsed && (
           <aside className="voice-dock">
-            {/* Persona Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            {/* Per-Deal Advisor Name + Geo/Locale Selector Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <div>
                 <h3 className="editorial-title" style={{ fontSize: 21 }}>
                   {persona.name}
                 </h3>
-                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.75 }}>
-                  Executive Co-Architect &middot; {activeBranch.label}
+                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.8 }}>
+                  {activeGeo.shortTag} &middot;{' '}
+                  {advisorCfg.languageMode === 'hinglish_codemix'
+                    ? 'Hinglish'
+                    : advisorCfg.languageMode === 'native_local'
+                      ? activeGeo.nativeLanguageLabel.split(' ')[0]
+                      : 'Regional English'}
                 </div>
               </div>
               <button
                 type="button"
                 className="shell-btn"
                 style={{ padding: '4px 8px', fontSize: 11 }}
-                onClick={() => setOpenDrawer('vault')}
+                onClick={() => setShowAdvisorConfig((s) => !s)}
               >
-                Persona / Keys
+                {showAdvisorConfig ? 'Done ▴' : 'Deal Advisor ▾'}
               </button>
             </div>
 
-            {/* Interactive Spoken Voice Hero Card */}
-            <div className={'voice-hero-card ' + (liveSnap?.connected ? 'live' : '')}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <button
-                  type="button"
-                  className={'shell-btn ' + (liveSnap?.connected ? 'primary' : 'accent')}
-                  style={{ width: '100%', padding: '9px 12px', fontSize: 13 }}
-                  onClick={() => void handleToggleLiveVoice()}
-                >
-                  {liveSnap?.connecting
-                    ? 'Connecting Audio...'
-                    : liveSnap?.connected
-                      ? liveSnap.agentSpeaking
-                        ? `🔊 ${persona.name} Speaking — Tap to End`
-                        : '🔴 Listening Live — Tap to End'
-                      : `🎙 Talk Live with ${persona.name}`}
-                </button>
-              </div>
+            {/* Collapsible Per-Deal Advisor Name, Country, Accent & Diction Customizer */}
+            {showAdvisorConfig && (
+              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
+                <strong style={{ fontSize: 12.5 }}>Per-Deal Advisor &amp; Country Voice Setup</strong>
 
-              {liveSnap?.connected ? (
-                <>
-                  <div className="mic-meter-track">
-                    <div
-                      className="mic-meter-fill"
-                      style={{
-                        width: `${Math.max(8, Math.round((liveSnap.micLevel || 0) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span className="mono-tag" style={{ fontSize: 10 }}>
-                      {liveSnap.transportMode === 'live_socket'
-                        ? 'GEMINI LIVE AUDIO'
-                        : 'BROWSER VOICE'}
-                    </span>
-                    <div style={{ display: 'flex', gap: 5 }}>
-                      <button
-                        type="button"
-                        className="shell-btn"
-                        style={{ padding: '3px 7px', fontSize: 10.5 }}
-                        onClick={() =>
-                          liveVoice.setInteractionMode(
-                            liveSnap.interactionMode === 'push_to_talk'
-                              ? 'hands_free'
-                              : 'push_to_talk'
-                          )
-                        }
-                      >
-                        {liveSnap.interactionMode === 'push_to_talk'
-                          ? 'Mode: Hold-to-Talk'
-                          : 'Mode: Hands-Free'}
-                      </button>
-                      <button
-                        type="button"
-                        className="shell-btn"
-                        style={{ padding: '3px 7px', fontSize: 10.5 }}
-                        onClick={() => liveVoice.setSpeakerMuted(!liveSnap.speakerMuted)}
-                      >
-                        {liveSnap.speakerMuted ? 'Unmute' : 'Mute'}
-                      </button>
-                    </div>
-                  </div>
-                  {liveSnap.interactionMode === 'push_to_talk' && (
+                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                  <span>Deal Country / Locale Profile</span>
+                  <select
+                    className="shell-input"
+                    value={advisorCfg.countryAutoFromCity ? 'AUTO' : advisorCfg.countryCode}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'AUTO') {
+                        updateDealAdvisorProfile({ countryAutoFromCity: true });
+                      } else {
+                        const code = val as GeoCountryCode;
+                        const suggestion = GEO_LOCALE_PROFILES[code].regionalPersonas[0];
+                        updateDealAdvisorProfile({
+                          countryAutoFromCity: false,
+                          countryCode: code,
+                          presetId: suggestion.id,
+                          customName: suggestion.name,
+                          gender: suggestion.gender,
+                          voiceId: suggestion.voiceId,
+                        });
+                      }
+                    }}
+                  >
+                    <option value="AUTO">Auto from Deal City ({activeGeo.label})</option>
+                    {(Object.keys(GEO_LOCALE_PROFILES) as GeoCountryCode[]).map((code) => (
+                      <option key={code} value={code}>
+                        {GEO_LOCALE_PROFILES[code].label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {activeGeo.regionalPersonas.map((rp) => (
+                    <button
+                      key={rp.id}
+                      type="button"
+                      className={'shell-btn ' + (persona.name === rp.name ? 'primary' : '')}
+                      style={{ padding: '3px 8px', fontSize: 11 }}
+                      onClick={() =>
+                        updateDealAdvisorProfile({
+                          presetId: rp.id,
+                          customName: rp.name,
+                          gender: rp.gender,
+                          voiceId: rp.voiceId,
+                          sarvamSpeaker: rp.gender === 'female' ? 'anushka' : 'manan',
+                        })
+                      }
+                    >
+                      {rp.name}
+                    </button>
+                  ))}
+                </div>
+
+                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                  <span>Custom Advisor Name for This Deal</span>
+                  <input
+                    className="shell-input"
+                    value={advisorCfg.customName}
+                    placeholder="Type any advisor name..."
+                    onChange={(e) =>
+                      updateDealAdvisorProfile({ customName: e.target.value })
+                    }
+                  />
+                </label>
+
+                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                  <span>Spoken Diction &amp; Language Register</span>
+                  <select
+                    className="shell-input"
+                    value={advisorCfg.languageMode}
+                    onChange={(e) =>
+                      updateDealAdvisorProfile({
+                        languageMode: e.target.value as LanguageRegisterMode,
+                      })
+                    }
+                  >
+                    <option value="regional_english">
+                      Regional Executive English ({activeGeo.englishBcp47})
+                    </option>
+                    {activeGeo.supportsHinglish && (
+                      <option value="hinglish_codemix">
+                        Hinglish Boardroom Code-Mix (English + Hindi)
+                      </option>
+                    )}
+                    <option value="native_local">
+                      Native Language ({activeGeo.nativeLanguageLabel})
+                    </option>
+                  </select>
+                </label>
+
+                {activeGeo.supportsSarvamBulbul && (
+                  <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                    <span>Indian Voice Engine</span>
+                    <select
+                      className="shell-input"
+                      value={advisorCfg.voiceEngine}
+                      onChange={(e) =>
+                        updateDealAdvisorProfile({
+                          voiceEngine: e.target.value as VoiceEngineChoice,
+                        })
+                      }
+                    >
+                      <option value="gemini_live">
+                        Gemini Live Native ({activeGeo.englishBcp47} · {persona.voiceId})
+                      </option>
+                      <option value="sarvam_bulbul">
+                        Sarvam Bulbul Indian Studio Voice (Requires Sarvam Key)
+                      </option>
+                    </select>
+                  </label>
+                )}
+
+                {activeGeo.supportsSarvamBulbul && advisorCfg.voiceEngine === 'sarvam_bulbul' && (
+                  <select
+                    className="shell-input"
+                    value={advisorCfg.sarvamSpeaker}
+                    onChange={(e) =>
+                      updateDealAdvisorProfile({ sarvamSpeaker: e.target.value })
+                    }
+                  >
+                    {SARVAM_BULBUL_SPEAKERS.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {/* Explicit Voice Listening ON / OFF Card (Zero Unwanted Hot-Mic!) */}
+            <div className={'voice-hero-card ' + (liveSnap?.listeningEnabled ? 'live' : '')}>
+              {!liveSnap?.connected && !liveSnap?.connecting ? (
+                <div style={{ display: 'grid', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       type="button"
                       className="shell-btn accent"
-                      onPointerDown={() => liveVoice.setPushToTalkHeld(true)}
-                      onPointerUp={() => liveVoice.setPushToTalkHeld(false)}
-                      onPointerLeave={() => liveVoice.setPushToTalkHeld(false)}
+                      style={{ flex: 1, padding: '8px 10px', fontSize: 12.5 }}
+                      onClick={() => void handleConnectVoiceSession(true)}
                     >
-                      Hold to Speak
+                      🎙 Speak with {persona.name}
                     </button>
-                  )}
-                </>
+                    <button
+                      type="button"
+                      className="shell-btn"
+                      style={{ padding: '8px 10px', fontSize: 12 }}
+                      title="Connect voice session with microphone muted"
+                      onClick={() => void handleConnectVoiceSession(false)}
+                    >
+                      Standby (Mic Off)
+                    </button>
+                  </div>
+                  <div className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
+                    Mic is OFF. Tap Speak when ready ({resolvedAdvisor.effectiveBcp47}).
+                  </div>
+                </div>
               ) : (
-                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
-                  {vaultSnap.hasGoogleKey
-                    ? 'Gemini Live 1 native voice & real-time sizing ready.'
-                    : 'Unlock Gemini key in Vault for native two-way voice.'}
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={
+                        'shell-btn ' +
+                        (liveSnap?.listeningEnabled ? 'listen-btn-on' : 'listen-btn-paused')
+                      }
+                      style={{ flex: 1, padding: '8px 10px', fontSize: 12.5 }}
+                      disabled={liveSnap?.connecting}
+                      onClick={() =>
+                        void liveVoice.setListeningEnabled(!liveSnap?.listeningEnabled)
+                      }
+                    >
+                      {liveSnap?.connecting
+                        ? 'Connecting...'
+                        : liveSnap?.listeningEnabled
+                          ? '🔴 Listening ON — Tap to Mute Mic'
+                          : '🎙 Mic OFF — Tap to Listen'}
+                    </button>
+                    <button
+                      type="button"
+                      className="shell-btn"
+                      style={{ padding: '8px 10px', fontSize: 12 }}
+                      onClick={() => liveVoice.disconnect()}
+                    >
+                      End
+                    </button>
+                  </div>
+
+                  {liveSnap?.listeningEnabled && (
+                    <div className="mic-meter-track">
+                      <div
+                        className="mic-meter-fill"
+                        style={{
+                          width: `${Math.max(6, Math.round((liveSnap.micLevel || 0) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(liveSnap?.autoPauseAfterTurn)}
+                        onChange={(e) => liveVoice.setAutoPauseAfterTurn(e.target.checked)}
+                      />
+                      <span>Auto-pause mic after reply</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      className="shell-btn"
+                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      onClick={() => liveVoice.setSpeakerMuted(!liveSnap?.speakerMuted)}
+                    >
+                      {liveSnap?.speakerMuted ? 'Speaker: Muted' : 'Speaker: ON'}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1453,15 +1874,22 @@ export default function App() {
               )}
             </div>
 
-            {/* Dynamic Deal-Grounded Conversation Feed */}
-            <div style={{ maxHeight: 290, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {/* Dynamic Deal-Grounded Conversation Feed (Zero Price Leakage When Locked!) */}
+            <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="chat-bubble-agent">
                 <strong>{deal.meta.clientName}</strong> ({deal.brief.siteCity} &middot;{' '}
                 {activeBranch.label}): sized at{' '}
                 <strong>{deal.sizing.computeSummary?.totalGpus ?? 0} GPUs</strong>,{' '}
-                <strong>{deal.sizing.facilityEnvelope.totalItLoadKw} kW</strong> IT load,{' '}
-                <strong>{formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}</strong> incl.
-                GST. Speak or type to explore vision or adjust sizing.
+                <strong>{deal.sizing.facilityEnvelope.totalItLoadKw} kW</strong> IT load across{' '}
+                <strong>{deal.sizing.facilityEnvelope.totalRacks} racks</strong> (PUE{' '}
+                {deal.sizing.mdcSummary?.estimatedPue ?? 1.25}).
+                {financialGate.unlocked
+                  ? ` Turnkey: ${formatMoneyInCurrency(
+                      deal.commercial.totalCustomerPriceInclTax,
+                      financialGate.currency,
+                      activeFxRate
+                    )}.`
+                  : ' Financials locked for client safety.'}
               </div>
 
               {visibleVoiceTurns.map((t, i) => (
@@ -1483,9 +1911,21 @@ export default function App() {
               ))}
             </div>
 
-            {/* Clean Prompt Chips & Chat Input */}
+            {/* Quick Walkthrough & Sizing Chips + Chat Input */}
             <div style={{ display: 'grid', gap: 7 }}>
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ fontSize: 11, padding: '4px 8px' }}
+                  onClick={() =>
+                    void handleSendTurn(
+                      'Walk me through the assumptions, trade-offs, and deep-dive numbers'
+                    )
+                  }
+                >
+                  ∑ Walkthrough &amp; Math
+                </button>
                 <button
                   type="button"
                   className="shell-btn"
@@ -1501,7 +1941,7 @@ export default function App() {
                   className="shell-btn"
                   style={{ fontSize: 11, padding: '4px 8px' }}
                   onClick={() =>
-                    void handleSendTurn('Meeting 3: add startup sandbox, cut Y1 CapEx 15%')
+                    void handleSendTurn('Meeting 3: add startup sandbox, optimize GPU footprint')
                   }
                 >
                   Meeting-3 Delta
@@ -1529,9 +1969,9 @@ export default function App() {
           </aside>
         )}
 
-        {/* Zone 3: Calm Active Stage Canvas */}
+        {/* Zone 3: Active Stage Canvas */}
         <section className="anchored-canvas">
-          {/* Clean 4-Tile Executive KPI Summary */}
+          {/* 4-Tile Executive KPI Strip — Strictly Masks Financials Until Unlocked! */}
           <div className="kpi-grid">
             <div className="kpi-tile">
               <div className="mono-tag" style={{ opacity: 0.72 }}>COMPUTE</div>
@@ -1550,8 +1990,8 @@ export default function App() {
                 {deal.sizing.facilityEnvelope.totalItLoadKw} kW
               </strong>
               <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
-                Facility {deal.sizing.mdcSummary?.totalFacilityPowerKw ?? 0} kW @ PUE{' '}
-                {deal.sizing.mdcSummary?.estimatedPue ?? 1.3}
+                Grid {deal.sizing.mdcSummary?.totalFacilityPowerKw ?? 0} kW @ PUE{' '}
+                {deal.sizing.mdcSummary?.estimatedPue ?? 1.25}
               </div>
             </div>
             <div className="kpi-tile">
@@ -1564,15 +2004,40 @@ export default function App() {
                 {deal.sizing.optimizationProfile.optimizedTtftMs} ms
               </div>
             </div>
-            <div className="kpi-tile">
-              <div className="mono-tag" style={{ opacity: 0.72 }}>INVESTMENT</div>
-              <strong style={{ fontSize: 19 }}>
-                {formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}
-              </strong>
-              <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
-                Excl. GST {formatInrCrore(deal.commercial.sellPriceExclTax)}
+
+            {financialGate.unlocked ? (
+              <div className="kpi-tile">
+                <div className="mono-tag" style={{ opacity: 0.72 }}>
+                  INVESTMENT ({financialGate.currency})
+                </div>
+                <strong style={{ fontSize: 19, color: 'var(--anvaya-accent)' }}>
+                  {formatMoneyInCurrency(
+                    deal.commercial.totalCustomerPriceInclTax,
+                    financialGate.currency,
+                    activeFxRate
+                  )}
+                </strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  Excl. Tax{' '}
+                  {formatMoneyInCurrency(
+                    deal.commercial.sellPriceExclTax,
+                    financialGate.currency,
+                    activeFxRate
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="kpi-tile">
+                <div className="mono-tag" style={{ opacity: 0.72 }}>FACILITY ENVELOPE</div>
+                <strong style={{ fontSize: 19 }}>
+                  {deal.sizing.facilityEnvelope.totalRacks} Racks
+                </strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  Max {deal.sizing.facilityEnvelope.maxSingleRackWeightKg} kg &middot;{' '}
+                  {deal.sizing.mdcSummary?.seismicZone}
+                </div>
+              </div>
+            )}
           </div>
 
           {rippledCount > 0 && activeStage === 0 && (
@@ -1598,7 +2063,7 @@ export default function App() {
                   style={{ padding: '4px 9px', fontSize: 11.5 }}
                   onClick={() => setActiveStage(1)}
                 >
-                  Review in 2. Shape →
+                  Review in 2. Shape &amp; MDC →
                 </button>
                 <button
                   type="button"
@@ -1612,7 +2077,7 @@ export default function App() {
             </div>
           )}
 
-          {/* STAGE 1: CALM EXECUTIVE BRIEF (4 Core Fields + Progressive SLA Accordion) */}
+          {/* STAGE 1: EXECUTIVE BRIEF */}
           {activeStage === 0 && (
             <div style={{ display: 'grid', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -1621,19 +2086,29 @@ export default function App() {
                     1. Mandate, Site &amp; Primary Workload
                   </h2>
                   <div className="mono-tag" style={{ fontSize: 10.5, opacity: 0.75, marginTop: 2 }}>
-                    {catalogSourceLabel} &middot; {deal.sizing.mdcSummary?.seismicZone}
+                    {catalogSourceLabel} &middot; {deal.sizing.mdcSummary?.seismicZone} &middot; Advisor:{' '}
+                    {persona.name} ({activeGeo.shortTag})
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="shell-btn accent"
-                  onClick={() => {
-                    commitDealMutation('brief', (d) => d);
-                    setActiveStage(1);
-                  }}
-                >
-                  Next: 2. Shape →
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="shell-btn"
+                    onClick={() => setActiveStage(2)}
+                  >
+                    ∑ Walkthrough &amp; Math
+                  </button>
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    onClick={() => {
+                      commitDealMutation('brief', (d) => d);
+                      setActiveStage(1);
+                    }}
+                  >
+                    Next: 2. Shape &amp; MDC →
+                  </button>
+                </div>
               </div>
 
               <div className="card-calm" style={{ marginBottom: 0 }}>
@@ -1669,14 +2144,14 @@ export default function App() {
                         })
                       }
                     >
-                      <option value="public_psu_ministry">Indian PSU / Public Ministry</option>
+                      <option value="public_psu_ministry">Public Ministry / Sovereign Agency</option>
                       <option value="commercial_ai_factory">Commercial AI Factory (MaaS / GPUaaS)</option>
                       <option value="private_enterprise">Private Enterprise AI Hub</option>
                     </select>
                   </label>
 
                   <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Deployment City (Climate &amp; Seismic)</strong>
+                    <strong>Deployment City (Climate, Seismic &amp; Country Locale)</strong>
                     <select
                       className="shell-input"
                       value={deal.brief.siteCity}
@@ -1717,7 +2192,6 @@ export default function App() {
                   </label>
                 </div>
 
-                {/* Progressive Disclosure Accordion for Detailed SLA & Corpus Inputs */}
                 <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--anvaya-border)' }}>
                   <button
                     type="button"
@@ -1860,9 +2334,9 @@ export default function App() {
 
               {deal.sizing.useCaseResult && (
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>Sizing Recommendation</strong>
+                  <strong>Sizing Summary</strong>
                   <div className="mono-tag" style={{ marginTop: 4 }}>
-                    VRAM Floor: {deal.sizing.useCaseResult.vramFloorGb} GB &middot; Floor:{' '}
+                    VRAM Floor: {deal.sizing.useCaseResult.vramFloorGb} GB &middot; Baseline:{' '}
                     {deal.sizing.useCaseResult.baselineGpuCount} GPUs &middot; Form:{' '}
                     {deal.sizing.useCaseResult.recommendedFormFactor === 'dlc_rack'
                       ? '72-GPU Direct Liquid Cooled'
@@ -1876,45 +2350,20 @@ export default function App() {
             </div>
           )}
 
-          {/* STAGE 2: ARCHITECTURE SHAPE (ENGINES 2, 3, 4, 5, 6) */}
+          {/* STAGE 2: ARCHITECTURE SHAPE, CHARTS & 5-STEP GUIDED MDC BUILDER */}
           {activeStage === 1 && (
             <div style={{ display: 'grid', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <h2 className="editorial-title" style={{ fontSize: 24 }}>
-                  2. Compute, Fabric, Thermal, Storage &amp; Runtime
+                  2. Compute, Fabric, Guided MDC Builder &amp; Runtime
                 </h2>
                 <button
                   type="button"
                   className="shell-btn accent"
                   onClick={() => setActiveStage(2)}
                 >
-                  Next: 3. Blueprint →
+                  Next: 3. Walkthrough &amp; Math →
                 </button>
-              </div>
-
-              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                {PILLAR_ORDER.map((pid) => {
-                  if (!deal.brief.activePillars[pid]) return null;
-                  const st = deal.pillars[pid];
-                  return (
-                    <span
-                      key={pid}
-                      className="mono-tag"
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: 999,
-                        border: '1px solid var(--anvaya-border)',
-                        background:
-                          st === 'ripple'
-                            ? 'rgba(216, 82, 43, 0.14)'
-                            : 'var(--anvaya-surface-muted)',
-                        color: st === 'ripple' ? 'var(--anvaya-accent)' : 'var(--anvaya-ink)',
-                      }}
-                    >
-                      {PILLAR_LABELS[pid]} {st === 'locked' ? '✓' : st === 'ripple' ? '⚠' : '●'}
-                    </span>
-                  );
-                })}
               </div>
 
               <div className="card-calm" style={{ marginBottom: 0 }}>
@@ -1974,7 +2423,8 @@ export default function App() {
                 )}
               </div>
 
-              <div className="card-calm" style={{ marginBottom: 0 }}>
+              {/* AI Network Fabric + Visual Trade-Off Chart (Zero Price Leak!) */}
+              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong>
                     AI Network Fabric ({deal.sizing.networkSummary?.topology.replace(/_/g, ' ')})
@@ -1989,163 +2439,114 @@ export default function App() {
                   </button>
                 </div>
                 {!activeAnnotations.foldedNodes.network && (
-                  <div style={{ overflowX: 'auto', marginTop: 10 }}>
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Topology</th>
-                          <th>Oversub</th>
-                          <th>CapEx</th>
-                          <th>Air kW</th>
-                          <th>Action</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {topologyRows.map((row) => {
-                          const selected = deal.sizing.networkSummary?.topology === row.option;
-                          return (
-                            <tr key={row.option}>
-                              <td>
-                                <strong>{row.label}</strong>
-                              </td>
-                              <td>{row.oversubscriptionRatio}</td>
-                              <td className="mono-tag">{formatInrCrore(row.totalCapexInr)}</td>
-                              <td className="mono-tag">{row.switchAirHeatKw} kW</td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className={'shell-btn ' + (selected ? 'accent' : '')}
-                                  style={{ padding: '4px 9px', fontSize: 11.5 }}
-                                  onClick={() =>
-                                    commitDealMutation('network', (d) => {
-                                      d.sizing.networkTopologyChoice =
-                                        row.option as NetworkTopologyOption;
-                                      return d;
-                                    })
-                                  }
-                                >
-                                  {selected ? 'Active' : 'Select'}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <>
+                    <TopologyTradeoffChart
+                      rows={topologyRows}
+                      selectedOption={deal.sizing.networkSummary?.topology}
+                    />
+                    <div style={{ overflowX: 'auto' }}>
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Topology</th>
+                            <th>Oversub</th>
+                            <th>
+                              {showDealDeskCosts
+                                ? `Fabric Cost (${financialGate.currency})`
+                                : 'Tier Index'}
+                            </th>
+                            <th>Air kW</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {topologyRows.map((row) => {
+                            const selected = deal.sizing.networkSummary?.topology === row.option;
+                            return (
+                              <tr key={row.option}>
+                                <td>
+                                  <strong>{row.label}</strong>
+                                </td>
+                                <td>{row.oversubscriptionRatio}</td>
+                                <td className="mono-tag">
+                                  {showDealDeskCosts
+                                    ? formatMoneyInCurrency(
+                                        row.totalCapexInr,
+                                        financialGate.currency,
+                                        activeFxRate
+                                      )
+                                    : `${(row.totalCapexInr / minTopologyCapex).toFixed(2)}x`}
+                                </td>
+                                <td className="mono-tag">{row.switchAirHeatKw} kW</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className={'shell-btn ' + (selected ? 'accent' : '')}
+                                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                                    onClick={() =>
+                                      commitDealMutation('network', (d) => {
+                                        d.sizing.networkTopologyChoice =
+                                          row.option as NetworkTopologyOption;
+                                        return d;
+                                      })
+                                    }
+                                  >
+                                    {selected ? 'Active' : 'Select'}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </div>
 
-              <div className="form-grid-2">
-                <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>MDC &amp; Cooling Rejection</strong>
-                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                      <input
-                        type="checkbox"
-                        checked={deal.brief.activePillars.mdc}
-                        onChange={(e) =>
-                          commitDealMutation('mdc', (d) => {
-                            d.brief.activePillars.mdc = e.target.checked;
-                            return d;
-                          })
-                        }
-                      />
-                      <span>Include Prefabricated MDC Containers</span>
-                    </label>
-                    <select
-                      className="shell-input"
-                      value={deal.brief.coolingStrategy}
-                      onChange={(e) =>
-                        commitDealMutation('mdc', (d) => {
-                          d.brief.coolingStrategy = e.target.value as CoolingStrategyChoice;
-                          return d;
-                        })
-                      }
-                    >
-                      <option value="auto">Auto from Density &amp; Wet-Bulb</option>
-                      <option value="pure_air">Room Air (&lt;=12 kW/rack)</option>
-                      <option value="in_row">In-Row Precision Cooling</option>
-                      <option value="rdhx">Active RDHX</option>
-                      <option value="adiabatic_only">DLC + Adiabatic Dry Cooler</option>
-                      <option value="adiabatic_trim_chiller">DLC + Adiabatic + Trim Chiller</option>
-                      <option value="full_mechanical_chiller">DLC + Full Mechanical Chiller</option>
-                    </select>
-                  </div>
-                </div>
+              {/* Guided 5-Step MDC & Facility Builder */}
+              <MdcVisualBuilder
+                deal={deal}
+                catalog={catalog}
+                onUpdateMdc={(mutator) => commitDealMutation('mdc', mutator)}
+              />
 
-                <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>G3.5 KV-Cache &amp; G4 GDS Storage</strong>
-                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-                    <select
-                      className="shell-input"
-                      value={String(deal.brief.includeKvCacheTier)}
-                      onChange={(e) =>
-                        commitDealMutation('storage', (d) => {
-                          d.brief.includeKvCacheTier =
-                            e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
-                          return d;
-                        })
-                      }
-                    >
-                      <option value="auto">G3.5 KV-Cache: Auto</option>
-                      <option value="true">G3.5 KV-Cache: Force Enable</option>
-                      <option value="false">G3.5 KV-Cache: Off</option>
-                    </select>
-                    <select
-                      className="shell-input"
-                      value={String(deal.brief.includeParallelTier)}
-                      onChange={(e) =>
-                        commitDealMutation('storage', (d) => {
-                          d.brief.includeParallelTier =
-                            e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
-                          return d;
-                        })
-                      }
-                    >
-                      <option value="auto">G4 Parallel GDS: Auto</option>
-                      <option value="true">G4 Parallel GDS: Force Enable</option>
-                      <option value="false">G4 Parallel GDS: Off</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
+              {/* RDMA Storage + Inference Runtime & Throughput Chart */}
+              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
+                <strong>RDMA Context Storage &amp; Inference Runtime Optimization</strong>
+                <div className="form-grid-2">
+                  <select
+                    className="shell-input"
+                    value={String(deal.brief.includeKvCacheTier)}
+                    onChange={(e) =>
+                      commitDealMutation('storage', (d) => {
+                        d.brief.includeKvCacheTier =
+                          e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
+                        return d;
+                      })
+                    }
+                  >
+                    <option value="auto">G3.5 KV-Cache Tier: Auto</option>
+                    <option value="true">G3.5 KV-Cache Tier: Force Enable</option>
+                    <option value="false">G3.5 KV-Cache Tier: Off</option>
+                  </select>
 
-              <div className="card-calm" style={{ marginBottom: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <strong>Inference Runtime &amp; GPU Downsize Loop</strong>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="shell-btn"
-                      style={{ padding: '4px 9px', fontSize: 11.5 }}
-                      onClick={() => void handleRunBoundedOptLoop()}
-                    >
-                      2-Turn Check
-                    </button>
-                    <button
-                      type="button"
-                      className={
-                        'shell-btn ' +
-                        (deal.sizing.optimizationProfile.downsizeApplied ? 'accent' : 'primary')
-                      }
-                      style={{ padding: '4px 9px', fontSize: 11.5 }}
-                      onClick={() =>
-                        commitDealMutation('optimization', (d) => {
-                          d.sizing.optimizationProfile.downsizeApplied =
-                            !d.sizing.optimizationProfile.downsizeApplied;
-                          return d;
-                        })
-                      }
-                    >
-                      {deal.sizing.optimizationProfile.downsizeApplied
-                        ? 'Downsize Applied ✓'
-                        : `Apply Downsize (${deal.sizing.optimizationProfile.potentialDownsizedGpus} GPUs)`}
-                    </button>
-                  </div>
-                </div>
+                  <select
+                    className="shell-input"
+                    value={String(deal.brief.includeParallelTier)}
+                    onChange={(e) =>
+                      commitDealMutation('storage', (d) => {
+                        d.brief.includeParallelTier =
+                          e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
+                        return d;
+                      })
+                    }
+                  >
+                    <option value="auto">G4 Parallel GDS Tier: Auto</option>
+                    <option value="true">G4 Parallel GDS Tier: Force Enable</option>
+                    <option value="false">G4 Parallel GDS Tier: Off</option>
+                  </select>
 
-                <div className="form-grid-2" style={{ marginTop: 10 }}>
                   <select
                     className="shell-input"
                     value={deal.sizing.optimizationProfile.servingEngine ?? 'vllm'}
@@ -2157,10 +2558,10 @@ export default function App() {
                       })
                     }
                   >
-                    <option value="vllm">vLLM Production</option>
-                    <option value="sglang">SGLang (Agentic Radix)</option>
-                    <option value="tensorrt_llm">TensorRT-LLM</option>
-                    <option value="dynamo">Disaggregated Factory Runtime</option>
+                    <option value="vllm">Runtime: vLLM Production</option>
+                    <option value="sglang">Runtime: SGLang (RadixAttention)</option>
+                    <option value="tensorrt_llm">Runtime: TensorRT-LLM</option>
+                    <option value="dynamo">Runtime: Disaggregated Factory</option>
                   </select>
 
                   <select
@@ -2176,28 +2577,79 @@ export default function App() {
                       })
                     }
                   >
-                    <option value="fp16">FP16 Baseline</option>
-                    <option value="fp8">FP8 Calibrated (1.48x)</option>
-                    <option value="fp4">FP4 Aggressive (1.85x)</option>
+                    <option value="fp16">Precision: FP16 Baseline</option>
+                    <option value="fp8">Precision: FP8 Calibrated (1.48x)</option>
+                    <option value="fp4">Precision: FP4 Aggressive (1.85x)</option>
                   </select>
                 </div>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="shell-btn"
+                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                    onClick={() => void handleRunBoundedOptLoop()}
+                  >
+                    Run 2-Turn Bounded Check
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      'shell-btn ' +
+                      (deal.sizing.optimizationProfile.downsizeApplied ? 'accent' : 'primary')
+                    }
+                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                    onClick={() =>
+                      commitDealMutation('optimization', (d) => {
+                        d.sizing.optimizationProfile.downsizeApplied =
+                          !d.sizing.optimizationProfile.downsizeApplied;
+                        return d;
+                      })
+                    }
+                  >
+                    {deal.sizing.optimizationProfile.downsizeApplied
+                      ? 'GPU Downsize Applied ✓'
+                      : `Apply Downsize (${deal.sizing.optimizationProfile.potentialDownsizedGpus} GPUs)`}
+                  </button>
+                </div>
+
+                <ThroughputLatencyComparisonChart deal={deal} />
               </div>
             </div>
           )}
 
-          {/* STAGE 3: SPATIAL BLUEPRINTS & MULTI-OPTION MATRIX */}
+          {/* STAGE 3: SOLUTION WALKTHROUGH, ASSUMPTIONS, TRADE-OFFS & DEEP-DIVE MATH */}
           {activeStage === 2 && (
+            <SolutionWalkthroughPanel
+              deal={deal}
+              catalog={catalog}
+              topologyRows={topologyRows}
+              memoryEntries={memoryEntries}
+              playbooks={playbooks}
+              showDeepMath={showDeepMath}
+              onToggleDeepMath={setShowDeepMath}
+              focusedStep={walkthroughStep}
+              onSelectStep={setWalkthroughStep}
+              financialsUnlocked={financialGate.unlocked}
+              financialAudienceMode={financialGate.audienceMode}
+              currency={financialGate.currency}
+              fxRate={activeFxRate}
+            />
+          )}
+
+          {/* STAGE 4: SPATIAL BLUEPRINTS & MULTI-OPTION VISUAL COMPARE */}
+          {activeStage === 3 && (
             <div style={{ display: 'grid', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <h2 className="editorial-title" style={{ fontSize: 24 }}>
-                  3. Spatial Blueprint &amp; Option Comparison
+                  4. Spatial Blueprint &amp; Multi-Option Comparison
                 </h2>
                 <button
                   type="button"
                   className="shell-btn accent"
-                  onClick={() => setActiveStage(3)}
+                  onClick={() => setActiveStage(4)}
                 >
-                  Next: 4. Commercials →
+                  Next: 5. Commercials →
                 </button>
               </div>
 
@@ -2216,6 +2668,8 @@ export default function App() {
                 }}
               />
 
+              <MultiOptionComparisonChart canvases={canvases} />
+
               {canvases.length > 1 && (
                 <div className="card-calm" style={{ marginBottom: 0, overflowX: 'auto' }}>
                   <strong>Option Comparison Matrix</strong>
@@ -2225,9 +2679,11 @@ export default function App() {
                         <th>Option</th>
                         <th>GPUs</th>
                         <th>Fabric</th>
-                        <th>IT / Facility kW</th>
+                        <th>IT / Grid kW</th>
                         <th>Throughput</th>
-                        <th>Turnkey (Incl. GST)</th>
+                        {financialGate.unlocked && (
+                          <th>Turnkey ({financialGate.currency})</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -2246,11 +2702,17 @@ export default function App() {
                             {c.payload.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()}{' '}
                             tok/s
                           </td>
-                          <td className="mono-tag">
-                            <strong>
-                              {formatInrCrore(c.payload.commercial.totalCustomerPriceInclTax)}
-                            </strong>
-                          </td>
+                          {financialGate.unlocked && (
+                            <td className="mono-tag">
+                              <strong>
+                                {formatMoneyInCurrency(
+                                  c.payload.commercial.totalCustomerPriceInclTax,
+                                  financialGate.currency,
+                                  activeFxRate
+                                )}
+                              </strong>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -2260,142 +2722,44 @@ export default function App() {
             </div>
           )}
 
-          {/* STAGE 4: COMMERCIALS & WORKING CAPITAL */}
-          {activeStage === 3 && (
-            <div style={{ display: 'grid', gap: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <h2 className="editorial-title" style={{ fontSize: 24 }}>
-                  4. Commercials{whiteLabel ? '' : ' & Working-Capital Trajectory'}
-                </h2>
-                <button
-                  type="button"
-                  className="shell-btn accent"
-                  onClick={() => setActiveStage(4)}
-                >
-                  Next: 5. Freeze →
-                </button>
-              </div>
-
-              {!whiteLabel && (
-                <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>Deal-Desk Margin &amp; Contingency (Hidden in White-Label Mode)</strong>
-                  <div className="form-grid-2" style={{ marginTop: 10 }}>
-                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Target Gross Margin ({deal.commercial.marginPct}%)</span>
-                      <input
-                        type="range"
-                        min={5}
-                        max={38}
-                        step={0.5}
-                        value={deal.commercial.marginPct}
-                        onChange={(e) =>
-                          commitDealMutation('commercials', (d) => {
-                            d.commercial.marginPct = Number(e.target.value);
-                            return d;
-                          })
-                        }
-                      />
-                    </label>
-                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Risk Contingency ({deal.commercial.contingencyPct}%)</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={18}
-                        step={0.5}
-                        value={deal.commercial.contingencyPct}
-                        onChange={(e) =>
-                          commitDealMutation('commercials', (d) => {
-                            d.commercial.contingencyPct = Number(e.target.value);
-                            return d;
-                          })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <div className="mono-tag" style={{ marginTop: 8 }}>
-                    Peak Working-Cap Trough:{' '}
-                    {formatInrCrore(deal.commercial.peakNegativeWorkingCapital)} (M
-                    {deal.commercial.peakTroughMonth}) &middot; Financing:{' '}
-                    {formatInrCrore(deal.commercial.workingCapitalFinancingCost)}
-                  </div>
-                </div>
-              )}
-
-              {!whiteLabel && deal.commercial.cashFlowCurve.length > 0 && (
-                <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>12-Month Cumulative Cash-Flow Curve (M0–M11)</strong>
-                  <svg
-                    viewBox="0 0 600 140"
-                    style={{
-                      width: '100%',
-                      height: 'auto',
-                      marginTop: 8,
-                      background: 'var(--anvaya-surface)',
-                      borderRadius: 8,
-                      border: '1px solid var(--anvaya-border)',
-                    }}
-                  >
-                    <line x1="20" y1="70" x2="580" y2="70" stroke="var(--anvaya-border)" strokeDasharray="4 3" />
-                    {(() => {
-                      const maxAbs = Math.max(
-                        1,
-                        ...deal.commercial.cashFlowCurve.map((c) => Math.abs(c.cumulativeBalance))
-                      );
-                      return deal.commercial.cashFlowCurve.map((m, idx) => {
-                        const x = 32 + idx * 46;
-                        const h = Math.max(3, Math.round((Math.abs(m.cumulativeBalance) / maxAbs) * 52));
-                        const isNeg = m.cumulativeBalance < 0;
-                        const y = isNeg ? 70 : 70 - h;
-                        return (
-                          <g key={m.month}>
-                            <rect
-                              x={x}
-                              y={y}
-                              width="26"
-                              height={h}
-                              rx="3"
-                              fill={isNeg ? 'var(--anvaya-accent)' : 'var(--status-ok)'}
-                            />
-                            <text x={x + 13} y="132" textAnchor="middle" fontSize="9.5" fill="var(--anvaya-ink-muted)">
-                              M{m.month}
-                            </text>
-                          </g>
-                        );
-                      });
-                    })()}
-                  </svg>
-                </div>
-              )}
-
-              {deal.commercial.unitCostFloor && (
-                <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>Unit-Cost Floor ({deal.commercial.unitCostFloor.assumedUtilizationPct}% Utilization)</strong>
-                  <div className="form-grid-2" style={{ marginTop: 8 }}>
-                    <div className="kpi-tile">
-                      <div className="mono-tag">FLOOR / GPU-HOUR</div>
-                      <strong style={{ fontSize: 18 }}>
-                        ₹{deal.commercial.unitCostFloor.costPerGpuHourInr.toFixed(0)} / GPU-hr
-                      </strong>
-                    </div>
-                    <div className="kpi-tile">
-                      <div className="mono-tag">FLOOR / 1M TOKENS</div>
-                      <strong style={{ fontSize: 18 }}>
-                        ₹{deal.commercial.unitCostFloor.costPerMillionTokensInr.toFixed(2)} / 1M tok
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+          {/* STAGE 5: STRICT ON-REQUEST FINANCIAL GATE (MULTI-CURRENCY + COST/MARGIN PROMPT) */}
+          {activeStage === 4 && (
+            <FinancialGatePanel
+              deal={deal}
+              catalog={catalog}
+              gateState={financialGate}
+              onUnlockFinancials={(params) => {
+                commitDealMutation('commercials', (d) => {
+                  d.commercial.displayCurrency = params.currency;
+                  d.commercial.customFxRate = params.customFxRate;
+                  d.commercial.costAdjustmentPct = params.costAdjustmentPct;
+                  d.commercial.marginPct = params.marginPct;
+                  d.commercial.contingencyPct = params.contingencyPct;
+                  return d;
+                });
+                setFinancialGate({
+                  unlocked: true,
+                  audienceMode: params.audienceMode,
+                  currency: params.currency,
+                  customFxRate: params.customFxRate,
+                });
+              }}
+              onLockFinancials={() =>
+                setFinancialGate((prev) => ({ ...prev, unlocked: false }))
+              }
+              onMutateCommercials={(mutator) =>
+                commitDealMutation('commercials', mutator)
+              }
+              onNextStage={() => setActiveStage(5)}
+            />
           )}
 
-          {/* STAGE 5: RED-TEAM CRITIQUE & FREEZE */}
-          {activeStage === 4 && (
+          {/* STAGE 6: RED-TEAM CRITIQUE & BASELINE FREEZE */}
+          {activeStage === 5 && (
             <div style={{ display: 'grid', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <h2 className="editorial-title" style={{ fontSize: 24 }}>
-                  5. Red-Team Review &amp; Baseline Freeze
+                  6. Red-Team Review &amp; Baseline Freeze
                 </h2>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
@@ -2471,7 +2835,14 @@ export default function App() {
                             }}
                           />
                           <span>
-                            <strong>{item.name}</strong> ({formatInrCrore(item.qty * item.unitCost)})
+                            <strong>{item.name}</strong>
+                            {showDealDeskCosts
+                              ? ` (${formatMoneyInCurrency(
+                                  item.qty * item.unitCost,
+                                  financialGate.currency,
+                                  activeFxRate
+                                )})`
+                              : ' — Acknowledge custom engineering specification'}
                           </span>
                         </label>
                       ))}
@@ -2531,7 +2902,7 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h3 className="editorial-title" style={{ fontSize: 22 }}>
                 {openDrawer === 'vault'
-                  ? 'Key Vault, Kosh Models & Persona'
+                  ? 'Key Vault, Kosh Models & Surface Theme'
                   : openDrawer === 'deals'
                     ? 'Deal Workbooks & Drive Vault'
                     : openDrawer === 'bom'
@@ -2551,8 +2922,18 @@ export default function App() {
                 vault={vault}
                 googleAccessToken={session.accessToken}
                 userEmail={session.email}
-                personaId={personaId}
-                onSelectPersona={setPersonaId}
+                personaId={advisorCfg.presetId}
+                onSelectPersona={(pid) => {
+                  const found = INDIC_PERSONA_PRESETS.find((p) => p.id === pid);
+                  if (found) {
+                    updateDealAdvisorProfile({
+                      presetId: found.id,
+                      customName: found.name,
+                      gender: found.gender,
+                      voiceId: found.voiceId,
+                    });
+                  }
+                }}
                 canvasTheme={canvasTheme}
                 onSelectCanvasTheme={setCanvasTheme}
                 whiteLabel={whiteLabel}
@@ -2582,6 +2963,7 @@ export default function App() {
                         catalog
                       );
                       setActiveDriveFileId(undefined);
+                      setFinancialGate((prev) => ({ ...prev, unlocked: false, currency: 'INR' }));
                       graph.initBaseline({
                         canvasId: 'canvas-baseline',
                         label: 'Baseline',
@@ -2642,19 +3024,35 @@ export default function App() {
 
             {openDrawer === 'bom' && (
               <div style={{ display: 'grid', gap: 8 }}>
+                {!showDealDeskCosts && (
+                  <div className="card-calm mono-tag" style={{ marginBottom: 0 }}>
+                    Unit costs hidden (unlock Internal Deal-Desk view in 5. Commercials to inspect SKU costing).
+                  </div>
+                )}
                 {allBomItems.map((item) => (
                   <div key={item.id} className="card-calm" style={{ marginBottom: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                       <strong>
                         {item.qty}x {item.name}
                       </strong>
-                      {!whiteLabel && (
-                        <span className="mono-tag">{formatInrCrore(item.qty * item.unitCost)}</span>
+                      {showDealDeskCosts && (
+                        <span className="mono-tag">
+                          {formatMoneyInCurrency(
+                            item.qty * item.unitCost,
+                            financialGate.currency,
+                            activeFxRate
+                          )}
+                        </span>
                       )}
                     </div>
                     <div className="mono-tag" style={{ fontSize: 10, marginTop: 3 }}>
                       {item.skuId} &middot; {item.sourcingTier}
                     </div>
+                    {item.rationale && (
+                      <div style={{ fontSize: 12, marginTop: 4, opacity: 0.85 }}>
+                        {item.rationale}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

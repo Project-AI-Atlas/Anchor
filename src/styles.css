@@ -401,3 +401,40 @@ body {
   overflow-y: auto;
   border-left: 1px solid var(--anvaya-border);
 }
+
+
+/* Walkthrough Split-Screen: Pinned Requirements Left + Solution Build-Up Right */
+.walkthrough-split {
+  display: grid;
+  grid-template-columns: minmax(220px, 265px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.walkthrough-req-col {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+@media (max-width: 820px) {
+  .walkthrough-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .walkthrough-req-col {
+    position: static;
+  }
+}
+
+.listen-btn-on {
+  background: #B91C1C !important;
+  border-color: #B91C1C !important;
+  color: #FFFFFF !important;
+}
+
+.listen-btn-paused {
+  background: var(--anvaya-surface) !important;
+  border: 1.5px solid var(--anvaya-ink) !important;
+  color: var(--anvaya-ink) !important;
+}

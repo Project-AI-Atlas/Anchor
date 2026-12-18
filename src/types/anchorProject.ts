@@ -244,6 +244,20 @@ export interface PaymentMilestone {
   month: number;
 }
 
+export type DisplayCurrencyCode = 'INR' | 'USD' | 'EUR';
+
+export interface DealAdvisorSavedConfig {
+  presetId: string;
+  customName: string;
+  gender: 'male' | 'female';
+  voiceId: string;
+  countryCode: 'IN' | 'FR' | 'DE' | 'ES' | 'AE_SG' | 'GLOBAL';
+  countryAutoFromCity: boolean;
+  languageMode: 'regional_english' | 'hinglish_codemix' | 'native_local';
+  voiceEngine: 'gemini_live' | 'sarvam_bulbul';
+  sarvamSpeaker: string;
+}
+
 export interface AnchorProject {
   schemaVersion: '2.0.0';
   meta: {
@@ -256,6 +270,7 @@ export interface AnchorProject {
     catalogVersionUsed: string;
     status: 'draft' | 'frozen';
     brandSkin: BrandSkin;
+    advisorProfile?: DealAdvisorSavedConfig;
   };
   pillars: Record<PillarId, PillarStatus>;
   brief: {
@@ -289,6 +304,9 @@ export interface AnchorProject {
   };
   commercial: {
     currency: string;
+    displayCurrency?: DisplayCurrencyCode;
+    customFxRate?: number | null;
+    costAdjustmentPct?: number;
     marginPct: number;
     contingencyPct: number;
     paymentMilestones: PaymentMilestone[];

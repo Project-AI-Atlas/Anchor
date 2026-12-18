@@ -509,9 +509,22 @@ export function runFullDealPipeline(
       ? deal.commercial.paymentMilestones
       : archetypeDefaults.defaultPaymentMilestones;
 
+  const rawCostAdjPct = deal.commercial.costAdjustmentPct;
+  const costFactor =
+    typeof rawCostAdjPct === 'number' && rawCostAdjPct > 0 && rawCostAdjPct !== 100
+      ? rawCostAdjPct / 100
+      : 1;
+  const adjustedItemsForCommercials =
+    costFactor === 1
+      ? allItems
+      : allItems.map((item) => ({
+          ...item,
+          unitCost: Math.round(item.unitCost * costFactor),
+        }));
+
   const commOut = calcCommercials({
     archetype: deal.brief.archetype,
-    allItems,
+    allItems: adjustedItemsForCommercials,
     marginPct: deal.commercial.marginPct,
     contingencyPct: deal.commercial.contingencyPct,
     paymentMilestones: milestones,
