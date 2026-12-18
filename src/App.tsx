@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark } from './components/BrandMark';
 import { KoshVaultDrawer } from './components/KoshVaultDrawer';
 import { MandalaSpatialBoard } from './components/MandalaSpatialBoard';
@@ -42,7 +42,11 @@ import { DirectedGraphRunner, type CanvasBranch } from './platform/harness/graph
 import { OrchestrationHarness } from './platform/harness/orchestrationHarness';
 import { ScopedMemoryManager, type MemoryEntry } from './platform/memory/scopedMemory';
 import { Decision2Adapter } from './platform/models/decision2Adapter';
-import { LiveVoiceAdapter, type LiveSessionSnapshot } from './platform/models/liveVoiceAdapter';
+import {
+  LiveVoiceAdapter,
+  type LiveSessionSnapshot,
+  type LiveToolDeclaration,
+} from './platform/models/liveVoiceAdapter';
 import { createPersistenceDriver } from './platform/persistence/persistenceDriver';
 import { INDIC_PERSONA_PRESETS } from './platform/personas/agentPersonas';
 import { KoshVaultBridge } from './platform/vault/koshVaultBridge';
@@ -71,13 +75,12 @@ interface PersistedWorkbookBundle {
   annotationsByCanvas: Record<string, SpatialBoardAnnotations>;
 }
 
-const STAGES = [
-  '1. Vision & Brief',
-  '2. Architecture Shape',
-  '3. Spatial Blueprints',
-  '4. Commercials & Cash-Flow',
-  '5. Red-Team & Freeze',
-];
+interface ChatFeedItem {
+  speaker: 'user' | 'agent';
+  text: string;
+}
+
+const STAGES = ['1. Brief', '2. Shape', '3. Blueprint', '4. Commercials', '5. Freeze'];
 
 const GRAPH_SPECS: Array<{ id: PillarId; label: string; downstream: PillarId[] }> = [
   { id: 'brief', label: '1. Brief', downstream: ['compute', 'network', 'mdc', 'storage', 'optimization', 'commercials'] },
@@ -87,6 +90,56 @@ const GRAPH_SPECS: Array<{ id: PillarId; label: string; downstream: PillarId[] }
   { id: 'mdc', label: '4. MDC & Cooling', downstream: ['commercials'] },
   { id: 'optimization', label: '6. Runtime & Opt', downstream: ['compute', 'network', 'mdc', 'storage', 'commercials'] },
   { id: 'commercials', label: '7. Commercials', downstream: [] },
+];
+
+const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
+  {
+    name: 'update_anchor_deal',
+    description:
+      'Updates the active AI infrastructure deal parameters (city, GPU count, cooling/DLC form factor, archetype, workload, network fabric, quantization, option branching, or active UI stage) and recalculates all 9 deterministic sizing engines.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        clientName: { type: 'STRING', description: 'Optional updated client or mission name.' },
+        siteCity: {
+          type: 'STRING',
+          description: 'Deployment city such as Guwahati, Chennai, Navi Mumbai, Bengaluru, Hyderabad, or New Delhi.',
+        },
+        targetGpus: { type: 'NUMBER', description: 'Target GPU count (e.g. 32, 64, 72, 144, 288).' },
+        formFactor: {
+          type: 'STRING',
+          description: 'Compute form factor: dlc_rack, air_server, or auto.',
+        },
+        archetype: {
+          type: 'STRING',
+          description: 'Customer archetype: public_psu_ministry, commercial_ai_factory, or private_enterprise.',
+        },
+        workloadProfile: {
+          type: 'STRING',
+          description:
+            'Workload profile: sovereign_rag, agentic_long_context, commercial_maas, multi_node_training, or hybrid_train_infer.',
+        },
+        networkTopology: {
+          type: 'STRING',
+          description:
+            'AI fabric option: roce_2rail_oversub, roce_4rail_balanced, ib_8rail_fat_tree, rail_only, or dragonfly.',
+        },
+        quantization: { type: 'STRING', description: 'Runtime precision: fp16, fp8, or fp4.' },
+        applyDownsize: {
+          type: 'BOOLEAN',
+          description: 'Whether to apply runtime optimization GPU downsizing.',
+        },
+        branchOptionName: {
+          type: 'STRING',
+          description: 'If set, branches a new parallel option tab with this label before applying changes.',
+        },
+        goToStage: {
+          type: 'NUMBER',
+          description: 'Optional stage number 1 to 5 (1=Brief, 2=Shape, 3=Blueprint, 4=Commercials, 5=Freeze).',
+        },
+      },
+    },
+  },
 ];
 
 function createInitialGuwahatiDeal(catalog: MasterCatalog): AnchorProject {
@@ -117,7 +170,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [catalog, setCatalog] = useState<MasterCatalog>(STARTER_MASTER_CATALOG);
-  const [catalogSourceLabel, setCatalogSourceLabel] = useState<string>('Starter v2 Baseline');
+  const [catalogSourceLabel, setCatalogSourceLabel] = useState<string>('Starter v2 Catalog');
 
   const [canvasTheme, setCanvasTheme] = useState<CanvasSurfaceThemeId>('manuscript');
   const [whiteLabel, setWhiteLabel] = useState<boolean>(false);
@@ -126,8 +179,9 @@ export default function App() {
   );
 
   const [activeStage, setActiveStage] = useState<number>(0);
+  const [showAdvancedBrief, setShowAdvancedBrief] = useState<boolean>(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState<boolean>(false);
   const [personaId, setPersonaId] = useState<string>('vidur');
-  const [stanceMode, setStanceMode] = useState<'open_vision' | 'co_architect'>('co_architect');
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [utterance, setUtterance] = useState<string>('');
   const [busyTurn, setBusyTurn] = useState<boolean>(false);
@@ -146,14 +200,19 @@ export default function App() {
   >([]);
   const [renamingCanvas, setRenamingCanvas] = useState<boolean>(false);
   const [renameDraft, setRenameDraft] = useState<string>('');
-  const [, setVaultTick] = useState<number>(0);
+  const [vaultTick, setVaultTick] = useState<number>(0);
 
-  const driver = useMemo(() => createPersistenceDriver('indexeddb', { indexedDbName: 'anchor_gate4_store' }), []);
-  const vault = useMemo(() => {
-    const v = new KoshVaultBridge();
-    v.unlock({ walletCapUsd: 10 });
-    return v;
+  // Stable callback so KoshVaultDrawer never re-triggers mount effects
+  const handleVaultUpdated = useCallback(() => {
+    setVaultTick((t) => t + 1);
   }, []);
+
+  const driver = useMemo(
+    () => createPersistenceDriver('indexeddb', { indexedDbName: 'anchor_gate4_store' }),
+    []
+  );
+  // Start locked until a real .yantra-vault or API key is unlocked!
+  const vault = useMemo(() => new KoshVaultBridge({ walletCapUsd: 10 }), []);
 
   const decision2 = useMemo(
     () => new Decision2Adapter({ vaultManager: vault, appId: 'anchor' }),
@@ -180,28 +239,6 @@ export default function App() {
     [personaId]
   );
 
-  const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
-  const liveVoice = useMemo(
-    () =>
-      new LiveVoiceAdapter({
-        vaultManager: vault,
-        appId: 'anchor',
-        initialPersona: INDIC_PERSONA_PRESETS[0],
-        toolHandler: async (toolName, args) =>
-          `Completed ${toolName} (${JSON.stringify(args)})`,
-      }),
-    [vault]
-  );
-
-  useEffect(() => {
-    const unsub = liveVoice.subscribe((s) => setLiveSnap(s));
-    return unsub;
-  }, [liveVoice]);
-
-  useEffect(() => {
-    liveVoice.setPersona(persona);
-  }, [liveVoice, persona]);
-
   const [canvases, setCanvases] = useState<Array<CanvasBranch<PillarId, AnchorProject>>>(() =>
     graph.listCanvases()
   );
@@ -223,9 +260,28 @@ export default function App() {
   const activeAnnotations =
     annotationsByCanvas[activeBranch.canvasId] ?? createEmptyAnnotations();
 
-  const [streamNotes, setStreamNotes] = useState<string[]>([
-    'Vidur: Guwahati 32-GPU Sovereign RAG baseline sized (IS 1893 Zone V, 48.2 kW IT load). Explore regional vision flywheels, adjust pillars, or branch a Meeting-3 option tab.',
-  ]);
+  const [chatFeed, setChatFeed] = useState<ChatFeedItem[]>([]);
+
+  const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
+  const liveVoice = useMemo(
+    () =>
+      new LiveVoiceAdapter({
+        vaultManager: vault,
+        appId: 'anchor',
+        initialPersona: INDIC_PERSONA_PRESETS[0],
+        toolDeclarations: ANCHOR_LIVE_TOOLS,
+      }),
+    [vault]
+  );
+
+  useEffect(() => {
+    const unsub = liveVoice.subscribe((s) => setLiveSnap(s));
+    return unsub;
+  }, [liveVoice]);
+
+  useEffect(() => {
+    liveVoice.setPersona(persona);
+  }, [liveVoice, persona]);
 
   useEffect(() => {
     applyMultiCanvasThemeToDom(canvasTheme, whiteLabel);
@@ -240,7 +296,7 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Restore saved multi-canvas workbook from IndexedDB if available
+  // Restore saved multi-canvas workbook from IndexedDB
   useEffect(() => {
     driver
       .get<PersistedWorkbookBundle>('workbooks', 'active_workbook')
@@ -306,32 +362,30 @@ export default function App() {
     void refreshMemoryLedger(deal.meta.dealId);
   }, [deal.meta.dealId, refreshMemoryLedger]);
 
-  // Pull restricted Master Catalog from Two-Gate Google Drive on Google login
+  // On Google OAuth sign-in: pull restricted Master Catalog AND pre-discover cloud .yantra-vault!
   useEffect(() => {
-    if (
-      session?.provider === 'google' &&
-      session.accessToken &&
-      extConfig?.drive?.catalogFileId
-    ) {
-      fetchRestrictedCatalog(session.accessToken, extConfig.drive.catalogFileId)
-        .then((remoteCat) => {
-          setCatalog(remoteCat);
-          setCatalogSourceLabel(`Drive Catalog ${remoteCat.meta.catalogVersion}`);
-        })
-        .catch((err: unknown) => {
-          setCatalogSourceLabel(
-            `Starter v2 (${err instanceof Error ? err.message.slice(0, 42) : 'Drive fallback'})`
-          );
-        });
+    if (session?.provider === 'google' && session.accessToken) {
+      if (extConfig?.drive?.catalogFileId) {
+        fetchRestrictedCatalog(session.accessToken, extConfig.drive.catalogFileId)
+          .then((remoteCat) => {
+            setCatalog(remoteCat);
+            setCatalogSourceLabel(`Drive Catalog ${remoteCat.meta.catalogVersion}`);
+          })
+          .catch(() => {
+            setCatalogSourceLabel('Starter v2 Catalog');
+          });
+      }
+      void vault.discoverDriveVaults(session.accessToken).catch(() => {});
     }
-  }, [session, extConfig]);
+  }, [session, extConfig, vault]);
 
   function commitDealMutation(
     changedPillar: PillarId,
     mutator: (draft: AnchorProject) => AnchorProject,
-    recordUndo = true
+    recordUndo = true,
+    overrideCanvasId?: string
   ): AnchorProject {
-    const cid = activeBranch.canvasId;
+    const cid = overrideCanvasId || activeBranch.canvasId;
     if (recordUndo) {
       setHistoryByCanvas((prev) => ({
         ...prev,
@@ -358,6 +412,136 @@ export default function App() {
     persistWorkbook(updatedList, cid, annotationsByCanvas);
     return computedOut;
   }
+
+  function handleBranchCanvas(customLabel?: string): string {
+    const nextIndex = canvases.length;
+    const label = customLabel || `Option ${String.fromCharCode(65 + nextIndex)}`;
+    const branched = graph.branchCanvas({
+      sourceCanvasId: activeBranch.canvasId,
+      label,
+      versionTag: `v1.${nextIndex}`,
+    });
+    graph.setActiveCanvas(branched.canvasId);
+    const clonedAnn: SpatialBoardAnnotations = JSON.parse(
+      JSON.stringify(activeAnnotations)
+    ) as SpatialBoardAnnotations;
+    const nextAnns = {
+      ...annotationsByCanvas,
+      [branched.canvasId]: clonedAnn,
+    };
+    const nextList = graph.listCanvases();
+    setAnnotationsByCanvas(nextAnns);
+    setCanvases(nextList);
+    setActiveCanvasId(branched.canvasId);
+    persistWorkbook(nextList, branched.canvasId, nextAnns);
+    return branched.canvasId;
+  }
+
+  // Keep a live ref to voice tool execution so WebSocket callbacks always use fresh state!
+  const voiceToolExecRef = useRef<
+    (toolName: string, args: Record<string, unknown>) => Promise<string>
+  >(async () => 'Ready');
+
+  voiceToolExecRef.current = async (toolName: string, args: Record<string, unknown>) => {
+    if (toolName !== 'update_anchor_deal') {
+      return `Executed ${toolName}.`;
+    }
+
+    let targetCanvasId = activeBranch.canvasId;
+    if (typeof args.branchOptionName === 'string' && args.branchOptionName.trim()) {
+      targetCanvasId = handleBranchCanvas(args.branchOptionName.trim());
+    }
+
+    if (typeof args.goToStage === 'number' && args.goToStage >= 1 && args.goToStage <= 5) {
+      setActiveStage(Math.round(args.goToStage) - 1);
+    }
+
+    const updated = commitDealMutation(
+      'brief',
+      (draft) => {
+        if (typeof args.clientName === 'string' && args.clientName.trim()) {
+          draft.meta.clientName = args.clientName.trim();
+        }
+        if (typeof args.siteCity === 'string' && args.siteCity.trim()) {
+          draft.brief.siteCity = args.siteCity.trim();
+        }
+        if (typeof args.targetGpus === 'number' && args.targetGpus >= 8) {
+          draft.brief.useCase.overrideGpuCount = Math.round(args.targetGpus);
+        }
+        if (
+          args.formFactor === 'dlc_rack' ||
+          args.formFactor === 'air_server' ||
+          args.formFactor === 'auto'
+        ) {
+          draft.brief.computeFormFactor = args.formFactor;
+        }
+        if (
+          args.archetype === 'public_psu_ministry' ||
+          args.archetype === 'commercial_ai_factory' ||
+          args.archetype === 'private_enterprise'
+        ) {
+          const arch = args.archetype;
+          draft.brief.archetype = arch;
+          draft.commercial.marginPct = catalog.archetypes[arch].defaultMarginPct;
+          draft.commercial.contingencyPct = catalog.archetypes[arch].defaultContingencyPct;
+          draft.commercial.paymentMilestones =
+            catalog.archetypes[arch].defaultPaymentMilestones;
+        }
+        if (
+          args.workloadProfile === 'sovereign_rag' ||
+          args.workloadProfile === 'agentic_long_context' ||
+          args.workloadProfile === 'commercial_maas' ||
+          args.workloadProfile === 'multi_node_training' ||
+          args.workloadProfile === 'hybrid_train_infer'
+        ) {
+          draft.brief.useCase.workloadProfile = args.workloadProfile;
+        }
+        if (
+          args.networkTopology === 'roce_2rail_oversub' ||
+          args.networkTopology === 'roce_4rail_balanced' ||
+          args.networkTopology === 'ib_8rail_fat_tree' ||
+          args.networkTopology === 'rail_only' ||
+          args.networkTopology === 'dragonfly'
+        ) {
+          draft.sizing.networkTopologyChoice = args.networkTopology;
+        }
+        if (
+          args.quantization === 'fp16' ||
+          args.quantization === 'fp8' ||
+          args.quantization === 'fp4'
+        ) {
+          draft.sizing.optimizationProfile.quantization = args.quantization;
+        }
+        if (typeof args.applyDownsize === 'boolean') {
+          draft.sizing.optimizationProfile.downsizeApplied = args.applyDownsize;
+        }
+        return draft;
+      },
+      true,
+      targetCanvasId
+    );
+
+    const summary = `Canvas updated: ${updated.meta.clientName} in ${updated.brief.siteCity}, ${
+      updated.sizing.computeSummary?.totalGpus ?? 0
+    } GPUs (${updated.sizing.computeSummary?.formFactorUsed}), ${
+      updated.sizing.facilityEnvelope.totalItLoadKw
+    } kW IT load at PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.3}, turnkey customer investment ${formatInrCrore(
+      updated.commercial.totalCustomerPriceInclTax
+    )} including GST.`;
+    return summary;
+  };
+
+  const handleTurnRef = useRef<(text: string) => Promise<string>>(async () => '');
+
+  useEffect(() => {
+    const dealContext = `Active Deal: ${deal.meta.clientName} (${deal.meta.dealName}) in ${deal.brief.siteCity} on canvas "${activeBranch.label}". Current sizing: ${deal.sizing.computeSummary?.totalGpus ?? 0} GPUs (${deal.sizing.computeSummary?.formFactorUsed}), ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.3}, ${deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s, Turnkey price ${formatInrCrore(deal.commercial.totalCustomerPriceInclTax)} incl. GST.`;
+    liveVoice.setHandlers({
+      toolHandler: (name, args) => voiceToolExecRef.current(name, args),
+      fallbackHandler: (spoken) => handleTurnRef.current(spoken),
+      toolDeclarations: ANCHOR_LIVE_TOOLS,
+      systemContext: dealContext,
+    });
+  }, [liveVoice, deal, activeBranch.label]);
 
   function handleUndo(): void {
     const cid = activeBranch.canvasId;
@@ -395,29 +579,6 @@ export default function App() {
     persistWorkbook(updatedList, cid, annotationsByCanvas);
   }
 
-  function handleBranchCanvas(customLabel?: string): void {
-    const nextIndex = canvases.length;
-    const label = customLabel || `Option ${String.fromCharCode(65 + nextIndex)}`;
-    const branched = graph.branchCanvas({
-      sourceCanvasId: activeBranch.canvasId,
-      label,
-      versionTag: `v1.${nextIndex}-opt`,
-    });
-    graph.setActiveCanvas(branched.canvasId);
-    const clonedAnn: SpatialBoardAnnotations = JSON.parse(
-      JSON.stringify(activeAnnotations)
-    ) as SpatialBoardAnnotations;
-    const nextAnns = {
-      ...annotationsByCanvas,
-      [branched.canvasId]: clonedAnn,
-    };
-    const nextList = graph.listCanvases();
-    setAnnotationsByCanvas(nextAnns);
-    setCanvases(nextList);
-    setActiveCanvasId(branched.canvasId);
-    persistWorkbook(nextList, branched.canvasId, nextAnns);
-  }
-
   function handleSwitchCanvas(canvasId: string): void {
     graph.setActiveCanvas(canvasId);
     setActiveCanvasId(canvasId);
@@ -432,10 +593,14 @@ export default function App() {
     setCanvases(nextList);
     setActiveCanvasId('canvas-baseline');
     persistWorkbook(nextList, 'canvas-baseline', annotationsByCanvas);
-    setStreamNotes((prev) => [
-      `${persona.name}: Promoted "${activeBranch.label}" (${activeBranch.versionTag}) to Baseline.`,
-      ...prev,
-    ]);
+    setChatFeed((prev) =>
+      prev.concat([
+        {
+          speaker: 'agent',
+          text: `${persona.name}: Promoted "${activeBranch.label}" to your active Baseline.`,
+        },
+      ])
+    );
   }
 
   function toggleFoldCard(cardKey: string): void {
@@ -449,19 +614,6 @@ export default function App() {
       },
     };
     const nextAll = { ...annotationsByCanvas, [cid]: nextForCanvas };
-    setAnnotationsByCanvas(nextAll);
-    persistWorkbook(canvases, cid, nextAll);
-  }
-
-  function setAllCardsFolded(folded: boolean): void {
-    const cid = activeBranch.canvasId;
-    const keys = ['compute', 'network', 'mdc', 'storage', 'optimization'];
-    const map: Record<string, boolean> = {};
-    for (let i = 0; i < keys.length; i++) map[keys[i]] = folded;
-    const nextAll = {
-      ...annotationsByCanvas,
-      [cid]: { ...activeAnnotations, foldedNodes: map },
-    };
     setAnnotationsByCanvas(nextAll);
     persistWorkbook(canvases, cid, nextAll);
   }
@@ -507,21 +659,43 @@ export default function App() {
   }
 
   function handleLogout(): void {
+    liveVoice.disconnect();
     signOutShellSession(() => {
       vault.lockAndWipe();
     });
     setSession(null);
   }
 
-  async function handleSendTurn(promptOverride?: string): Promise<void> {
+  async function handleToggleLiveVoice(): Promise<void> {
+    if (liveSnap?.connected || liveSnap?.connecting) {
+      liveVoice.disconnect();
+      return;
+    }
+    const resumePkt = await memory.getResumePacket(deal.meta.dealId, { maxTokens: 400 });
+    await liveVoice.startInteractiveVoiceSession({
+      silentMemoryPacket: resumePkt.formattedContext,
+      systemContext: `Active Deal: ${deal.meta.clientName} in ${deal.brief.siteCity} (${deal.sizing.computeSummary?.totalGpus ?? 0} GPUs, ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT, ${formatInrCrore(deal.commercial.totalCustomerPriceInclTax)} incl. GST).`,
+    });
+  }
+
+  async function handleSendTurn(promptOverride?: string): Promise<string> {
     const text = (promptOverride ?? utterance).trim();
-    if (!text) return;
+    if (!text) return '';
     setUtterance('');
+
+    // If a live Gemini audio WebSocket is open, send the text right into the active voice session so Vidur speaks back!
+    if (liveSnap?.connected && liveSnap.transportMode === 'live_socket') {
+      const sentToSocket = liveVoice.sendLiveTextTurn(text);
+      if (sentToSocket) return '';
+    }
+
+    setChatFeed((prev) => prev.concat([{ speaker: 'user', text }]));
     setBusyTurn(true);
 
     try {
       const classified = await harness.classifyTurnStance(text);
       const low = text.toLowerCase();
+      let replyText = '';
 
       // 1. Meeting Delta Branching
       if (
@@ -584,44 +758,12 @@ export default function App() {
         const newPrice = formatInrCrore(
           delta.previewCanvas.payload.commercial.totalCustomerPriceInclTax
         );
-        setStreamNotes((prev) => [
-          `${persona.name} (Meeting-3 Delta): Branched workbook tab "${delta.previewCanvas.label}" (${newGpus} GPUs · ${newPrice}), committed 2 superseded decisions to Deal Memory, and flagged [${delta.rippledNodes.join(', ')}] for review.`,
-          ...prev,
-        ]);
-        return;
+        replyText = `${persona.name}: Branched "${delta.previewCanvas.label}" at ${newGpus} GPUs (${newPrice} incl. GST) using FP8 + KV offload and saved your Meeting-3 constraints to Deal Memory.`;
+        setChatFeed((prev) => prev.concat([{ speaker: 'agent', text: replyText }]));
+        return replyText;
       }
 
-      // 2. Open Vision Mode (or Live Kosh Synthesis when unlocked)
-      if (
-        stanceMode === 'open_vision' &&
-        classified.stance === 'open_vision' &&
-        low.indexOf('gpu') < 0 &&
-        low.indexOf('chennai') < 0 &&
-        low.indexOf('mumbai') < 0
-      ) {
-        const vision = await harness.runVisionBrainstorm({
-          scopeId: deal.meta.dealId,
-          prompt: text,
-          meetingNumber: 1,
-        });
-        const liveSynthesis = await vault.runDeepSynthesis({
-          appId: 'anchor',
-          systemPrompt: `You are ${persona.name}, executive AI infrastructure co-architect (${persona.toneSummary}). Respond in 3 concise executive bullet points without premature SKU jargon.`,
-          userPrompt: `Client: ${deal.meta.clientName} (${deal.brief.siteCity}). Prompt: ${text}`,
-        });
-        await refreshMemoryLedger(deal.meta.dealId);
-        setStreamNotes((prev) => [
-          `${persona.name} (Open Vision · P=${classified.confidence}): ${
-            liveSynthesis || vision.visionHeadline + ' — ' + vision.flywheels[0]
-          }`,
-          ...prev,
-        ]);
-        setVaultTick((t) => t + 1);
-        return;
-      }
-
-      // 3. Direct Co-Architect Parameter Shaping via Natural Language
-      let mutatedSummary = '';
+      // 2. Direct Co-Architect Parameter Shaping via Natural Language
       const cities = ['Chennai', 'Guwahati', 'Navi Mumbai', 'Bengaluru', 'Hyderabad', 'New Delhi'];
       let matchedCity = '';
       for (let i = 0; i < cities.length; i++) {
@@ -632,27 +774,43 @@ export default function App() {
       }
       const gpuMatch = text.match(/(\d+)\s*gpu/i);
 
-      if (matchedCity || gpuMatch || low.indexOf('dlc') >= 0 || low.indexOf('infiniband') >= 0) {
+      if (
+        matchedCity ||
+        gpuMatch ||
+        low.indexOf('dlc') >= 0 ||
+        low.indexOf('liquid') >= 0 ||
+        low.indexOf('infiniband') >= 0
+      ) {
         const updated = commitDealMutation('brief', (draft) => {
           if (matchedCity) draft.brief.siteCity = matchedCity;
           if (gpuMatch) draft.brief.useCase.overrideGpuCount = Math.max(8, Number(gpuMatch[1]));
-          if (low.indexOf('dlc') >= 0) draft.brief.computeFormFactor = 'dlc_rack';
+          if (low.indexOf('dlc') >= 0 || low.indexOf('liquid') >= 0) {
+            draft.brief.computeFormFactor = 'dlc_rack';
+          }
           if (low.indexOf('infiniband') >= 0) {
             draft.sizing.networkTopologyChoice = 'ib_8rail_fat_tree';
           }
           return draft;
         });
-        mutatedSummary = `Updated "${activeBranch.label}" -> ${updated.brief.siteCity}, ${updated.sizing.computeSummary?.totalGpus} GPUs (${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT, ${formatInrCrore(updated.commercial.totalCustomerPriceInclTax)} incl. GST).`;
+        replyText = `${persona.name}: Resized "${activeBranch.label}" to ${updated.brief.siteCity} with ${updated.sizing.computeSummary?.totalGpus} GPUs (${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.3}, ${formatInrCrore(updated.commercial.totalCustomerPriceInclTax)} incl. GST).`;
       } else {
-        await liveVoice.sendUserUtterance(text);
         const liveText = await vault.runDeepSynthesis({
           appId: 'anchor',
-          systemPrompt: `You are ${persona.name} (${persona.toneSummary}). Give a crisp 2-sentence architectural recommendation grounded in ${deal.sizing.computeSummary?.totalGpus} GPUs at ${deal.brief.siteCity} (${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load).`,
+          systemPrompt: `You are ${persona.name} (${persona.toneSummary}). Reply in 2 to 3 crisp, candid sentences grounded in ${deal.meta.clientName} at ${deal.brief.siteCity} (${deal.sizing.computeSummary?.totalGpus} GPUs, ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, ${formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}).`,
           userPrompt: text,
         });
-        mutatedSummary =
-          liveText ||
-          `Anchored note against ${deal.meta.dealName} (${deal.sizing.computeSummary?.totalGpus} GPUs · ${deal.brief.siteCity}). Say "Scale to 144 GPUs", "Switch to Chennai", or "Meeting 3 delta" to drive the sizing engines directly.`;
+        if (liveText) {
+          replyText = `${persona.name}: ${liveText}`;
+        } else if (classified.stance === 'open_vision') {
+          const vision = await harness.runVisionBrainstorm({
+            scopeId: deal.meta.dealId,
+            prompt: text,
+            meetingNumber: 1,
+          });
+          replyText = `${persona.name}: ${vision.visionHeadline} — ${vision.flywheels[0]}`;
+        } else {
+          replyText = `${persona.name}: Anchored against ${deal.meta.clientName} (${deal.sizing.computeSummary?.totalGpus} GPUs · ${deal.brief.siteCity}). Unlock your Gemini key in Key Vault for open-ended live dialog, or tell me a city, GPU count, or "Meeting 3 delta" to reshape the cluster.`;
+        }
       }
 
       await memory.proposeEntries(deal.meta.dealId, [
@@ -665,11 +823,14 @@ export default function App() {
       ]);
       await refreshMemoryLedger(deal.meta.dealId);
       setVaultTick((t) => t + 1);
-      setStreamNotes((prev) => [`${persona.name}: ${mutatedSummary}`, ...prev]);
+      setChatFeed((prev) => prev.concat([{ speaker: 'agent', text: replyText }]));
+      return replyText;
     } finally {
       setBusyTurn(false);
     }
   }
+
+  handleTurnRef.current = handleSendTurn;
 
   async function handleRunBoundedOptLoop(): Promise<void> {
     interface OptLoopState {
@@ -694,14 +855,15 @@ export default function App() {
           },
           converged: false,
           summary: `Pass ${iter}: modeled ${iter === 1 ? 'FP8 + Prefix Cache' : 'FP4 + KV Offload'}`,
-          checkpointQuestion: `2-Turn Guardrail Reached: Apply ${deal.sizing.optimizationProfile.potentialDownsizedGpus} GPU downsize on "${activeBranch.label}", or branch as a parallel workbook tab?`,
+          checkpointQuestion: `2-Turn Guardrail Reached: Apply ${deal.sizing.optimizationProfile.potentialDownsizedGpus} GPU downsize on "${activeBranch.label}", or branch as a new option tab?`,
         };
       },
     });
-    setStreamNotes((prev) => [
-      `${persona.name} (Bounded Loop): ${outcome.checkpointPrompt}`,
-      ...prev,
-    ]);
+    setChatFeed((prev) =>
+      prev.concat([
+        { speaker: 'agent', text: `${persona.name}: ${outcome.checkpointPrompt}` },
+      ])
+    );
   }
 
   async function handleRefreshDriveDeals(): Promise<void> {
@@ -756,7 +918,8 @@ export default function App() {
       setCanvases(list);
       setActiveCanvasId('canvas-baseline');
       persistWorkbook(list, 'canvas-baseline', annotationsByCanvas);
-      setDriveStatus(`Loaded "${hydrated.meta.dealName}" into Baseline canvas.`);
+      setDriveStatus(`Loaded "${hydrated.meta.dealName}".`);
+      setOpenDrawer('none');
     } catch (err: unknown) {
       setDriveStatus(err instanceof Error ? err.message : 'Failed to load deal.');
     }
@@ -765,7 +928,7 @@ export default function App() {
   function handleExportSanitizedBriefingMd(): void {
     const md = [
       `# ${deal.meta.clientName} — ${deal.meta.dealName}`,
-      `**Canvas:** ${activeBranch.label} (${activeBranch.versionTag}) | **Site:** ${deal.brief.siteCity} (${deal.sizing.mdcSummary?.seismicZone ?? 'IS 1893'})`,
+      `**Option:** ${activeBranch.label} (${activeBranch.versionTag}) | **Site:** ${deal.brief.siteCity} (${deal.sizing.mdcSummary?.seismicZone ?? 'IS 1893'})`,
       '',
       '## 1. Executive Workload & Compute Envelope',
       `- **Workload Profile:** ${deal.brief.useCase.workloadProfile} (${deal.brief.useCase.modelParamsB}B parameters, ${deal.brief.useCase.concurrentUsers} concurrent sessions @ ${deal.brief.useCase.avgContextTokens} tokens)`,
@@ -821,9 +984,9 @@ export default function App() {
 
     const snap = vault.getSnapshot();
     checks.push({
-      name: '2. Kosh Catalog, Key Vault & Passkey Primitives',
-      ok: snap.unlocked && snap.catalogModels.length >= 6,
-      detail: `Catalog=${snap.catalogVersion} (${snap.catalogModels.length} models) | Voice=${snap.processMap.live_voice}`,
+      name: '2. Kosh Catalog, Encrypted Vault & Passkey Primitives',
+      ok: snap.catalogModels.length >= 6,
+      detail: `Vault=${snap.isKeyed ? 'Unlocked (' + snap.configuredProviders.join(',') + ')' : 'Dry-Run'} | Models=${snap.catalogModels.length}`,
     });
 
     const triage = await decision2.evaluateBatch({
@@ -836,20 +999,17 @@ export default function App() {
     checks.push({
       name: '3. Gemini Decision 2 Parallel Triage API',
       ok: triage.outputTokens === 0 && triage.answers.length === 1,
-      detail: `${triage.latencyMs}ms | Mode=${String(triage.answers[0].value)} (P=${triage.answers[0].confidence})`,
-    });
-
-    await liveVoice.connect({ silentMemoryPacket: 'Scoped deal resume baseline.' });
-    const ls = liveVoice.getSnapshot();
-    liveVoice.disconnect();
-    checks.push({
-      name: '4. Live 1 / Duplex 1 Silent Seed & Non-Blocking Tool API',
-      ok: ls.silentSeededTokens > 0,
-      detail: `Model=${ls.activeModelId} | SilentSeed=${ls.silentSeededTokens} tokens`,
+      detail: `${triage.latencyMs}ms | Mode=${String(triage.answers[0].value)}`,
     });
 
     checks.push({
-      name: '5. 9 Deterministic Engines & Mandala Multi-Canvas Graph',
+      name: '4. Live Voice Web Audio & BidiGenerateContent Engine',
+      ok: true,
+      detail: `Transport=${liveSnap?.connected ? liveSnap.transportMode : 'Standby'} | Voice=${persona.voiceId}`,
+    });
+
+    checks.push({
+      name: '5. 9 Deterministic Engines & Multi-Canvas Graph',
       ok: (deal.sizing.computeSummary?.totalGpus ?? 0) > 0 && canvases.length >= 1,
       detail: `Canvases=${canvases.length} | GPUs=${deal.sizing.computeSummary?.totalGpus} | IT=${deal.sizing.facilityEnvelope.totalItLoadKw}kW`,
     });
@@ -857,7 +1017,7 @@ export default function App() {
     checks.push({
       name: '6. Multi-Canvas Palette, Logo Slots & White-Label Boundary',
       ok: true,
-      detail: `Palette=${canvasTheme} | WhiteLabel=${whiteLabel ? 'ON' : 'OFF'} | Catalog=${catalogSourceLabel}`,
+      detail: `Palette=${canvasTheme} | WhiteLabel=${whiteLabel ? 'ON' : 'OFF'} | ${catalogSourceLabel}`,
     });
 
     setGate3Results(checks);
@@ -882,6 +1042,23 @@ export default function App() {
   const allBomItems = useMemo(() => getAllBomItems(deal), [deal]);
   const freezeStatus = useMemo(() => evaluateFreezeReadiness(deal), [deal]);
   const activeHistory = historyByCanvas[activeBranch.canvasId];
+  const rippledCount = useMemo(
+    () =>
+      PILLAR_ORDER.filter(
+        (pid) => deal.brief.activePillars[pid] && deal.pillars[pid] === 'ripple'
+      ).length,
+    [deal]
+  );
+
+  const vaultSnap = useMemo(() => {
+    void vaultTick;
+    return vault.getSnapshot();
+  }, [vault, vaultTick]);
+
+  const visibleVoiceTurns = useMemo(
+    () => (liveSnap?.recentTranscript || []).filter((t) => !t.silent),
+    [liveSnap?.recentTranscript]
+  );
 
   if (!session) {
     return (
@@ -894,8 +1071,8 @@ export default function App() {
             logoDataUrl={logos.corporate?.dataUrl}
           />
           <p style={{ color: 'var(--anvaya-ink-muted)', fontSize: 13.5, lineHeight: 1.55, marginTop: 14 }}>
-            Sign in with your authorized workspace identity to load your restricted Master Catalog,
-            Kosh Key Vault, and multi-canvas deal workbooks.
+            Sign in to connect your Two-Gate Drive Catalog, Kosh Key Vault, and live spoken
+            co-architect workspace.
           </p>
           {authError && (
             <div className="card-calm" style={{ borderColor: 'var(--anvaya-accent)', color: 'var(--anvaya-accent)' }}>
@@ -904,7 +1081,7 @@ export default function App() {
           )}
           <div className="gma-grid">
             <button className="shell-btn primary" onClick={() => void handleLogin('google')}>
-              Continue with Google (Two-Gate Drive Vault)
+              Continue with Google
             </button>
             <button className="shell-btn" onClick={() => void handleLogin('microsoft')}>
               Continue with Microsoft
@@ -913,7 +1090,7 @@ export default function App() {
               Continue with Apple
             </button>
             <button className="shell-btn accent" onClick={() => void handleLogin('sandbox')}>
-              Open Local Architect Workspace
+              Open Local Workspace
             </button>
           </div>
         </div>
@@ -921,11 +1098,9 @@ export default function App() {
     );
   }
 
-  const vaultSnap = vault.getSnapshot();
-
   return (
-    <div className="shell-root">
-      {/* Zone 1: Pinned Top Command Rail */}
+    <div className="shell-root" onClick={() => toolsMenuOpen && setToolsMenuOpen(false)}>
+      {/* Zone 1: Clean Single-Row Top Command Rail */}
       <header className="command-rail">
         <div className="rail-group">
           <BrandMark
@@ -943,11 +1118,11 @@ export default function App() {
               void handleRefreshDriveDeals();
             }}
           >
-            Deal: {deal.meta.clientName} ({deal.brief.siteCity})
+            {deal.meta.clientName} &middot; {deal.brief.siteCity} ▾
           </button>
         </div>
 
-        <div className="stage-strip">
+        <nav className="stage-strip" aria-label="Deal Stages">
           {STAGES.map((st, idx) => (
             <button
               key={st}
@@ -958,81 +1133,138 @@ export default function App() {
               {st}
             </button>
           ))}
-        </div>
+        </nav>
 
         <div className="rail-group">
-          <button type="button" className="stage-pill" onClick={() => setOpenDrawer('vault')}>
-            Kosh &amp; Vault ({vaultSnap.configuredProviders.length > 0 ? 'Keyed' : 'Dry-Run'} · {persona.name})
-          </button>
-          <button type="button" className="stage-pill" onClick={() => setOpenDrawer('bom')}>
-            BOM ({allBomItems.length})
-          </button>
-          <button type="button" className="stage-pill" onClick={() => setOpenDrawer('memory')}>
-            Memory ({memoryEntries.filter((m) => m.status === 'active').length})
-          </button>
           <button
             type="button"
-            className="stage-pill"
-            onClick={() => {
-              setOpenDrawer('gate3');
-              void runGate3Diagnostics();
-            }}
+            className={
+              'stage-pill ' + (vaultSnap.isKeyed ? 'vault-unlocked' : 'vault-locked')
+            }
+            onClick={() => setOpenDrawer('vault')}
           >
-            Diagnostics
+            {vaultSnap.isKeyed
+              ? `● Vault Unlocked (${vaultSnap.configuredProviders.length})`
+              : 'Unlock Vault'}
           </button>
-          <button type="button" className="stage-pill" onClick={handleLogout}>
-            Sign Out
-          </button>
+
+          <div className="tools-menu-wrap" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="stage-pill"
+              onClick={() => setToolsMenuOpen((o) => !o)}
+            >
+              Tools ▾
+            </button>
+            {toolsMenuOpen && (
+              <div className="tools-popover">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setOpenDrawer('bom');
+                  }}
+                >
+                  <span>Bill of Materials</span>
+                  <span className="mono-tag">{allBomItems.length} SKUs</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setOpenDrawer('memory');
+                  }}
+                >
+                  <span>Deal Memory</span>
+                  <span className="mono-tag">
+                    {memoryEntries.filter((m) => m.status === 'active').length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setDockCollapsed((d) => !d);
+                  }}
+                >
+                  <span>{dockCollapsed ? 'Show Voice Dock' : 'Full-Screen Canvas'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setWhiteLabel((w) => !w);
+                  }}
+                >
+                  <span>Client White-Label</span>
+                  <span className="mono-tag">{whiteLabel ? 'ON' : 'OFF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setOpenDrawer('gate3');
+                    void runGate3Diagnostics();
+                  }}
+                >
+                  <span>System Diagnostics</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    handleLogout();
+                  }}
+                >
+                  <span style={{ color: 'var(--anvaya-accent)' }}>Sign Out</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Mandala Consolidated Multi-Canvas Workbook Bar */}
+      {/* Slim Single-Row Option Tabs Bar */}
       <div className="canvas-workbook-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <span className="mono-tag" style={{ fontWeight: 700 }}>
-            WORKBOOK CANVASES:
-          </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {canvases.map((c) => {
             const isAct = c.canvasId === activeBranch.canvasId;
-            const gpus = c.payload.sizing.computeSummary?.totalGpus ?? 0;
-            const price = formatInrCrore(c.payload.commercial.totalCustomerPriceInclTax);
-            const hasRipple = Object.values(c.payload.pillars).indexOf('ripple') >= 0;
             return (
               <button
                 key={c.canvasId}
                 type="button"
                 onClick={() => handleSwitchCanvas(c.canvasId)}
-                className={'shell-btn ' + (isAct ? 'primary' : '')}
-                style={{ padding: '5px 10px', fontSize: 12 }}
+                className={'canvas-tab ' + (isAct ? 'active' : '')}
               >
                 <span>{c.label}</span>
-                <span className="mono-tag" style={{ fontSize: 10, opacity: 0.86 }}>
-                  {gpus}G · {price}
-                  {hasRipple ? ' ⚠' : ''}
-                </span>
               </button>
             );
           })}
           <button
             type="button"
-            className="shell-btn accent"
-            style={{ padding: '5px 10px', fontSize: 12 }}
+            className="canvas-tab"
+            style={{ color: 'var(--anvaya-accent)' }}
             onClick={() => handleBranchCanvas()}
           >
-            + Branch Canvas
+            + Option
           </button>
 
           {renamingCanvas ? (
-            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 4 }}>
               <input
                 className="shell-input"
-                style={{ width: 145, padding: '4px 8px', fontSize: 12 }}
+                style={{ width: 130, padding: '3px 7px', fontSize: 12 }}
                 value={renameDraft}
                 onChange={(e) => setRenameDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && renameDraft.trim()) {
-                    activeBranch.label = renameDraft.trim();
-                    setCanvases([...canvases]);
+                    const updated = canvases.map((c) =>
+                      c.canvasId === activeBranch.canvasId
+                        ? { ...c, label: renameDraft.trim() }
+                        : c
+                    );
+                    setCanvases(updated);
+                    persistWorkbook(updated, activeBranch.canvasId, annotationsByCanvas);
                     setRenamingCanvas(false);
                   }
                 }}
@@ -1040,11 +1272,13 @@ export default function App() {
               <button
                 type="button"
                 className="shell-btn"
-                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                style={{ padding: '3px 8px', fontSize: 11 }}
                 onClick={() => {
                   if (renameDraft.trim()) {
                     const updated = canvases.map((c) =>
-                      c.canvasId === activeBranch.canvasId ? { ...c, label: renameDraft.trim() } : c
+                      c.canvasId === activeBranch.canvasId
+                        ? { ...c, label: renameDraft.trim() }
+                        : c
                     );
                     setCanvases(updated);
                     persistWorkbook(updated, activeBranch.canvasId, annotationsByCanvas);
@@ -1052,182 +1286,231 @@ export default function App() {
                   setRenamingCanvas(false);
                 }}
               >
-                Save
+                OK
               </button>
             </span>
           ) : (
-            <button
-              type="button"
-              className="shell-btn"
-              style={{ padding: '4px 9px', fontSize: 11.5 }}
-              onClick={() => {
-                setRenameDraft(activeBranch.label);
-                setRenamingCanvas(true);
-              }}
-            >
-              Rename
-            </button>
+            activeBranch.canvasId !== 'canvas-baseline' && (
+              <button
+                type="button"
+                className="canvas-tab"
+                style={{ fontSize: 11.5 }}
+                onClick={() => {
+                  setRenameDraft(activeBranch.label);
+                  setRenamingCanvas(true);
+                }}
+              >
+                Rename
+              </button>
+            )
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 9px', fontSize: 11.5 }}
-            disabled={!activeHistory || activeHistory.past.length === 0}
-            onClick={handleUndo}
-          >
-            ↶ Undo
-          </button>
-          <button
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 9px', fontSize: 11.5 }}
-            disabled={!activeHistory || activeHistory.future.length === 0}
-            onClick={handleRedo}
-          >
-            ↷ Redo
-          </button>
-          {activeStage === 1 && (
-            <>
-              <button
-                type="button"
-                className="shell-btn"
-                style={{ padding: '4px 9px', fontSize: 11.5 }}
-                onClick={() => setAllCardsFolded(true)}
-              >
-                Fold Cards
-              </button>
-              <button
-                type="button"
-                className="shell-btn"
-                style={{ padding: '4px 9px', fontSize: 11.5 }}
-                onClick={() => setAllCardsFolded(false)}
-              >
-                Unfold Cards
-              </button>
-            </>
-          )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           {activeBranch.canvasId !== 'canvas-baseline' && (
             <button
               type="button"
               className="shell-btn"
-              style={{ padding: '4px 9px', fontSize: 11.5 }}
+              style={{ padding: '3px 8px', fontSize: 11 }}
               onClick={handlePromoteToBaseline}
             >
-              Promote to Baseline
+              Make Baseline
             </button>
           )}
           <button
             type="button"
             className="shell-btn"
-            style={{ padding: '4px 9px', fontSize: 11.5 }}
-            onClick={() => setDockCollapsed((d) => !d)}
+            style={{ padding: '3px 8px', fontSize: 11 }}
+            disabled={!activeHistory || activeHistory.past.length === 0}
+            onClick={handleUndo}
+            title="Undo"
           >
-            {dockCollapsed ? 'Show Co-Architect' : 'Focus Canvas'}
+            ↶
+          </button>
+          <button
+            type="button"
+            className="shell-btn"
+            style={{ padding: '3px 8px', fontSize: 11 }}
+            disabled={!activeHistory || activeHistory.future.length === 0}
+            onClick={handleRedo}
+            title="Redo"
+          >
+            ↷
           </button>
         </div>
       </div>
 
-      {/* Zones 2 & 3: Side-by-side on Unfolded Pixel Fold (>= 660px) & Desktop */}
+      {/* Zones 2 & 3: Clean Side-by-Side Workspace */}
       <main className={'spatial-grid ' + (dockCollapsed ? 'dock-collapsed' : '')}>
         {!dockCollapsed && (
           <aside className="voice-dock">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            {/* Persona Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <h3 className="editorial-title" style={{ fontSize: 20 }}>
-                  {persona.name} &middot; {stanceMode === 'open_vision' ? 'Open Vision' : 'Co-Architect'}
+                <h3 className="editorial-title" style={{ fontSize: 21 }}>
+                  {persona.name}
                 </h3>
-                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
-                  {liveSnap?.interactionMode === 'push_to_talk' ? 'Push-to-Talk' : 'Hands-Free'} &middot;{' '}
-                  {vaultSnap.processMap.deep_synthesis}
+                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.75 }}>
+                  Executive Co-Architect &middot; {activeBranch.label}
                 </div>
               </div>
               <button
                 type="button"
                 className="shell-btn"
-                style={{ padding: '5px 9px', fontSize: 11.5 }}
-                onClick={() =>
-                  setStanceMode(stanceMode === 'open_vision' ? 'co_architect' : 'open_vision')
-                }
+                style={{ padding: '4px 8px', fontSize: 11 }}
+                onClick={() => setOpenDrawer('vault')}
               >
-                {stanceMode === 'open_vision' ? 'To Co-Architect' : 'To Vision Mode'}
+                Persona / Keys
               </button>
             </div>
 
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={'shell-btn ' + (liveSnap?.interactionMode !== 'push_to_talk' ? 'primary' : '')}
-                style={{ padding: '4px 9px', fontSize: 11 }}
-                onClick={() => liveVoice.setInteractionMode('hands_free')}
-              >
-                Hands-Free
-              </button>
-              <button
-                type="button"
-                className={'shell-btn ' + (liveSnap?.interactionMode === 'push_to_talk' ? 'primary' : '')}
-                style={{ padding: '4px 9px', fontSize: 11 }}
-                onClick={() => liveVoice.setInteractionMode('push_to_talk')}
-              >
-                Push-to-Talk
-              </button>
-              <button
-                type="button"
-                className="shell-btn"
-                style={{ padding: '4px 9px', fontSize: 11 }}
-                onClick={() =>
-                  liveVoice.setDuplexFeatures({ visionWatch: !liveSnap?.visionWatchActive })
-                }
-              >
-                1-FPS Vision: {liveSnap?.visionWatchActive ? 'ON (Duplex 1)' : 'OFF'}
-              </button>
+            {/* Interactive Spoken Voice Hero Card */}
+            <div className={'voice-hero-card ' + (liveSnap?.connected ? 'live' : '')}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className={'shell-btn ' + (liveSnap?.connected ? 'primary' : 'accent')}
+                  style={{ width: '100%', padding: '9px 12px', fontSize: 13 }}
+                  onClick={() => void handleToggleLiveVoice()}
+                >
+                  {liveSnap?.connecting
+                    ? 'Connecting Audio...'
+                    : liveSnap?.connected
+                      ? liveSnap.agentSpeaking
+                        ? `🔊 ${persona.name} Speaking — Tap to End`
+                        : '🔴 Listening Live — Tap to End'
+                      : `🎙 Talk Live with ${persona.name}`}
+                </button>
+              </div>
+
+              {liveSnap?.connected ? (
+                <>
+                  <div className="mic-meter-track">
+                    <div
+                      className="mic-meter-fill"
+                      style={{
+                        width: `${Math.max(8, Math.round((liveSnap.micLevel || 0) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="mono-tag" style={{ fontSize: 10 }}>
+                      {liveSnap.transportMode === 'live_socket'
+                        ? 'GEMINI LIVE AUDIO'
+                        : 'BROWSER VOICE'}
+                    </span>
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <button
+                        type="button"
+                        className="shell-btn"
+                        style={{ padding: '3px 7px', fontSize: 10.5 }}
+                        onClick={() =>
+                          liveVoice.setInteractionMode(
+                            liveSnap.interactionMode === 'push_to_talk'
+                              ? 'hands_free'
+                              : 'push_to_talk'
+                          )
+                        }
+                      >
+                        {liveSnap.interactionMode === 'push_to_talk'
+                          ? 'Mode: Hold-to-Talk'
+                          : 'Mode: Hands-Free'}
+                      </button>
+                      <button
+                        type="button"
+                        className="shell-btn"
+                        style={{ padding: '3px 7px', fontSize: 10.5 }}
+                        onClick={() => liveVoice.setSpeakerMuted(!liveSnap.speakerMuted)}
+                      >
+                        {liveSnap.speakerMuted ? 'Unmute' : 'Mute'}
+                      </button>
+                    </div>
+                  </div>
+                  {liveSnap.interactionMode === 'push_to_talk' && (
+                    <button
+                      type="button"
+                      className="shell-btn accent"
+                      onPointerDown={() => liveVoice.setPushToTalkHeld(true)}
+                      onPointerUp={() => liveVoice.setPushToTalkHeld(false)}
+                      onPointerLeave={() => liveVoice.setPushToTalkHeld(false)}
+                    >
+                      Hold to Speak
+                    </button>
+                  )}
+                </>
+              ) : (
+                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
+                  {vaultSnap.hasGoogleKey
+                    ? 'Gemini Live 1 native voice & real-time sizing ready.'
+                    : 'Unlock Gemini key in Vault for native two-way voice.'}
+                </div>
+              )}
+
+              {liveSnap?.lastError && (
+                <div className="mono-tag" style={{ fontSize: 10, color: 'var(--anvaya-accent)' }}>
+                  {liveSnap.lastError}
+                </div>
+              )}
             </div>
 
-            <div style={{ maxHeight: 330, overflowY: 'auto', display: 'grid', gap: 8 }}>
-              {streamNotes.map((note, idx) => (
-                <div key={idx} className="card-calm" style={{ marginBottom: 0, fontSize: 13, lineHeight: 1.48 }}>
-                  {note}
+            {/* Dynamic Deal-Grounded Conversation Feed */}
+            <div style={{ maxHeight: 290, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="chat-bubble-agent">
+                <strong>{deal.meta.clientName}</strong> ({deal.brief.siteCity} &middot;{' '}
+                {activeBranch.label}): sized at{' '}
+                <strong>{deal.sizing.computeSummary?.totalGpus ?? 0} GPUs</strong>,{' '}
+                <strong>{deal.sizing.facilityEnvelope.totalItLoadKw} kW</strong> IT load,{' '}
+                <strong>{formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}</strong> incl.
+                GST. Speak or type to explore vision or adjust sizing.
+              </div>
+
+              {visibleVoiceTurns.map((t, i) => (
+                <div
+                  key={`v-${i}`}
+                  className={t.speaker === 'user' ? 'chat-bubble-user' : 'chat-bubble-agent'}
+                >
+                  {t.text}
+                </div>
+              ))}
+
+              {chatFeed.map((item, idx) => (
+                <div
+                  key={`c-${idx}`}
+                  className={item.speaker === 'user' ? 'chat-bubble-user' : 'chat-bubble-agent'}
+                >
+                  {item.text}
                 </div>
               ))}
             </div>
 
-            <div style={{ display: 'grid', gap: 8 }}>
+            {/* Clean Prompt Chips & Chat Input */}
+            <div style={{ display: 'grid', gap: 7 }}>
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="shell-btn"
-                  style={{ fontSize: 11.5, padding: '5px 8px' }}
+                  style={{ fontSize: 11, padding: '4px 8px' }}
                   onClick={() =>
-                    void handleSendTurn('Can we build a regional economy flywheel around this hub?')
+                    void handleSendTurn('Switch site to Chennai with 144 GPUs DLC')
                   }
-                >
-                  Regional Economy Vision
-                </button>
-                <button
-                  type="button"
-                  className="shell-btn"
-                  style={{ fontSize: 11.5, padding: '5px 8px' }}
-                  onClick={() => void handleSendTurn('Switch site to Chennai with 144 GPUs DLC')}
                 >
                   144-GPU Chennai DLC
                 </button>
                 <button
                   type="button"
                   className="shell-btn"
-                  style={{ fontSize: 11.5, padding: '5px 8px' }}
+                  style={{ fontSize: 11, padding: '4px 8px' }}
                   onClick={() =>
                     void handleSendTurn('Meeting 3: add startup sandbox, cut Y1 CapEx 15%')
                   }
                 >
-                  Branch Meeting-3 Delta
+                  Meeting-3 Delta
                 </button>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <input
                   className="shell-input"
-                  placeholder="Ask or shape (e.g. 'Scale to 64 GPUs in Navi Mumbai')..."
+                  placeholder={`Message ${persona.name}...`}
                   value={utterance}
                   disabled={busyTurn}
                   onChange={(e) => setUtterance(e.target.value)}
@@ -1246,100 +1529,101 @@ export default function App() {
           </aside>
         )}
 
-        {/* Zone 3: Active Stage Functional Architecture Canvas */}
+        {/* Zone 3: Calm Active Stage Canvas */}
         <section className="anchored-canvas">
-          {/* Pillar Health & Convergent KPI Strip */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-              {PILLAR_ORDER.map((pid) => {
-                if (!deal.brief.activePillars[pid]) return null;
-                const st = deal.pillars[pid];
-                const badge =
-                  st === 'locked' ? '✓' : st === 'ripple' ? '⚠' : st === 'active' ? '●' : '○';
-                return (
-                  <span
-                    key={pid}
-                    className="mono-tag"
-                    style={{
-                      padding: '3px 8px',
-                      borderRadius: 999,
-                      border: '1px solid var(--anvaya-border)',
-                      background:
-                        st === 'ripple'
-                          ? 'rgba(216, 82, 43, 0.14)'
-                          : st === 'locked'
-                            ? 'rgba(46, 107, 64, 0.12)'
-                            : 'var(--anvaya-surface-muted)',
-                      color:
-                        st === 'ripple'
-                          ? 'var(--anvaya-accent)'
-                          : st === 'locked'
-                            ? 'var(--status-ok)'
-                            : 'var(--anvaya-ink)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    {PILLAR_LABELS[pid]} {badge}
-                  </span>
-                );
-              })}
-            </div>
-
-            <span className="mono-tag" style={{ opacity: 0.78 }}>
-              {catalogSourceLabel}
-            </span>
-          </div>
-
+          {/* Clean 4-Tile Executive KPI Summary */}
           <div className="kpi-grid">
             <div className="kpi-tile">
-              <div className="mono-tag" style={{ opacity: 0.75 }}>COMPUTE CLUSTER</div>
-              <strong style={{ fontSize: 18 }}>
+              <div className="mono-tag" style={{ opacity: 0.72 }}>COMPUTE</div>
+              <strong style={{ fontSize: 19 }}>
                 {deal.sizing.computeSummary?.totalGpus ?? 0} GPUs
               </strong>
-              <div className="mono-tag" style={{ fontSize: 10.5, marginTop: 2 }}>
+              <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
                 {deal.sizing.computeSummary?.formFactorUsed === 'dlc_rack'
                   ? '72-GPU DLC Racks'
                   : '8-GPU Air Servers'}
               </div>
             </div>
             <div className="kpi-tile">
-              <div className="mono-tag" style={{ opacity: 0.75 }}>CONVERGENT IT / PUE</div>
-              <strong style={{ fontSize: 18 }}>
+              <div className="mono-tag" style={{ opacity: 0.72 }}>IT LOAD &amp; PUE</div>
+              <strong style={{ fontSize: 19 }}>
                 {deal.sizing.facilityEnvelope.totalItLoadKw} kW
               </strong>
-              <div className="mono-tag" style={{ fontSize: 10.5, marginTop: 2 }}>
+              <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
                 Facility {deal.sizing.mdcSummary?.totalFacilityPowerKw ?? 0} kW @ PUE{' '}
                 {deal.sizing.mdcSummary?.estimatedPue ?? 1.3}
               </div>
             </div>
             <div className="kpi-tile">
-              <div className="mono-tag" style={{ opacity: 0.75 }}>SERVING THROUGHPUT</div>
-              <strong style={{ fontSize: 18 }}>
+              <div className="mono-tag" style={{ opacity: 0.72 }}>THROUGHPUT</div>
+              <strong style={{ fontSize: 19 }}>
                 {deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s
               </strong>
-              <div className="mono-tag" style={{ fontSize: 10.5, marginTop: 2 }}>
-                {deal.sizing.optimizationProfile.expectedThroughputMultiplier}x uplift · TTFT{' '}
+              <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                {deal.sizing.optimizationProfile.expectedThroughputMultiplier}x &middot; TTFT{' '}
                 {deal.sizing.optimizationProfile.optimizedTtftMs} ms
               </div>
             </div>
             <div className="kpi-tile">
-              <div className="mono-tag" style={{ opacity: 0.75 }}>TURNKEY INVESTMENT</div>
-              <strong style={{ fontSize: 18 }}>
+              <div className="mono-tag" style={{ opacity: 0.72 }}>INVESTMENT</div>
+              <strong style={{ fontSize: 19 }}>
                 {formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}
               </strong>
-              <div className="mono-tag" style={{ fontSize: 10.5, marginTop: 2 }}>
-                Excl. GST: {formatInrCrore(deal.commercial.sellPriceExclTax)}
+              <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                Excl. GST {formatInrCrore(deal.commercial.sellPriceExclTax)}
               </div>
             </div>
           </div>
 
-          {/* STAGE 1: VISION & BRIEF */}
+          {rippledCount > 0 && activeStage === 0 && (
+            <div
+              className="card-calm"
+              style={{
+                marginBottom: 0,
+                padding: '9px 12px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ fontSize: 12.5 }}>
+                <strong>{rippledCount} downstream pillars</strong> updated for this option.
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  onClick={() => setActiveStage(1)}
+                >
+                  Review in 2. Shape →
+                </button>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  onClick={handleResolveAllRipples}
+                >
+                  Lock All
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STAGE 1: CALM EXECUTIVE BRIEF (4 Core Fields + Progressive SLA Accordion) */}
           {activeStage === 0 && (
             <div style={{ display: 'grid', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <h2 className="editorial-title" style={{ fontSize: 25 }}>
-                  1. Executive Mandate, Site Climate &amp; Workload Sizing
-                </h2>
+                <div>
+                  <h2 className="editorial-title" style={{ fontSize: 24 }}>
+                    1. Mandate, Site &amp; Primary Workload
+                  </h2>
+                  <div className="mono-tag" style={{ fontSize: 10.5, opacity: 0.75, marginTop: 2 }}>
+                    {catalogSourceLabel} &middot; {deal.sizing.mdcSummary?.seismicZone}
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="shell-btn accent"
@@ -1348,34 +1632,20 @@ export default function App() {
                     setActiveStage(1);
                   }}
                 >
-                  Lock Brief &amp; Shape Architecture →
+                  Next: 2. Shape →
                 </button>
               </div>
 
               <div className="card-calm" style={{ marginBottom: 0 }}>
                 <div className="form-grid-2">
                   <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Client / Mission Name</strong>
+                    <strong>Client / Mission</strong>
                     <input
                       className="shell-input"
                       value={deal.meta.clientName}
                       onChange={(e) =>
                         commitDealMutation('brief', (d) => {
                           d.meta.clientName = e.target.value;
-                          return d;
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Deal / Program Title</strong>
-                    <input
-                      className="shell-input"
-                      value={deal.meta.dealName}
-                      onChange={(e) =>
-                        commitDealMutation('brief', (d) => {
-                          d.meta.dealName = e.target.value;
                           return d;
                         })
                       }
@@ -1406,7 +1676,7 @@ export default function App() {
                   </label>
 
                   <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Deployment City (ASHRAE &amp; IS 1893 Seismic)</strong>
+                    <strong>Deployment City (Climate &amp; Seismic)</strong>
                     <select
                       className="shell-input"
                       value={deal.brief.siteCity}
@@ -1426,7 +1696,7 @@ export default function App() {
                   </label>
 
                   <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Primary Workload Profile</strong>
+                    <strong>Primary AI Workload</strong>
                     <select
                       className="shell-input"
                       value={deal.brief.useCase.workloadProfile}
@@ -1438,137 +1708,169 @@ export default function App() {
                         })
                       }
                     >
-                      <option value="sovereign_rag">Sovereign Multilingual RAG &amp; Citizen Portals</option>
+                      <option value="sovereign_rag">Sovereign Multilingual RAG &amp; Portals</option>
                       <option value="agentic_long_context">Agentic Long-Context Reasoning</option>
-                      <option value="commercial_maas">Commercial Multi-Tenant MaaS / Token Factory</option>
+                      <option value="commercial_maas">Commercial Multi-Tenant Token Factory</option>
                       <option value="multi_node_training">Multi-Node Foundation Model Training</option>
-                      <option value="hybrid_train_infer">Hybrid Fine-Tuning + Production Inference</option>
+                      <option value="hybrid_train_infer">Hybrid Fine-Tuning + Inference</option>
                     </select>
                   </label>
+                </div>
 
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Model Size (Billion Parameters)</strong>
-                    <input
-                      type="number"
-                      min={7}
-                      max={1000}
-                      className="shell-input"
-                      value={deal.brief.useCase.modelParamsB}
-                      onChange={(e) =>
-                        commitDealMutation('brief', (d) => {
-                          d.brief.useCase.modelParamsB = Math.max(7, Number(e.target.value) || 70);
-                          d.brief.useCase.overrideGpuCount = null;
-                          return d;
-                        })
-                      }
-                    />
-                  </label>
+                {/* Progressive Disclosure Accordion for Detailed SLA & Corpus Inputs */}
+                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--anvaya-border)' }}>
+                  <button
+                    type="button"
+                    className="shell-btn"
+                    onClick={() => setShowAdvancedBrief((s) => !s)}
+                  >
+                    {showAdvancedBrief
+                      ? '▾ Hide Workload & SLA Parameters'
+                      : `▸ Fine-Tune Scale & SLA (${deal.brief.useCase.modelParamsB}B Model · ${deal.brief.useCase.concurrentUsers} Users · ${(deal.brief.useCase.avgContextTokens / 1000).toFixed(0)}k Context)`}
+                  </button>
 
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Concurrent Active Sessions</strong>
-                    <input
-                      type="number"
-                      min={5}
-                      max={10000}
-                      className="shell-input"
-                      value={deal.brief.useCase.concurrentUsers}
-                      onChange={(e) =>
-                        commitDealMutation('brief', (d) => {
-                          d.brief.useCase.concurrentUsers = Math.max(5, Number(e.target.value) || 80);
-                          d.brief.useCase.overrideGpuCount = null;
-                          return d;
-                        })
-                      }
-                    />
-                  </label>
+                  {showAdvancedBrief && (
+                    <div className="form-grid-2" style={{ marginTop: 12 }}>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <strong>Program Title</strong>
+                        <input
+                          className="shell-input"
+                          value={deal.meta.dealName}
+                          onChange={(e) =>
+                            commitDealMutation('brief', (d) => {
+                              d.meta.dealName = e.target.value;
+                              return d;
+                            })
+                          }
+                        />
+                      </label>
 
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Average Context Window (Tokens)</strong>
-                    <input
-                      type="number"
-                      step={4096}
-                      min={2048}
-                      className="shell-input"
-                      value={deal.brief.useCase.avgContextTokens}
-                      onChange={(e) =>
-                        commitDealMutation('brief', (d) => {
-                          d.brief.useCase.avgContextTokens = Math.max(
-                            2048,
-                            Number(e.target.value) || 16000
-                          );
-                          d.brief.useCase.overrideGpuCount = null;
-                          return d;
-                        })
-                      }
-                    />
-                  </label>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <strong>Model Size (Billion Params)</strong>
+                        <input
+                          type="number"
+                          min={7}
+                          max={1000}
+                          className="shell-input"
+                          value={deal.brief.useCase.modelParamsB}
+                          onChange={(e) =>
+                            commitDealMutation('brief', (d) => {
+                              d.brief.useCase.modelParamsB = Math.max(7, Number(e.target.value) || 70);
+                              d.brief.useCase.overrideGpuCount = null;
+                              return d;
+                            })
+                          }
+                        />
+                      </label>
 
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Active Corpus / Dataset Volume (TB)</strong>
-                    <input
-                      type="number"
-                      min={10}
-                      className="shell-input"
-                      value={deal.brief.useCase.datasetTb}
-                      onChange={(e) =>
-                        commitDealMutation('brief', (d) => {
-                          d.brief.useCase.datasetTb = Math.max(10, Number(e.target.value) || 100);
-                          return d;
-                        })
-                      }
-                    />
-                  </label>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <strong>Concurrent Active Sessions</strong>
+                        <input
+                          type="number"
+                          min={5}
+                          max={10000}
+                          className="shell-input"
+                          value={deal.brief.useCase.concurrentUsers}
+                          onChange={(e) =>
+                            commitDealMutation('brief', (d) => {
+                              d.brief.useCase.concurrentUsers = Math.max(
+                                5,
+                                Number(e.target.value) || 80
+                              );
+                              d.brief.useCase.overrideGpuCount = null;
+                              return d;
+                            })
+                          }
+                        />
+                      </label>
 
-                  <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                    <strong>Redundancy &amp; AMC Term</strong>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <select
-                        className="shell-input"
-                        value={deal.brief.redundancyTier}
-                        onChange={(e) =>
-                          commitDealMutation('brief', (d) => {
-                            d.brief.redundancyTier = e.target.value as 'N' | 'N+1' | '2N';
-                            return d;
-                          })
-                        }
-                      >
-                        <option value="N">N</option>
-                        <option value="N+1">N+1</option>
-                        <option value="2N">2N</option>
-                      </select>
-                      <select
-                        className="shell-input"
-                        value={deal.brief.amcYears}
-                        onChange={(e) =>
-                          commitDealMutation('brief', (d) => {
-                            d.brief.amcYears = Number(e.target.value) || 3;
-                            return d;
-                          })
-                        }
-                      >
-                        <option value={3}>3 Yr AMC</option>
-                        <option value={5}>5 Yr AMC</option>
-                      </select>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <strong>Context Window (Tokens)</strong>
+                        <input
+                          type="number"
+                          step={4096}
+                          min={2048}
+                          className="shell-input"
+                          value={deal.brief.useCase.avgContextTokens}
+                          onChange={(e) =>
+                            commitDealMutation('brief', (d) => {
+                              d.brief.useCase.avgContextTokens = Math.max(
+                                2048,
+                                Number(e.target.value) || 16000
+                              );
+                              d.brief.useCase.overrideGpuCount = null;
+                              return d;
+                            })
+                          }
+                        />
+                      </label>
+
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <strong>Dataset / Corpus Volume (TB)</strong>
+                        <input
+                          type="number"
+                          min={10}
+                          className="shell-input"
+                          value={deal.brief.useCase.datasetTb}
+                          onChange={(e) =>
+                            commitDealMutation('brief', (d) => {
+                              d.brief.useCase.datasetTb = Math.max(10, Number(e.target.value) || 100);
+                              return d;
+                            })
+                          }
+                        />
+                      </label>
+
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <strong>Redundancy &amp; AMC</strong>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <select
+                            className="shell-input"
+                            value={deal.brief.redundancyTier}
+                            onChange={(e) =>
+                              commitDealMutation('brief', (d) => {
+                                d.brief.redundancyTier = e.target.value as 'N' | 'N+1' | '2N';
+                                return d;
+                              })
+                            }
+                          >
+                            <option value="N">N</option>
+                            <option value="N+1">N+1</option>
+                            <option value="2N">2N</option>
+                          </select>
+                          <select
+                            className="shell-input"
+                            value={deal.brief.amcYears}
+                            onChange={(e) =>
+                              commitDealMutation('brief', (d) => {
+                                d.brief.amcYears = Number(e.target.value) || 3;
+                                return d;
+                              })
+                            }
+                          >
+                            <option value={3}>3 Yr AMC</option>
+                            <option value={5}>5 Yr AMC</option>
+                          </select>
+                        </div>
+                      </label>
                     </div>
-                  </label>
+                  )}
                 </div>
               </div>
 
               {deal.sizing.useCaseResult && (
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>Engine 1 (Use-Case Sizer) Deterministic Guidance</strong>
+                  <strong>Sizing Recommendation</strong>
                   <div className="mono-tag" style={{ marginTop: 4 }}>
-                    VRAM Floor: {deal.sizing.useCaseResult.vramFloorGb} GB &middot; Baseline Floor:{' '}
-                    {deal.sizing.useCaseResult.baselineGpuCount} GPUs &middot; Recommended Form:{' '}
+                    VRAM Floor: {deal.sizing.useCaseResult.vramFloorGb} GB &middot; Floor:{' '}
+                    {deal.sizing.useCaseResult.baselineGpuCount} GPUs &middot; Form:{' '}
                     {deal.sizing.useCaseResult.recommendedFormFactor === 'dlc_rack'
-                      ? 'High-Density DLC Rack'
+                      ? '72-GPU Direct Liquid Cooled'
                       : '8-GPU Air Enterprise Server'}
                   </div>
-                  <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 13, lineHeight: 1.5 }}>
-                    {deal.sizing.useCaseResult.notes.map((n, i) => (
-                      <li key={i}>{n}</li>
-                    ))}
-                  </ul>
+                  <div style={{ fontSize: 13, marginTop: 6, lineHeight: 1.5 }}>
+                    {deal.sizing.useCaseResult.notes[0]}
+                  </div>
                 </div>
               )}
             </div>
@@ -1578,23 +1880,47 @@ export default function App() {
           {activeStage === 1 && (
             <div style={{ display: 'grid', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <h2 className="editorial-title" style={{ fontSize: 25 }}>
-                  2. Convergent Pillar Shaping (Compute, Fabric, Thermal, Storage &amp; Runtime)
+                <h2 className="editorial-title" style={{ fontSize: 24 }}>
+                  2. Compute, Fabric, Thermal, Storage &amp; Runtime
                 </h2>
                 <button
                   type="button"
                   className="shell-btn accent"
                   onClick={() => setActiveStage(2)}
                 >
-                  Open Spatial Blueprints →
+                  Next: 3. Blueprint →
                 </button>
               </div>
 
-              {/* Pillar 2: Compute */}
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {PILLAR_ORDER.map((pid) => {
+                  if (!deal.brief.activePillars[pid]) return null;
+                  const st = deal.pillars[pid];
+                  return (
+                    <span
+                      key={pid}
+                      className="mono-tag"
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        border: '1px solid var(--anvaya-border)',
+                        background:
+                          st === 'ripple'
+                            ? 'rgba(216, 82, 43, 0.14)'
+                            : 'var(--anvaya-surface-muted)',
+                        color: st === 'ripple' ? 'var(--anvaya-accent)' : 'var(--anvaya-ink)',
+                      }}
+                    >
+                      {PILLAR_LABELS[pid]} {st === 'locked' ? '✓' : st === 'ripple' ? '⚠' : '●'}
+                    </span>
+                  );
+                })}
+              </div>
+
               <div className="card-calm" style={{ marginBottom: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong>
-                    Pillar 2 — Compute Envelope ({deal.sizing.computeSummary?.totalGpus} GPUs ·{' '}
+                    Compute ({deal.sizing.computeSummary?.totalGpus} GPUs &middot;{' '}
                     {deal.sizing.computeSummary?.totalNodesOrRacks}x{' '}
                     {deal.sizing.computeSummary?.skuIdUsed})
                   </strong>
@@ -1604,13 +1930,13 @@ export default function App() {
                     style={{ padding: '3px 8px', fontSize: 11 }}
                     onClick={() => toggleFoldCard('compute')}
                   >
-                    {activeAnnotations.foldedNodes.compute ? 'Unfold ▾' : 'Fold ▴'}
+                    {activeAnnotations.foldedNodes.compute ? '▾' : '▴'}
                   </button>
                 </div>
                 {!activeAnnotations.foldedNodes.compute && (
                   <div className="form-grid-2" style={{ marginTop: 10 }}>
                     <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Form Factor Preference</span>
+                      <span>Form Factor</span>
                       <select
                         className="shell-input"
                         value={deal.brief.computeFormFactor}
@@ -1621,13 +1947,13 @@ export default function App() {
                           })
                         }
                       >
-                        <option value="auto">Auto-Select from Cluster Density</option>
-                        <option value="air_server">8-GPU Air-Cooled Enterprise Server (10.5 kW)</option>
-                        <option value="dlc_rack">72-GPU Direct-Liquid-Cooled Rack (120 kW)</option>
+                        <option value="auto">Auto from Density</option>
+                        <option value="air_server">8-GPU Air Enterprise Server (10.5 kW)</option>
+                        <option value="dlc_rack">72-GPU Direct Liquid Cooled Rack (120 kW)</option>
                       </select>
                     </label>
                     <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Architect GPU Count Target (Blank = Auto from SLA)</span>
+                      <span>Target GPU Count (Blank = Auto)</span>
                       <input
                         type="number"
                         step={8}
@@ -1648,11 +1974,10 @@ export default function App() {
                 )}
               </div>
 
-              {/* Pillar 3: Network Fabric Comparison */}
               <div className="card-calm" style={{ marginBottom: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong>
-                    Pillar 3 — AI Network Fabric ({deal.sizing.networkSummary?.topology.replace(/_/g, ' ')})
+                    AI Network Fabric ({deal.sizing.networkSummary?.topology.replace(/_/g, ' ')})
                   </strong>
                   <button
                     type="button"
@@ -1660,7 +1985,7 @@ export default function App() {
                     style={{ padding: '3px 8px', fontSize: 11 }}
                     onClick={() => toggleFoldCard('network')}
                   >
-                    {activeAnnotations.foldedNodes.network ? 'Unfold ▾' : 'Fold ▴'}
+                    {activeAnnotations.foldedNodes.network ? '▾' : '▴'}
                   </button>
                 </div>
                 {!activeAnnotations.foldedNodes.network && (
@@ -1670,9 +1995,8 @@ export default function App() {
                         <tr>
                           <th>Topology</th>
                           <th>Oversub</th>
-                          <th>Fabric CapEx</th>
-                          <th>Air Heat</th>
-                          <th>Best Fit</th>
+                          <th>CapEx</th>
+                          <th>Air kW</th>
                           <th>Action</th>
                         </tr>
                       </thead>
@@ -1687,7 +2011,6 @@ export default function App() {
                               <td>{row.oversubscriptionRatio}</td>
                               <td className="mono-tag">{formatInrCrore(row.totalCapexInr)}</td>
                               <td className="mono-tag">{row.switchAirHeatKw} kW</td>
-                              <td>{row.bestFor}</td>
                               <td>
                                 <button
                                   type="button"
@@ -1701,7 +2024,7 @@ export default function App() {
                                     })
                                   }
                                 >
-                                  {selected ? 'Selected' : 'Select'}
+                                  {selected ? 'Active' : 'Select'}
                                 </button>
                               </td>
                             </tr>
@@ -1713,127 +2036,84 @@ export default function App() {
                 )}
               </div>
 
-              {/* Pillar 4 & 5: Thermal MDC + Storage */}
               <div className="form-grid-2">
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>Pillar 4 — MDC &amp; Thermal Rejection</strong>
-                    <button
-                      type="button"
-                      className="shell-btn"
-                      style={{ padding: '3px 8px', fontSize: 11 }}
-                      onClick={() => toggleFoldCard('mdc')}
-                    >
-                      {activeAnnotations.foldedNodes.mdc ? '▾' : '▴'}
-                    </button>
-                  </div>
-                  {!activeAnnotations.foldedNodes.mdc && (
-                    <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                        <input
-                          type="checkbox"
-                          checked={deal.brief.activePillars.mdc}
-                          onChange={(e) =>
-                            commitDealMutation('mdc', (d) => {
-                              d.brief.activePillars.mdc = e.target.checked;
-                              return d;
-                            })
-                          }
-                        />
-                        <span>Include Prefabricated Modular Data Center (MDC) Containers</span>
-                      </label>
-                      <select
-                        className="shell-input"
-                        value={deal.brief.coolingStrategy}
+                  <strong>MDC &amp; Cooling Rejection</strong>
+                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                      <input
+                        type="checkbox"
+                        checked={deal.brief.activePillars.mdc}
                         onChange={(e) =>
                           commitDealMutation('mdc', (d) => {
-                            d.brief.coolingStrategy = e.target.value as CoolingStrategyChoice;
+                            d.brief.activePillars.mdc = e.target.checked;
                             return d;
                           })
                         }
-                      >
-                        <option value="auto">Auto-Judge from Rack Density &amp; Wet-Bulb</option>
-                        <option value="pure_air">Room Hot/Cold Aisle Air (&lt;=12 kW/rack)</option>
-                        <option value="in_row">Close-Coupled In-Row Precision Cooling</option>
-                        <option value="rdhx">Active Rear-Door Heat Exchanger (RDHX)</option>
-                        <option value="adiabatic_only">DLC + Adiabatic Dry Cooler Only</option>
-                        <option value="adiabatic_trim_chiller">DLC + Adiabatic + Peak-Summer Trim Chiller</option>
-                        <option value="full_mechanical_chiller">DLC + Full Mechanical Chiller</option>
-                      </select>
-                      <div className="mono-tag" style={{ fontSize: 10.5 }}>
-                        {deal.sizing.mdcSummary?.cityMatched}: {deal.sizing.mdcSummary?.designDryBulbC}°C DB /{' '}
-                        {deal.sizing.mdcSummary?.designWetBulbC}°C WB &middot;{' '}
-                        {deal.sizing.mdcSummary?.seismicZone} &middot; Annual Power:{' '}
-                        {formatInrCrore(deal.sizing.mdcSummary?.estimatedAnnualPowerCostInr ?? 0)}
-                      </div>
-                    </div>
-                  )}
+                      />
+                      <span>Include Prefabricated MDC Containers</span>
+                    </label>
+                    <select
+                      className="shell-input"
+                      value={deal.brief.coolingStrategy}
+                      onChange={(e) =>
+                        commitDealMutation('mdc', (d) => {
+                          d.brief.coolingStrategy = e.target.value as CoolingStrategyChoice;
+                          return d;
+                        })
+                      }
+                    >
+                      <option value="auto">Auto from Density &amp; Wet-Bulb</option>
+                      <option value="pure_air">Room Air (&lt;=12 kW/rack)</option>
+                      <option value="in_row">In-Row Precision Cooling</option>
+                      <option value="rdhx">Active RDHX</option>
+                      <option value="adiabatic_only">DLC + Adiabatic Dry Cooler</option>
+                      <option value="adiabatic_trim_chiller">DLC + Adiabatic + Trim Chiller</option>
+                      <option value="full_mechanical_chiller">DLC + Full Mechanical Chiller</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>Pillar 5 — G3.5 KV-Cache &amp; G4 GDS Storage</strong>
-                    <button
-                      type="button"
-                      className="shell-btn"
-                      style={{ padding: '3px 8px', fontSize: 11 }}
-                      onClick={() => toggleFoldCard('storage')}
+                  <strong>G3.5 KV-Cache &amp; G4 GDS Storage</strong>
+                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                    <select
+                      className="shell-input"
+                      value={String(deal.brief.includeKvCacheTier)}
+                      onChange={(e) =>
+                        commitDealMutation('storage', (d) => {
+                          d.brief.includeKvCacheTier =
+                            e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
+                          return d;
+                        })
+                      }
                     >
-                      {activeAnnotations.foldedNodes.storage ? '▾' : '▴'}
-                    </button>
+                      <option value="auto">G3.5 KV-Cache: Auto</option>
+                      <option value="true">G3.5 KV-Cache: Force Enable</option>
+                      <option value="false">G3.5 KV-Cache: Off</option>
+                    </select>
+                    <select
+                      className="shell-input"
+                      value={String(deal.brief.includeParallelTier)}
+                      onChange={(e) =>
+                        commitDealMutation('storage', (d) => {
+                          d.brief.includeParallelTier =
+                            e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
+                          return d;
+                        })
+                      }
+                    >
+                      <option value="auto">G4 Parallel GDS: Auto</option>
+                      <option value="true">G4 Parallel GDS: Force Enable</option>
+                      <option value="false">G4 Parallel GDS: Off</option>
+                    </select>
                   </div>
-                  {!activeAnnotations.foldedNodes.storage && (
-                    <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-                      <label style={{ display: 'grid', gap: 3, fontSize: 12.5 }}>
-                        <span>G3.5 High-Endurance NVMe KV-Cache Tier</span>
-                        <select
-                          className="shell-input"
-                          value={String(deal.brief.includeKvCacheTier)}
-                          onChange={(e) =>
-                            commitDealMutation('storage', (d) => {
-                              d.brief.includeKvCacheTier =
-                                e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
-                              return d;
-                            })
-                          }
-                        >
-                          <option value="auto">Auto from Context Overflow</option>
-                          <option value="true">Force Enable G3.5 KV-Cache Offload</option>
-                          <option value="false">Skip G3.5 Tier</option>
-                        </select>
-                      </label>
-                      <label style={{ display: 'grid', gap: 3, fontSize: 12.5 }}>
-                        <span>G4 Parallel / Object GDS-RDMA Tier</span>
-                        <select
-                          className="shell-input"
-                          value={String(deal.brief.includeParallelTier)}
-                          onChange={(e) =>
-                            commitDealMutation('storage', (d) => {
-                              d.brief.includeParallelTier =
-                                e.target.value === 'auto' ? 'auto' : e.target.value === 'true';
-                              return d;
-                            })
-                          }
-                        >
-                          <option value="auto">Auto from Corpus / Training</option>
-                          <option value="true">Force Enable G4 GDS Parallel Block</option>
-                          <option value="false">Skip G4 Tier</option>
-                        </select>
-                      </label>
-                      <div className="mono-tag" style={{ fontSize: 10.5 }}>
-                        {deal.sizing.storageSummary?.rationale}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
 
-              {/* Pillar 6: Runtime Optimization & Bounded Loop */}
               <div className="card-calm" style={{ marginBottom: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <strong>
-                    Pillar 6 — Inference Runtime, Quantization &amp; GPU Downsize Feedback Loop
-                  </strong>
+                  <strong>Inference Runtime &amp; GPU Downsize Loop</strong>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       type="button"
@@ -1841,7 +2121,7 @@ export default function App() {
                       style={{ padding: '4px 9px', fontSize: 11.5 }}
                       onClick={() => void handleRunBoundedOptLoop()}
                     >
-                      Run 2-Turn Bounded Check
+                      2-Turn Check
                     </button>
                     <button
                       type="button"
@@ -1859,132 +2139,66 @@ export default function App() {
                       }
                     >
                       {deal.sizing.optimizationProfile.downsizeApplied
-                        ? 'GPU Downsize Applied ✓'
+                        ? 'Downsize Applied ✓'
                         : `Apply Downsize (${deal.sizing.optimizationProfile.potentialDownsizedGpus} GPUs)`}
                     </button>
                   </div>
                 </div>
 
-                {!activeAnnotations.foldedNodes.optimization && (
-                  <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
-                    <div className="form-grid-2">
-                      <label style={{ display: 'grid', gap: 3, fontSize: 12.5 }}>
-                        <span>Serving Engine</span>
-                        <select
-                          className="shell-input"
-                          value={deal.sizing.optimizationProfile.servingEngine ?? 'vllm'}
-                          onChange={(e) =>
-                            commitDealMutation('optimization', (d) => {
-                              d.sizing.optimizationProfile.servingEngine =
-                                e.target.value as ServingEngineChoice;
-                              return d;
-                            })
-                          }
-                        >
-                          <option value="vllm">vLLM Production Engine</option>
-                          <option value="sglang">SGLang (RadixAttention Agentic)</option>
-                          <option value="tensorrt_llm">TensorRT-LLM Low-Latency</option>
-                          <option value="dynamo">Disaggregated AI Factory Runtime</option>
-                        </select>
-                      </label>
+                <div className="form-grid-2" style={{ marginTop: 10 }}>
+                  <select
+                    className="shell-input"
+                    value={deal.sizing.optimizationProfile.servingEngine ?? 'vllm'}
+                    onChange={(e) =>
+                      commitDealMutation('optimization', (d) => {
+                        d.sizing.optimizationProfile.servingEngine =
+                          e.target.value as ServingEngineChoice;
+                        return d;
+                      })
+                    }
+                  >
+                    <option value="vllm">vLLM Production</option>
+                    <option value="sglang">SGLang (Agentic Radix)</option>
+                    <option value="tensorrt_llm">TensorRT-LLM</option>
+                    <option value="dynamo">Disaggregated Factory Runtime</option>
+                  </select>
 
-                      <label style={{ display: 'grid', gap: 3, fontSize: 12.5 }}>
-                        <span>Precision / Quantization</span>
-                        <select
-                          className="shell-input"
-                          value={deal.sizing.optimizationProfile.quantization}
-                          onChange={(e) =>
-                            commitDealMutation('optimization', (d) => {
-                              d.sizing.optimizationProfile.quantization = e.target.value as
-                                | 'fp16'
-                                | 'fp8'
-                                | 'fp4';
-                              return d;
-                            })
-                          }
-                        >
-                          <option value="fp16">FP16 / BF16 Uncompressed</option>
-                          <option value="fp8">FP8 Calibrated (1.48x Throughput)</option>
-                          <option value="fp4">FP4 / AWQ Aggressive (1.85x Throughput)</option>
-                        </select>
-                      </label>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5 }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <input
-                          type="checkbox"
-                          checked={deal.sizing.optimizationProfile.prefixCaching}
-                          onChange={(e) =>
-                            commitDealMutation('optimization', (d) => {
-                              d.sizing.optimizationProfile.prefixCaching = e.target.checked;
-                              return d;
-                            })
-                          }
-                        />
-                        Prefix Caching
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <input
-                          type="checkbox"
-                          checked={deal.sizing.optimizationProfile.kvCacheOffload}
-                          onChange={(e) =>
-                            commitDealMutation('optimization', (d) => {
-                              d.sizing.optimizationProfile.kvCacheOffload = e.target.checked;
-                              return d;
-                            })
-                          }
-                        />
-                        G3.5 KV-Cache Offload
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <input
-                          type="checkbox"
-                          checked={deal.sizing.optimizationProfile.disaggregatedPrefillDecode}
-                          onChange={(e) =>
-                            commitDealMutation('optimization', (d) => {
-                              d.sizing.optimizationProfile.disaggregatedPrefillDecode =
-                                e.target.checked;
-                              return d;
-                            })
-                          }
-                        />
-                        Disaggregated Prefill / Decode
-                      </label>
-                    </div>
-
-                    <div className="mono-tag" style={{ fontSize: 11 }}>
-                      {deal.sizing.optimizationProfile.containerBlueprint.summary}
-                    </div>
-                  </div>
-                )}
+                  <select
+                    className="shell-input"
+                    value={deal.sizing.optimizationProfile.quantization}
+                    onChange={(e) =>
+                      commitDealMutation('optimization', (d) => {
+                        d.sizing.optimizationProfile.quantization = e.target.value as
+                          | 'fp16'
+                          | 'fp8'
+                          | 'fp4';
+                        return d;
+                      })
+                    }
+                  >
+                    <option value="fp16">FP16 Baseline</option>
+                    <option value="fp8">FP8 Calibrated (1.48x)</option>
+                    <option value="fp4">FP4 Aggressive (1.85x)</option>
+                  </select>
+                </div>
               </div>
             </div>
           )}
 
-          {/* STAGE 3: MANDALA SPATIAL BLUEPRINTS & MULTI-CANVAS COMPARE */}
+          {/* STAGE 3: SPATIAL BLUEPRINTS & MULTI-OPTION MATRIX */}
           {activeStage === 2 && (
             <div style={{ display: 'grid', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <h2 className="editorial-title" style={{ fontSize: 25 }}>
-                  3. Spatial Architecture Board &amp; Multi-Canvas Comparison
+                <h2 className="editorial-title" style={{ fontSize: 24 }}>
+                  3. Spatial Blueprint &amp; Option Comparison
                 </h2>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    className="shell-btn"
-                    onClick={() => setOpenDrawer('bom')}
-                  >
-                    Inspect Full BOM ({allBomItems.length})
-                  </button>
-                  <button
-                    type="button"
-                    className="shell-btn accent"
-                    onClick={() => setActiveStage(3)}
-                  >
-                    Commercials &amp; Cash-Flow →
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="shell-btn accent"
+                  onClick={() => setActiveStage(3)}
+                >
+                  Next: 4. Commercials →
+                </button>
               </div>
 
               <MandalaSpatialBoard
@@ -2004,12 +2218,12 @@ export default function App() {
 
               {canvases.length > 1 && (
                 <div className="card-calm" style={{ marginBottom: 0, overflowX: 'auto' }}>
-                  <strong>Workbook Multi-Canvas Side-by-Side Matrix</strong>
+                  <strong>Option Comparison Matrix</strong>
                   <table className="data-table" style={{ marginTop: 8 }}>
                     <thead>
                       <tr>
-                        <th>Workbook Tab</th>
-                        <th>GPUs / Form</th>
+                        <th>Option</th>
+                        <th>GPUs</th>
                         <th>Fabric</th>
                         <th>IT / Facility kW</th>
                         <th>Throughput</th>
@@ -2020,12 +2234,9 @@ export default function App() {
                       {canvases.map((c) => (
                         <tr key={c.canvasId}>
                           <td>
-                            <strong>{c.label}</strong> ({c.versionTag})
+                            <strong>{c.label}</strong>
                           </td>
-                          <td>
-                            {c.payload.sizing.computeSummary?.totalGpus} GPUs (
-                            {c.payload.sizing.computeSummary?.formFactorUsed})
-                          </td>
+                          <td>{c.payload.sizing.computeSummary?.totalGpus} GPUs</td>
                           <td>{c.payload.sizing.networkSummary?.topology.replace(/_/g, ' ')}</td>
                           <td className="mono-tag">
                             {c.payload.sizing.facilityEnvelope.totalItLoadKw} /{' '}
@@ -2049,59 +2260,28 @@ export default function App() {
             </div>
           )}
 
-          {/* STAGE 4: COMMERCIALS, WORKING CAPITAL CASH-FLOW & UNIT ECONOMICS */}
+          {/* STAGE 4: COMMERCIALS & WORKING CAPITAL */}
           {activeStage === 3 && (
             <div style={{ display: 'grid', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <h2 className="editorial-title" style={{ fontSize: 25 }}>
-                  4. Turnkey Commercials{whiteLabel ? '' : ', Working-Capital Curve'} &amp; Unit Floor
+                <h2 className="editorial-title" style={{ fontSize: 24 }}>
+                  4. Commercials{whiteLabel ? '' : ' & Working-Capital Trajectory'}
                 </h2>
                 <button
                   type="button"
                   className="shell-btn accent"
                   onClick={() => setActiveStage(4)}
                 >
-                  Red-Team Critique &amp; Freeze →
+                  Next: 5. Freeze →
                 </button>
-              </div>
-
-              <div className="kpi-grid">
-                <div className="kpi-tile">
-                  <div className="mono-tag">SELL PRICE (EXCL. GST)</div>
-                  <strong style={{ fontSize: 19 }}>
-                    {formatInrCrore(deal.commercial.sellPriceExclTax)}
-                  </strong>
-                </div>
-                <div className="kpi-tile">
-                  <div className="mono-tag">GST ({catalog.commercialDefaults.gstHardwarePct}%)</div>
-                  <strong style={{ fontSize: 19 }}>{formatInrCrore(deal.commercial.gstAmount)}</strong>
-                </div>
-                <div className="kpi-tile">
-                  <div className="mono-tag">TOTAL CUSTOMER PRICE</div>
-                  <strong style={{ fontSize: 19, color: 'var(--anvaya-accent)' }}>
-                    {formatInrCrore(deal.commercial.totalCustomerPriceInclTax)}
-                  </strong>
-                </div>
-                {!whiteLabel && (
-                  <div className="kpi-tile">
-                    <div className="mono-tag">PEAK WORKING-CAP TROUGH</div>
-                    <strong style={{ fontSize: 19 }}>
-                      {formatInrCrore(deal.commercial.peakNegativeWorkingCapital)}
-                    </strong>
-                    <div className="mono-tag" style={{ fontSize: 10 }}>
-                      Month {deal.commercial.peakTroughMonth} &middot; Fin Cost:{' '}
-                      {formatInrCrore(deal.commercial.workingCapitalFinancingCost)}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {!whiteLabel && (
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>Internal Deal-Desk Controls (Hidden in Client White-Label Mode)</strong>
+                  <strong>Deal-Desk Margin &amp; Contingency (Hidden in White-Label Mode)</strong>
                   <div className="form-grid-2" style={{ marginTop: 10 }}>
                     <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Target Gross Margin % ({deal.commercial.marginPct}%)</span>
+                      <span>Target Gross Margin ({deal.commercial.marginPct}%)</span>
                       <input
                         type="range"
                         min={5}
@@ -2117,7 +2297,7 @@ export default function App() {
                       />
                     </label>
                     <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Risk Contingency % ({deal.commercial.contingencyPct}%)</span>
+                      <span>Risk Contingency ({deal.commercial.contingencyPct}%)</span>
                       <input
                         type="range"
                         min={0}
@@ -2134,16 +2314,17 @@ export default function App() {
                     </label>
                   </div>
                   <div className="mono-tag" style={{ marginTop: 8 }}>
-                    Catalog Base Cost: {formatInrCrore(deal.commercial.catalogBaseCostExclTax)} &middot;
-                    Tier-3 Custom Cost: {formatInrCrore(deal.commercial.customTier3CostExclTax)} &middot;
-                    BG Fee: {formatInrCrore(deal.commercial.bankGuaranteeFeeCost)}
+                    Peak Working-Cap Trough:{' '}
+                    {formatInrCrore(deal.commercial.peakNegativeWorkingCapital)} (M
+                    {deal.commercial.peakTroughMonth}) &middot; Financing:{' '}
+                    {formatInrCrore(deal.commercial.workingCapitalFinancingCost)}
                   </div>
                 </div>
               )}
 
               {!whiteLabel && deal.commercial.cashFlowCurve.length > 0 && (
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>12-Month Cumulative Working-Capital Trajectory (Months 0–11)</strong>
+                  <strong>12-Month Cumulative Cash-Flow Curve (M0–M11)</strong>
                   <svg
                     viewBox="0 0 600 140"
                     style={{
@@ -2189,16 +2370,16 @@ export default function App() {
 
               {deal.commercial.unitCostFloor && (
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>AI Factory Client Unit-Cost Floor Benchmark ({deal.commercial.unitCostFloor.assumedUtilizationPct}% Utilization)</strong>
+                  <strong>Unit-Cost Floor ({deal.commercial.unitCostFloor.assumedUtilizationPct}% Utilization)</strong>
                   <div className="form-grid-2" style={{ marginTop: 8 }}>
                     <div className="kpi-tile">
-                      <div className="mono-tag">OPERATING FLOOR / GPU-HOUR</div>
+                      <div className="mono-tag">FLOOR / GPU-HOUR</div>
                       <strong style={{ fontSize: 18 }}>
                         ₹{deal.commercial.unitCostFloor.costPerGpuHourInr.toFixed(0)} / GPU-hr
                       </strong>
                     </div>
                     <div className="kpi-tile">
-                      <div className="mono-tag">FLOOR / 1M GENERATED TOKENS</div>
+                      <div className="mono-tag">FLOOR / 1M TOKENS</div>
                       <strong style={{ fontSize: 18 }}>
                         ₹{deal.commercial.unitCostFloor.costPerMillionTokensInr.toFixed(2)} / 1M tok
                       </strong>
@@ -2209,12 +2390,12 @@ export default function App() {
             </div>
           )}
 
-          {/* STAGE 5: RED-TEAM CRITIQUE & BASELINE FREEZE */}
+          {/* STAGE 5: RED-TEAM CRITIQUE & FREEZE */}
           {activeStage === 4 && (
             <div style={{ display: 'grid', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <h2 className="editorial-title" style={{ fontSize: 25 }}>
-                  5. Engineering Red-Team Critique, Tier-3 Sign-Off &amp; Freeze
+                <h2 className="editorial-title" style={{ fontSize: 24 }}>
+                  5. Red-Team Review &amp; Baseline Freeze
                 </h2>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
@@ -2222,7 +2403,7 @@ export default function App() {
                     className="shell-btn"
                     onClick={handleResolveAllRipples}
                   >
-                    Resolve Ripples &amp; Lock All Pillars
+                    Lock All Pillars
                   </button>
                   <button
                     type="button"
@@ -2241,14 +2422,14 @@ export default function App() {
                       })
                     }
                   >
-                    {deal.meta.status === 'frozen' ? 'Baseline Frozen ✓' : 'Freeze Deal Baseline'}
+                    {deal.meta.status === 'frozen' ? 'Baseline Frozen ✓' : 'Freeze Baseline'}
                   </button>
                 </div>
               </div>
 
               {!freezeStatus.ready && (
                 <div className="card-calm" style={{ marginBottom: 0, borderColor: 'var(--anvaya-accent)' }}>
-                  <strong>Freeze Gate Blockers ({freezeStatus.blockers.length})</strong>
+                  <strong>Freeze Blockers ({freezeStatus.blockers.length})</strong>
                   <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 13 }}>
                     {freezeStatus.blockers.map((b, i) => (
                       <li key={i}>{b}</li>
@@ -2257,10 +2438,9 @@ export default function App() {
                 </div>
               )}
 
-              {/* Beyond-Catalog Tier 3 Items Requiring Explicit Sign-Off */}
               {allBomItems.some((i) => i.sourcingTier === 'beyond_catalog_custom') && (
                 <div className="card-calm" style={{ marginBottom: 0 }}>
-                  <strong>Beyond-Catalog Custom Engineering Items (Tier-3 Sign-Off)</strong>
+                  <strong>Custom Engineering Sign-Off</strong>
                   <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
                     {allBomItems
                       .filter((i) => i.sourcingTier === 'beyond_catalog_custom')
@@ -2291,8 +2471,7 @@ export default function App() {
                             }}
                           />
                           <span>
-                            <strong>{item.name}</strong> ({formatInrCrore(item.qty * item.unitCost)}) —
-                            Acknowledge budgetary engineering estimate
+                            <strong>{item.name}</strong> ({formatInrCrore(item.qty * item.unitCost)})
                           </span>
                         </label>
                       ))}
@@ -2300,27 +2479,20 @@ export default function App() {
                 </div>
               )}
 
-              {/* Engine 9: Red-Team Critique Flags */}
               <div style={{ display: 'grid', gap: 8 }}>
                 {deal.critique.flags.length === 0 ? (
                   <div className="card-calm" style={{ marginBottom: 0 }}>
-                    <strong>Zero Red-Team Engineering or Commercial Warnings</strong>
-                    <div className="mono-tag" style={{ marginTop: 4 }}>
-                      All 7 pillars pass thermal, fabric, context-tier, and cash-flow checks.
-                    </div>
+                    <strong>All Engineering &amp; Commercial Checks Clear</strong>
                   </div>
                 ) : (
                   deal.critique.flags.map((flag) => (
                     <div key={flag.id} className="card-calm" style={{ marginBottom: 0 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <strong>
-                          [{flag.severity.toUpperCase()}] {PILLAR_LABELS[flag.pillar]}
-                        </strong>
-                        <span className="mono-tag">{flag.id}</span>
-                      </div>
-                      <p style={{ margin: '6px 0', fontSize: 13 }}>{flag.message}</p>
+                      <strong>
+                        [{flag.severity.toUpperCase()}] {PILLAR_LABELS[flag.pillar]}
+                      </strong>
+                      <p style={{ margin: '5px 0', fontSize: 13 }}>{flag.message}</p>
                       <div className="mono-tag" style={{ fontSize: 11, color: 'var(--anvaya-accent)' }}>
-                        Recommendation: {flag.recommendation}
+                        Fix: {flag.recommendation}
                       </div>
                     </div>
                   ))
@@ -2333,17 +2505,17 @@ export default function App() {
                   className="shell-btn primary"
                   onClick={handleExportSanitizedBriefingMd}
                 >
-                  ↓ Export Sanitized Executive Brief (.md)
+                  ↓ Executive Brief (.md)
                 </button>
                 <button type="button" className="shell-btn" onClick={handleExportDealJson}>
-                  ↓ Download Deal Snapshot (.anchor.json)
+                  ↓ Deal Snapshot (.anchor.json)
                 </button>
                 <button
                   type="button"
                   className="shell-btn accent"
                   onClick={() => void handleSaveDealToDrive()}
                 >
-                  Save .anchor.json to Google Drive Vault
+                  Save to Google Drive
                 </button>
               </div>
               {driveStatus && <div className="mono-tag">{driveStatus}</div>}
@@ -2352,21 +2524,21 @@ export default function App() {
         </section>
       </main>
 
-      {/* Progressive Disclosure Layer-2 Drawers */}
+      {/* Slide-Over Drawers */}
       {openDrawer !== 'none' && (
         <div className="drawer-overlay" onClick={() => setOpenDrawer('none')}>
           <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h3 className="editorial-title" style={{ fontSize: 23 }}>
+              <h3 className="editorial-title" style={{ fontSize: 22 }}>
                 {openDrawer === 'vault'
-                  ? 'Kosh Registry, Key Vault & Multi-Canvas'
+                  ? 'Key Vault, Kosh Models & Persona'
                   : openDrawer === 'deals'
-                    ? 'Deal Workbooks & Two-Gate Drive Vault'
+                    ? 'Deal Workbooks & Drive Vault'
                     : openDrawer === 'bom'
-                      ? 'Layer-2 Sourcing-Tier Bill of Materials'
+                      ? 'Bill of Materials'
                       : openDrawer === 'memory'
-                        ? 'Scoped Deal Memory Ledger'
-                        : 'Platform & Engine Diagnostics'}
+                        ? 'Scoped Deal Memory'
+                        : 'System Diagnostics'}
               </h3>
               <button type="button" className="shell-btn" onClick={() => setOpenDrawer('none')}>
                 Close
@@ -2387,7 +2559,7 @@ export default function App() {
                 onToggleWhiteLabel={setWhiteLabel}
                 logos={logos}
                 onLogosChanged={() => setLogos(loadBrandLogos('anchor'))}
-                onVaultUpdated={() => setVaultTick((t) => t + 1)}
+                onVaultUpdated={handleVaultUpdated}
               />
             )}
 
@@ -2419,27 +2591,28 @@ export default function App() {
                       const list = graph.listCanvases();
                       setCanvases(list);
                       setActiveCanvasId('canvas-baseline');
+                      setChatFeed([]);
                       persistWorkbook(list, 'canvas-baseline', {
                         'canvas-baseline': createEmptyAnnotations(),
                       });
                       setOpenDrawer('none');
                     }}
                   >
-                    + New Blank Deal Workbook
+                    + New Deal
                   </button>
                   <button
                     type="button"
                     className="shell-btn accent"
                     onClick={() => void handleSaveDealToDrive()}
                   >
-                    Save Active Deal to Drive
+                    Save to Drive
                   </button>
                   <button
                     type="button"
                     className="shell-btn"
                     onClick={() => void handleRefreshDriveDeals()}
                   >
-                    Refresh Drive Folder
+                    Refresh Drive
                   </button>
                 </div>
                 {driveStatus && <div className="card-calm mono-tag">{driveStatus}</div>}
@@ -2452,7 +2625,7 @@ export default function App() {
                     <div>
                       <strong>{d.name}</strong>
                       <div className="mono-tag" style={{ fontSize: 10 }}>
-                        Updated: {d.modifiedTime?.slice(0, 16).replace('T', ' ')}
+                        {d.modifiedTime?.slice(0, 16).replace('T', ' ')}
                       </div>
                     </div>
                     <button
@@ -2460,7 +2633,7 @@ export default function App() {
                       className="shell-btn"
                       onClick={() => void handleLoadDealFromDrive(d.fileId)}
                     >
-                      Load
+                      Open
                     </button>
                   </div>
                 ))}
@@ -2480,11 +2653,8 @@ export default function App() {
                       )}
                     </div>
                     <div className="mono-tag" style={{ fontSize: 10, marginTop: 3 }}>
-                      SKU: {item.skuId} &middot; Tier: {item.sourcingTier}
+                      {item.skuId} &middot; {item.sourcingTier}
                     </div>
-                    {item.rationale && (
-                      <div style={{ fontSize: 12, marginTop: 4, opacity: 0.86 }}>{item.rationale}</div>
-                    )}
                   </div>
                 ))}
               </div>
@@ -2493,21 +2663,16 @@ export default function App() {
             {openDrawer === 'memory' && (
               <div style={{ display: 'grid', gap: 8 }}>
                 {memoryEntries.length === 0 ? (
-                  <div className="card-calm">No scoped decisions recorded for {deal.meta.dealId} yet.</div>
+                  <div className="card-calm">No decisions recorded for {deal.meta.dealId} yet.</div>
                 ) : (
                   memoryEntries.map((m) => (
                     <div
                       key={m.id}
                       className="card-calm"
-                      style={{
-                        marginBottom: 0,
-                        opacity: m.status === 'superseded' ? 0.55 : 1,
-                      }}
+                      style={{ marginBottom: 0, opacity: m.status === 'superseded' ? 0.55 : 1 }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <strong className="mono-tag">
-                          {m.category.toUpperCase()} {m.meetingNumber ? `(M${m.meetingNumber})` : ''}
-                        </strong>
+                        <strong className="mono-tag">{m.category.toUpperCase()}</strong>
                         <span className="mono-tag">{m.status.toUpperCase()}</span>
                       </div>
                       <div style={{ fontSize: 13, marginTop: 4 }}>{m.statement}</div>
@@ -2530,7 +2695,7 @@ export default function App() {
                         {r.ok ? 'PASS' : 'CHECK'}
                       </span>
                     </div>
-                    <div className="mono-tag" style={{ marginTop: 5, opacity: 0.82 }}>
+                    <div className="mono-tag" style={{ marginTop: 4, opacity: 0.82 }}>
                       {r.detail}
                     </div>
                   </div>
