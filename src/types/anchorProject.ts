@@ -255,6 +255,7 @@ export interface DealAdvisorSavedConfig {
   voiceId: string;
   countryCode: 'IN' | 'FR' | 'DE' | 'ES' | 'AE_SG' | 'GLOBAL';
   countryAutoFromCity: boolean;
+  countryManualOverride?: boolean;
   languageMode: 'regional_english' | 'hinglish_codemix' | 'native_local';
   voiceEngine: 'gemini_live' | 'sarvam_bulbul';
   sarvamSpeaker: string;

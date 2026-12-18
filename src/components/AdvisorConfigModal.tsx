@@ -61,6 +61,7 @@ export const AdvisorConfigModal: React.FC<AdvisorConfigModalProps> = ({
               if (val === 'AUTO') {
                 onUpdateProfile({
                   countryAutoFromCity: true,
+                  countryManualOverride: false,
                   customNamePinned: false,
                 });
               } else {
@@ -69,6 +70,7 @@ export const AdvisorConfigModal: React.FC<AdvisorConfigModalProps> = ({
                 setNameDraft(lead.name);
                 onUpdateProfile({
                   countryAutoFromCity: false,
+                  countryManualOverride: true,
                   countryCode: code,
                   presetId: lead.id,
                   customName: lead.name,
@@ -238,7 +240,7 @@ export const AdvisorConfigModal: React.FC<AdvisorConfigModalProps> = ({
                 <select
                   className="shell-input"
                   value={advisorCfg.voiceEngine}
-                  disabled={advisorCfg.multilingualRoomAutoDetect}
+
                   onChange={(e) =>
                     onUpdateProfile({
                       voiceEngine: e.target.value as VoiceEngineChoice,
@@ -249,7 +251,7 @@ export const AdvisorConfigModal: React.FC<AdvisorConfigModalProps> = ({
                     Gemini Live Native ({activeGeo.englishBcp47} · {persona.voiceId})
                   </option>
                   <option value="sarvam_bulbul">
-                    Sarvam Bulbul Indian Studio (Turn off Multilingual Room to lock India-only TTS)
+                    Sarvam Bulbul Indian Studio Voice (Requires Sarvam Key in Vault)
                   </option>
                 </select>
               </label>
@@ -257,7 +259,6 @@ export const AdvisorConfigModal: React.FC<AdvisorConfigModalProps> = ({
           </div>
 
           {activeGeo.supportsSarvamBulbul &&
-            !advisorCfg.multilingualRoomAutoDetect &&
             advisorCfg.voiceEngine === 'sarvam_bulbul' && (
               <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
                 <strong>Sarvam Bulbul Speaker</strong>

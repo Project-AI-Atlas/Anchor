@@ -597,8 +597,17 @@ export default function App() {
     graph.lockAndPropagate(
       changedPillar,
       (currentPayload: AnchorProject) => {
+        const prevCity = (currentPayload.brief?.siteCity || '').trim().toLowerCase();
         const draft = mutator(normalizeDeal(currentPayload));
-        // Auto-resolve advisor profile if siteCity changed so regional persona persists inside deal JSON!
+        const nextCity = (draft.brief?.siteCity || '').trim().toLowerCase();
+        // Whenever Deployment City changes, automatically re-enable city-driven country/locale adaptation!
+        if (prevCity && nextCity && prevCity !== nextCity && draft.meta.advisorProfile) {
+          draft.meta.advisorProfile = {
+            ...draft.meta.advisorProfile,
+            countryAutoFromCity: true,
+            countryManualOverride: false,
+          };
+        }
         const resolved = resolveEffectivePersonaAndLocale(
           draft.meta.advisorProfile,
           draft.brief.siteCity
@@ -1934,8 +1943,13 @@ export default function App() {
                       Standby
                     </button>
                   </div>
-                  <div className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
-                    Mic OFF &middot; {persona.voiceId} ({resolvedAdvisor.effectiveBcp47})
+                  <div className="mono-tag" style={{ fontSize: 10, opacity: 0.84 }}>
+                    Locale: <strong>{resolvedAdvisor.effectiveBcp47}</strong> &middot; Voice:{' '}
+                    <strong>
+                      {advisorCfg.voiceEngine === 'sarvam_bulbul'
+                        ? `Sarvam (${advisorCfg.sarvamSpeaker})`
+                        : persona.voiceId}
+                    </strong>
                   </div>
                 </div>
               ) : (
@@ -2015,13 +2029,18 @@ export default function App() {
                       <span>Auto-mute after reply</span>
                     </label>
 
+                    <span className="mono-tag" style={{ fontSize: 10 }}>
+                      {liveSnap?.transportMode === 'sarvam_hybrid'
+                        ? `SARVAM · ${advisorCfg.sarvamSpeaker}`
+                        : `${liveSnap?.activeLocaleTag || resolvedAdvisor.effectiveBcp47} · ${persona.voiceId}`}
+                    </span>
                     <button
                       type="button"
                       className="shell-btn"
                       style={{ padding: '2px 7px', fontSize: 10.5 }}
                       onClick={() => liveVoice.setSpeakerMuted(!liveSnap?.speakerMuted)}
                     >
-                      {liveSnap?.speakerMuted ? 'Speaker: Muted' : 'Speaker: ON'}
+                      {liveSnap?.speakerMuted ? 'Muted' : 'Audio ON'}
                     </button>
                   </div>
                 </div>
@@ -3187,8 +3206,10 @@ export default function App() {
                 onSelectPersona={(pid) => {
                   const found = findPersonaInGlobalRegistry(pid);
                   if (found) {
+                    const sameAsActiveCountry = found.countryCode === activeGeo.code;
                     updateDealAdvisorProfile({
-                      countryAutoFromCity: false,
+                      countryAutoFromCity: sameAsActiveCountry,
+                      countryManualOverride: !sameAsActiveCountry,
                       countryCode: found.countryCode,
                       presetId: found.id,
                       customName: found.name,
