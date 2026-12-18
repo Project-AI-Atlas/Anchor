@@ -386,6 +386,10 @@ export function runFullDealPipeline(
     targetGpuCount: targetGpus,
     preferredFormFactor: deal.brief.computeFormFactor,
     recommendedFormFactor: useCaseResult.recommendedFormFactor,
+    selectedComputeSkuId: deal.brief.selectedComputeSkuId,
+    gpusPerRackOverride: deal.brief.gpusPerRackOverride,
+    includeStandardCpuNodes: deal.brief.includeStandardCpuNodes,
+    workloadProfile: deal.brief.useCase.workloadProfile,
     catalog,
   });
 
@@ -440,6 +444,9 @@ export function runFullDealPipeline(
     coolingStrategy: deal.brief.coolingStrategy,
     redundancyTier: deal.brief.redundancyTier,
     mdcEnabled: deal.brief.activePillars.mdc,
+    selectedContainerSkuId: deal.brief.selectedContainerSkuId,
+    maxRackHeightMm: computeOut.maxRackHeightMm,
+    maxRackWidthMm: computeOut.maxRackWidthMm,
     catalog,
   });
 

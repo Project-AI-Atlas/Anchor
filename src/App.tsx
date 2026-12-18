@@ -13,6 +13,8 @@ import {
 } from './components/FinancialGatePanel';
 import { KoshVaultDrawer } from './components/KoshVaultDrawer';
 import { MandalaSpatialBoard } from './components/MandalaSpatialBoard';
+import { MasterCatalogModal } from './components/MasterCatalogModal';
+import { SideBySideCompareModal } from './components/SideBySideCompareModal';
 import { MdcVisualBuilder } from './components/MdcVisualBuilder';
 import { SolutionWalkthroughPanel } from './components/SolutionWalkthroughPanel';
 import { STARTER_MASTER_CATALOG } from './data/starterCatalog';
@@ -28,11 +30,19 @@ import {
   runFullDealPipeline,
 } from './engines/pillarHealth';
 import {
+  countTotalCatalogSkus,
+  deleteSkuFromCatalog,
+  summarizeMasterCatalogForAgent,
+  updateAnySkuUnitPriceInCatalog,
+  upgradeAndMergeCatalog,
+} from './infra/catalogManager';
+import {
   fetchRestrictedCatalog,
   fetchRestrictedPlaybooks,
   listDealsInVault,
   loadDealFromVault,
   saveDealToVault,
+  saveRestrictedCatalogToDrive,
   trashDealInVault,
 } from './infra/driveVault';
 import {
@@ -40,6 +50,7 @@ import {
   resolveFxRateInrPerUnit,
 } from './infra/formatters';
 import {
+  getActiveShellSession,
   signInWithShellProvider,
   signOutShellSession,
   type ShellAuthSession,
@@ -77,8 +88,12 @@ import { createPersistenceDriver } from './platform/persistence/persistenceDrive
 import { KoshVaultBridge } from './platform/vault/koshVaultBridge';
 import type {
   AnchorProject,
+  ComputeCatalogSku,
+  ComputeCoolingClass,
   ComputeFormFactor,
+  CoolingStrategyChoice,
   CustomerArchetype,
+  GpuFormFactorType,
   DriveDealSummary,
   MasterCatalog,
   NetworkTopologyOption,
@@ -165,25 +180,52 @@ const GRAPH_SPECS: Array<{ id: PillarId; label: string; downstream: PillarId[] }
   { id: 'commercials', label: '7. Commercials', downstream: [] },
 ];
 
+const GLOBAL_ARCHITECT_MEMORY_SCOPE = '__global_architect_rules__';
+
 const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
   {
     name: 'update_anchor_deal',
     description:
-      'Updates active AI infrastructure deal parameters (city, GPU count, DLC/air form factor, archetype, workload, network fabric, quantization, option branching) OR pops open the Deep-Dive Numbers dialog on screen.',
+      'Updates active AI infrastructure project parameters on screen (city, exact Master Catalog Compute SKU, GPUs, GPUs/rack packing, MDC container pod, cooling strategy, redundancy, workload scale, network fabric, runtime engine/quantization) OR opens Deep-Dive Numbers, Side-by-Side Comparison, or Master Catalog Studio.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        clientName: { type: 'STRING', description: 'Optional updated client or mission name.' },
+        clientName: { type: 'STRING', description: 'Updated client or mission name.' },
         siteCity: {
           type: 'STRING',
           description:
-            'Deployment city such as Guwahati, Chennai, Navi Mumbai, Bengaluru, Hyderabad, New Delhi, Paris, Munich, Zurich, or Singapore.',
+            'Deployment city (e.g. Guwahati, Chennai, Navi Mumbai, Bengaluru, Hyderabad, New Delhi, Paris, Munich, Zurich, Singapore).',
         },
-        targetGpus: { type: 'NUMBER', description: 'Target GPU count (e.g. 32, 64, 72, 144, 288).' },
+        selectedComputeSkuId: {
+          type: 'STRING',
+          description:
+            'Exact Compute SKU ID from Master Catalog (e.g. CMP-DLC-265KW-WARM, CMP-NVL72-DLC, CMP-AMD-HELIOS-72, CMP-COOLIT-B200-SEMI, CMP-COOLIT-NVL8-SEMI, CMP-AMD-MI355X-SEMI, CMP-RTX6000-BW-8X, CMP-RTX6000-BW-4X-AIR, CMP-NVL4-AIR-4U, CMP-8XGPU-AC).',
+        },
+        targetGpus: { type: 'NUMBER', description: 'Target GPU count (e.g. 16, 32, 64, 72, 144, 288).' },
+        gpusPerRack: {
+          type: 'NUMBER',
+          description: 'For modular GPU servers, target GPUs packed per rack (e.g. 16, 24, 32, 48, 64).',
+        },
+        selectedContainerSkuId: {
+          type: 'STRING',
+          description:
+            'Optional MDC container SKU ID (e.g. MDC-2MW-HEAVY-BAY, MDC-1MW-DLC, MDC-05MW-AC, MDC-20FT-EDGE-AC).',
+        },
         formFactor: {
           type: 'STRING',
           description: 'Compute form factor: dlc_rack, air_server, or auto.',
         },
+        coolingStrategy: {
+          type: 'STRING',
+          description:
+            'Facility cooling choice: auto, pure_air, in_row, rdhx, adiabatic_only, adiabatic_trim_chiller, or full_mechanical_chiller.',
+        },
+        mdcEnabled: {
+          type: 'BOOLEAN',
+          description: 'True for prefabricated MDC pods, false for brownfield existing hall.',
+        },
+        redundancyTier: { type: 'STRING', description: 'MEP redundancy: N, N+1, or 2N.' },
+        amcYears: { type: 'NUMBER', description: 'AMC duration in years (3 or 5).' },
         archetype: {
           type: 'STRING',
           description: 'Customer archetype: public_psu_ministry, commercial_ai_factory, or private_enterprise.',
@@ -193,36 +235,143 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
           description:
             'Workload profile: sovereign_rag, agentic_long_context, commercial_maas, multi_node_training, or hybrid_train_infer.',
         },
+        modelParamsB: { type: 'NUMBER', description: 'Model parameter count in billions (e.g. 70, 405, 671).' },
+        concurrentUsers: { type: 'NUMBER', description: 'Concurrent active user sessions.' },
+        avgContextTokens: { type: 'NUMBER', description: 'Average context window in tokens.' },
+        datasetTb: { type: 'NUMBER', description: 'Dataset / corpus volume in TB.' },
         networkTopology: {
           type: 'STRING',
           description:
             'AI fabric option: roce_2rail_oversub, roce_4rail_balanced, ib_8rail_fat_tree, rail_only, or dragonfly.',
+        },
+        servingEngine: {
+          type: 'STRING',
+          description: 'Inference runtime: vllm, sglang, tensorrt_llm, or dynamo.',
         },
         quantization: { type: 'STRING', description: 'Runtime precision: fp16, fp8, or fp4.' },
         applyDownsize: {
           type: 'BOOLEAN',
           description: 'Whether to apply runtime optimization GPU downsizing.',
         },
-        branchOptionName: {
-          type: 'STRING',
-          description: 'If set, branches a new parallel option tab with this label before applying changes.',
-        },
         openDeepDiveModal: {
           type: 'BOOLEAN',
-          description:
-            'Set true when the user asks to pop open or walk through a deep dive of the numbers, calculations, VRAM math, or trade-offs on screen.',
+          description: 'Set true to pop open the Deep-Dive Numbers & Equations dialog.',
         },
         deepDiveFocusTab: {
           type: 'NUMBER',
-          description:
-            'Optional tab index 0..5 inside the Deep-Dive Numbers dialog (0=Compute & VRAM, 1=RDMA Storage, 2=Fabric & Ports, 3=Thermal & PUE, 4=Runtime Uplift, 5=Unit Economics).',
+          description: 'Tab index 0..5 inside Deep-Dive Numbers dialog.',
+        },
+        openSideBySideModal: {
+          type: 'BOOLEAN',
+          description: 'Set true to open the Side-by-Side Configuration Comparison dialog.',
+        },
+        openCatalogModal: {
+          type: 'BOOLEAN',
+          description: 'Set true to open Master Catalog Studio on screen.',
         },
         goToStage: {
           type: 'NUMBER',
-          description:
-            'Optional stage number 1 to 6 (1=Brief, 2=Shape & MDC, 3=Walkthrough, 4=Blueprint, 5=Commercials, 6=Freeze).',
+          description: 'Optional stage number 1 to 6.',
         },
       },
+    },
+  },
+  {
+    name: 'create_alternative_and_compare',
+    description:
+      'Builds a new alternative project configuration tab (cloning the current configuration and applying the specified hardware SKU, GPU count, cooling, fabric, or city changes) AND immediately pops open the visual Side-by-Side Comparison screen.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        alternativeLabel: {
+          type: 'STRING',
+          description: 'Short descriptive name for the alternative (e.g. "Helios 72G DLC", "RTX 6000 Air", "265kW Warm-Water").',
+        },
+        siteCity: { type: 'STRING', description: 'Optional alternative city.' },
+        selectedComputeSkuId: {
+          type: 'STRING',
+          description:
+            'Optional alternative Compute SKU ID (e.g. CMP-AMD-HELIOS-72, CMP-DLC-265KW-WARM, CMP-NVL72-DLC, CMP-COOLIT-B200-SEMI, CMP-RTX6000-BW-8X).',
+        },
+        targetGpus: { type: 'NUMBER', description: 'Optional alternative GPU count.' },
+        gpusPerRack: { type: 'NUMBER', description: 'Optional GPUs per rack for server SKUs.' },
+        selectedContainerSkuId: { type: 'STRING', description: 'Optional MDC container SKU ID.' },
+        formFactor: { type: 'STRING', description: 'dlc_rack, air_server, or auto.' },
+        coolingStrategy: { type: 'STRING', description: 'Optional cooling strategy override.' },
+        networkTopology: { type: 'STRING', description: 'Optional fabric topology override.' },
+        quantization: { type: 'STRING', description: 'Optional precision: fp16, fp8, or fp4.' },
+        servingEngine: { type: 'STRING', description: 'Optional serving engine: vllm, sglang, tensorrt_llm, dynamo.' },
+      },
+      required: ['alternativeLabel'],
+    },
+  },
+  {
+    name: 'manage_master_catalog_sku',
+    description:
+      'Voice CRUD for the Master Catalog: list/search SKUs, create or update a GPU rack or modular server SKU (with dimensions, weight, DLC inlet temp/pressure, server U-height, GPUs/rack, and unit price), update unit price on any SKU, or delete a SKU. For modular/PCIe GPU servers, ask the user for server chassis details and GPUs per rack if missing.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          description:
+            'One of: list, open_studio, upsert_compute_sku, update_price, delete_sku, select_for_deal.',
+        },
+        skuId: { type: 'STRING', description: 'SKU identifier (e.g. CMP-RTX6000-PRO-8X).' },
+        name: { type: 'STRING', description: 'Display name of the rack or server.' },
+        vendor: { type: 'STRING', description: 'Vendor name (e.g. NVIDIA, AMD, OEM).' },
+        unitCategory: { type: 'STRING', description: 'gpu_rack or gpu_server.' },
+        coolingClass: {
+          type: 'STRING',
+          description: 'full_dlc_rack, semi_dlc_coldplate, air_rdhx, air_inrow, or pure_air.',
+        },
+        gpuFormFactor: {
+          type: 'STRING',
+          description: 'nvl72_rackscale, helios_orw_72, nvl8, nvl4, hgx_8, oam_8, or pcie_gen5.',
+        },
+        gpusPerUnit: { type: 'NUMBER', description: 'GPUs per rack or per server.' },
+        vramGbPerGpu: { type: 'NUMBER', description: 'VRAM/GDDR7 memory in GB per single GPU.' },
+        powerKwMax: { type: 'NUMBER', description: 'Peak electrical power in kW per unit.' },
+        dlcSharePct: { type: 'NUMBER', description: 'Liquid cooling heat share % (0 to 95).' },
+        maxCoolantInletTempC: { type: 'NUMBER', description: 'Max DLC coolant inlet temp in °C (e.g. 32, 38, 40, 45).' },
+        maxPressureBar: { type: 'NUMBER', description: 'Max operating water pressure in bar (e.g. 3.5, 4.0).' },
+        chassisU: { type: 'NUMBER', description: 'Server or rack height in U (e.g. 2, 4, 6, 8, 48).' },
+        gpusPerRack: { type: 'NUMBER', description: 'For modular servers, target GPUs packed per rack.' },
+        heightMm: { type: 'NUMBER', description: 'Physical height in mm.' },
+        widthMm: { type: 'NUMBER', description: 'Physical width in mm.' },
+        depthMm: { type: 'NUMBER', description: 'Physical depth in mm.' },
+        weightKg: { type: 'NUMBER', description: 'Populated unit weight in kg.' },
+        unitCostInr: { type: 'NUMBER', description: 'Unit base cost in INR.' },
+        leadTimeWeeks: { type: 'NUMBER', description: 'Factory lead time in weeks.' },
+        confirmWithDefaults: {
+          type: 'BOOLEAN',
+          description: 'Set true only when the user explicitly tells you to fill standard defaults for missing server/rack fields.',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'remember_architectural_rule',
+    description:
+      'Saves an architectural preference, standing house rule, stakeholder constraint, or decision to persistent IndexedDB memory so it is retained across sessions and reloads.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        scope: {
+          type: 'STRING',
+          description: 'global (applies across all deals and future sessions) or deal (applies to active project).',
+        },
+        category: {
+          type: 'STRING',
+          description: 'constraint, decision, vision_thesis, rejection, or stakeholder_note.',
+        },
+        statement: {
+          type: 'STRING',
+          description: 'Concise factual statement to remember permanently.',
+        },
+      },
+      required: ['scope', 'statement'],
     },
   },
 ];
@@ -252,14 +401,21 @@ function createInitialGuwahatiDeal(catalog: MasterCatalog): AnchorProject {
 export default function App() {
   const initialPrefs = useMemo(() => loadSavedUiPreferences(), []);
 
-  const [session, setSession] = useState<ShellAuthSession | null>(null);
+  const [session, setSession] = useState<ShellAuthSession | null>(() => getActiveShellSession());
   const [extConfig, setExtConfig] = useState<ExternalAppConfig | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [catalog, setCatalog] = useState<MasterCatalog>(STARTER_MASTER_CATALOG);
   const catalogRef = useRef<MasterCatalog>(STARTER_MASTER_CATALOG);
   catalogRef.current = catalog;
-  const [catalogSourceLabel, setCatalogSourceLabel] = useState<string>('Starter v2 Catalog');
+  const [catalogHistory, setCatalogHistory] = useState<MasterCatalog[]>([]);
+  const [catalogSourceLabel, setCatalogSourceLabel] = useState<string>('Master Catalog v3');
+  const [catalogModalOpen, setCatalogModalOpen] = useState<boolean>(false);
+  const [compareModalOpen, setCompareModalOpen] = useState<boolean>(false);
+  const [comparePair, setComparePair] = useState<{ leftId?: string; rightId?: string }>({});
+  const [globalMemoryEntries, setGlobalMemoryEntries] = useState<MemoryEntry[]>([]);
+  const [manualRuleDraft, setManualRuleDraft] = useState<string>('');
+  const [manualRuleScope, setManualRuleScope] = useState<'global' | 'deal'>('global');
   const [playbooks, setPlaybooks] = useState<PlaybookFile[]>([]);
 
   // Persisted UI Palette, View Lens & Dock state
@@ -522,14 +678,36 @@ export default function App() {
 
   const refreshMemoryLedger = useCallback(
     async (scopeId: string) => {
-      const items = await memory.listLedger(scopeId, {
-        includeSuperseded: true,
-        visibility: whiteLabel ? 'shared' : 'all',
-      });
-      setMemoryEntries(items);
+      const [dealItems, globalItems] = await Promise.all([
+        memory.listLedger(scopeId, {
+          includeSuperseded: true,
+          visibility: whiteLabel ? 'shared' : 'all',
+        }),
+        memory.listLedger(GLOBAL_ARCHITECT_MEMORY_SCOPE, {
+          includeSuperseded: false,
+          visibility: 'all',
+        }),
+      ]);
+      setMemoryEntries(dealItems);
+      setGlobalMemoryEntries(globalItems);
     },
     [memory, whiteLabel]
   );
+
+  // Restore locally edited/batch-imported Master Catalog v3 from IndexedDB across reloads
+  useEffect(() => {
+    driver
+      .get<MasterCatalog>('catalogs', 'active_master_catalog_v3')
+      .then((rec) => {
+        if (rec?.data) {
+          const merged = upgradeAndMergeCatalog(rec.data);
+          catalogRef.current = merged;
+          setCatalog(merged);
+          setCatalogSourceLabel(`Local Master Catalog (${countTotalCatalogSkus(merged)} SKUs)`);
+        }
+      })
+      .catch(() => {});
+  }, [driver]);
 
   useEffect(() => {
     void refreshMemoryLedger(deal.meta.dealId);
@@ -541,25 +719,13 @@ export default function App() {
       if (extConfig?.drive?.catalogFileId) {
         fetchRestrictedCatalog(session.accessToken, extConfig.drive.catalogFileId)
           .then((remoteCat) => {
-            setCatalog({
-              ...remoteCat,
-              facility: {
-                ...remoteCat.facility,
-                siteBaselines: [
-                  ...remoteCat.facility.siteBaselines,
-                  ...STARTER_MASTER_CATALOG.facility.siteBaselines.filter(
-                    (sb) =>
-                      !remoteCat.facility.siteBaselines.some(
-                        (r) => r.city.toLowerCase() === sb.city.toLowerCase()
-                      )
-                  ),
-                ],
-              },
-            });
-            setCatalogSourceLabel(`Drive Catalog ${remoteCat.meta.catalogVersion}`);
+            const merged = upgradeAndMergeCatalog(remoteCat);
+            catalogRef.current = merged;
+            setCatalog(merged);
+            setCatalogSourceLabel(`Drive Master Catalog (${countTotalCatalogSkus(merged)} SKUs)`);
           })
           .catch(() => {
-            setCatalogSourceLabel('Starter v2 Catalog');
+            setCatalogSourceLabel(`Master Catalog v3 (${countTotalCatalogSkus(catalogRef.current)} SKUs)`);
           });
       }
       if (extConfig?.drive?.playbooksFolderId) {
@@ -576,6 +742,62 @@ export default function App() {
   /**
    * Live-ref safe deal mutation — works reliably from both UI controls and asynchronous voice agent tool calls!
    */
+  function commitCatalogUpdate(nextCatalog: MasterCatalog, statusNote: string): void {
+    setCatalogHistory((prev) => [catalogRef.current, ...prev].slice(0, 8));
+    catalogRef.current = nextCatalog;
+    setCatalog(nextCatalog);
+    setCatalogSourceLabel(`${nextCatalog.meta.catalogVersion} (${countTotalCatalogSkus(nextCatalog)} SKUs)`);
+    void driver.upsert<MasterCatalog>('catalogs', 'active_master_catalog_v3', nextCatalog).catch(() => {});
+
+    // Recalculate all active workbook canvases against updated Master Catalog so screen numbers refresh immediately!
+    const allBranches = graph.listCanvases();
+    for (let i = 0; i < allBranches.length; i++) {
+      const b = allBranches[i];
+      graph.lockAndPropagate(
+        'compute',
+        (payload: AnchorProject) => runFullDealPipeline(normalizeDeal(payload), nextCatalog),
+        b.canvasId
+      );
+    }
+    const refreshed = graph.listCanvases();
+    setCanvases(refreshed);
+    persistWorkbook(refreshed, activeCanvasIdRef.current, annotationsRef.current);
+    if (statusNote) {
+      setDriveStatus(statusNote);
+    }
+  }
+
+  function handleUndoCatalog(): void {
+    if (catalogHistory.length === 0) return;
+    const prevCat = catalogHistory[0];
+    setCatalogHistory((h) => h.slice(1));
+    catalogRef.current = prevCat;
+    setCatalog(prevCat);
+    void driver.upsert<MasterCatalog>('catalogs', 'active_master_catalog_v3', prevCat).catch(() => {});
+    const allBranches = graph.listCanvases();
+    for (let i = 0; i < allBranches.length; i++) {
+      graph.lockAndPropagate(
+        'compute',
+        (payload: AnchorProject) => runFullDealPipeline(normalizeDeal(payload), prevCat),
+        allBranches[i].canvasId
+      );
+    }
+    const refreshed = graph.listCanvases();
+    setCanvases(refreshed);
+    persistWorkbook(refreshed, activeCanvasIdRef.current, annotationsRef.current);
+  }
+
+  async function handleSyncCatalogToDrive(): Promise<void> {
+    if (!session || session.provider !== 'google' || !extConfig?.drive?.catalogFileId) {
+      throw new Error('Sign in with Google OAuth (with catalogFileId configured) to sync Master Catalog to Drive.');
+    }
+    await saveRestrictedCatalogToDrive(
+      session.accessToken,
+      extConfig.drive.catalogFileId,
+      catalogRef.current
+    );
+  }
+
   function commitDealMutation(
     changedPillar: PillarId,
     mutator: (draft: AnchorProject) => AnchorProject,
@@ -705,11 +927,353 @@ export default function App() {
     (toolName: string, args: Record<string, unknown>) => Promise<string>
   >(async () => 'Ready');
 
+  function applyDealArgsToDraft(draft: AnchorProject, args: Record<string, unknown>): AnchorProject {
+    if (typeof args.clientName === 'string' && args.clientName.trim()) {
+      draft.meta.clientName = args.clientName.trim();
+    }
+    if (typeof args.siteCity === 'string' && args.siteCity.trim()) {
+      draft.brief.siteCity = args.siteCity.trim();
+    }
+    if (typeof args.selectedComputeSkuId === 'string' && args.selectedComputeSkuId.trim()) {
+      const skuUpper = args.selectedComputeSkuId.trim().toUpperCase();
+      const matched = catalogRef.current.compute.find((c) => c.skuId.toUpperCase() === skuUpper);
+      if (matched) {
+        draft.brief.selectedComputeSkuId = matched.skuId;
+        draft.brief.computeFormFactor =
+          matched.category === 'gpu_rack' || matched.coolingProfile.dlcSharePct > 0
+            ? 'dlc_rack'
+            : 'air_server';
+        if (matched.serverPacking && typeof args.gpusPerRack !== 'number') {
+          draft.brief.gpusPerRackOverride = matched.serverPacking.defaultGpusPerRack;
+        }
+      }
+    }
+    if (typeof args.gpusPerRack === 'number' && args.gpusPerRack >= 4) {
+      draft.brief.gpusPerRackOverride = Math.round(args.gpusPerRack);
+    }
+    if (typeof args.selectedContainerSkuId === 'string' && args.selectedContainerSkuId.trim()) {
+      draft.brief.selectedContainerSkuId = args.selectedContainerSkuId.trim().toUpperCase();
+      draft.brief.activePillars.mdc = true;
+    }
+    if (typeof args.targetGpus === 'number' && args.targetGpus >= 4) {
+      draft.brief.useCase.overrideGpuCount = Math.round(args.targetGpus);
+    }
+    if (
+      args.formFactor === 'dlc_rack' ||
+      args.formFactor === 'air_server' ||
+      args.formFactor === 'auto'
+    ) {
+      draft.brief.computeFormFactor = args.formFactor;
+      if (!args.selectedComputeSkuId) {
+        draft.brief.selectedComputeSkuId = null;
+      }
+    }
+    if (
+      args.coolingStrategy === 'auto' ||
+      args.coolingStrategy === 'pure_air' ||
+      args.coolingStrategy === 'in_row' ||
+      args.coolingStrategy === 'rdhx' ||
+      args.coolingStrategy === 'adiabatic_only' ||
+      args.coolingStrategy === 'adiabatic_trim_chiller' ||
+      args.coolingStrategy === 'full_mechanical_chiller'
+    ) {
+      draft.brief.coolingStrategy = args.coolingStrategy as CoolingStrategyChoice;
+    }
+    if (typeof args.mdcEnabled === 'boolean') {
+      draft.brief.activePillars.mdc = args.mdcEnabled;
+    }
+    if (args.redundancyTier === 'N' || args.redundancyTier === 'N+1' || args.redundancyTier === '2N') {
+      draft.brief.redundancyTier = args.redundancyTier;
+    }
+    if (typeof args.amcYears === 'number' && (args.amcYears === 3 || args.amcYears === 5)) {
+      draft.brief.amcYears = args.amcYears;
+    }
+    if (
+      args.archetype === 'public_psu_ministry' ||
+      args.archetype === 'commercial_ai_factory' ||
+      args.archetype === 'private_enterprise'
+    ) {
+      const arch = args.archetype;
+      draft.brief.archetype = arch;
+      draft.commercial.marginPct = catalogRef.current.archetypes[arch].defaultMarginPct;
+      draft.commercial.contingencyPct = catalogRef.current.archetypes[arch].defaultContingencyPct;
+      draft.commercial.paymentMilestones =
+        catalogRef.current.archetypes[arch].defaultPaymentMilestones;
+    }
+    if (
+      args.workloadProfile === 'sovereign_rag' ||
+      args.workloadProfile === 'agentic_long_context' ||
+      args.workloadProfile === 'commercial_maas' ||
+      args.workloadProfile === 'multi_node_training' ||
+      args.workloadProfile === 'hybrid_train_infer'
+    ) {
+      draft.brief.useCase.workloadProfile = args.workloadProfile;
+    }
+    if (typeof args.modelParamsB === 'number' && args.modelParamsB >= 7) {
+      draft.brief.useCase.modelParamsB = Math.round(args.modelParamsB);
+      if (typeof args.targetGpus !== 'number') draft.brief.useCase.overrideGpuCount = null;
+    }
+    if (typeof args.concurrentUsers === 'number' && args.concurrentUsers >= 5) {
+      draft.brief.useCase.concurrentUsers = Math.round(args.concurrentUsers);
+      if (typeof args.targetGpus !== 'number') draft.brief.useCase.overrideGpuCount = null;
+    }
+    if (typeof args.avgContextTokens === 'number' && args.avgContextTokens >= 1024) {
+      draft.brief.useCase.avgContextTokens = Math.round(args.avgContextTokens);
+      if (typeof args.targetGpus !== 'number') draft.brief.useCase.overrideGpuCount = null;
+    }
+    if (typeof args.datasetTb === 'number' && args.datasetTb >= 5) {
+      draft.brief.useCase.datasetTb = Math.round(args.datasetTb);
+    }
+    if (
+      args.networkTopology === 'roce_2rail_oversub' ||
+      args.networkTopology === 'roce_4rail_balanced' ||
+      args.networkTopology === 'ib_8rail_fat_tree' ||
+      args.networkTopology === 'rail_only' ||
+      args.networkTopology === 'dragonfly'
+    ) {
+      draft.sizing.networkTopologyChoice = args.networkTopology;
+    }
+    if (
+      args.servingEngine === 'vllm' ||
+      args.servingEngine === 'sglang' ||
+      args.servingEngine === 'tensorrt_llm' ||
+      args.servingEngine === 'dynamo'
+    ) {
+      draft.sizing.optimizationProfile.servingEngine = args.servingEngine;
+    }
+    if (args.quantization === 'fp16' || args.quantization === 'fp8' || args.quantization === 'fp4') {
+      draft.sizing.optimizationProfile.quantization = args.quantization;
+    }
+    if (typeof args.applyDownsize === 'boolean') {
+      draft.sizing.optimizationProfile.downsizeApplied = args.applyDownsize;
+    }
+    return draft;
+  }
+
   voiceToolExecRef.current = async (toolName: string, args: Record<string, unknown>) => {
+    // TOOL 1: Durable Two-Tier Memory (Global House Rules + Deal Decisions)
+    if (toolName === 'remember_architectural_rule') {
+      const statement = String(args.statement || '').trim();
+      if (!statement) return 'No rule statement provided.';
+      const isGlobal = String(args.scope || '').toLowerCase() === 'global';
+      const targetScope = isGlobal ? GLOBAL_ARCHITECT_MEMORY_SCOPE : deal.meta.dealId;
+      const catRaw = String(args.category || 'decision').toLowerCase();
+      const category =
+        catRaw === 'constraint' ||
+        catRaw === 'decision' ||
+        catRaw === 'vision_thesis' ||
+        catRaw === 'rejection'
+          ? catRaw
+          : 'stakeholder_note';
+      await memory.proposeEntries(targetScope, [
+        {
+          category,
+          topicKey: `rule_${Date.now()}`,
+          statement,
+          visibility: 'shared',
+        },
+      ]);
+      await refreshMemoryLedger(deal.meta.dealId);
+      return `Saved permanently to ${isGlobal ? 'Global Standing Rules (across all deals & sessions)' : 'Active Deal Memory'}: "${statement}".`;
+    }
+
+    // TOOL 2: Dedicated Build Alternative & Open Side-by-Side Comparison Screen!
+    if (toolName === 'create_alternative_and_compare') {
+      const refCanvasId = activeCanvasIdRef.current;
+      const label = String(args.alternativeLabel || '').trim() || `Alt ${graph.listCanvases().length}`;
+      const newCanvasId = handleBranchCanvas(label);
+      const updated = commitDealMutation(
+        'brief',
+        (draft) => applyDealArgsToDraft(draft, args),
+        true,
+        newCanvasId
+      );
+      setComparePair({ leftId: refCanvasId, rightId: newCanvasId });
+      setCompareModalOpen(true);
+      return `Created alternative "${label}" (${updated.sizing.computeSummary?.totalGpus} GPUs on ${updated.sizing.computeSummary?.skuIdUsed}, ${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT, PUE ${updated.sizing.mdcSummary?.estimatedPue}) and opened the Side-by-Side Comparison dialog on screen against the reference configuration.`;
+    }
+
+    // TOOL 3: Voice Master Catalog CRUD (With Server & GPUs/Rack Slot-Filling Elicitation!)
+    if (toolName === 'manage_master_catalog_sku') {
+      const action = String(args.action || 'list').toLowerCase();
+      if (action === 'open_studio') {
+        setCatalogModalOpen(true);
+        return `Opened Master Catalog Studio (${countTotalCatalogSkus(catalogRef.current)} SKUs).`;
+      }
+      if (action === 'list') {
+        return summarizeMasterCatalogForAgent(
+          catalogRef.current,
+          financialGate.unlocked && financialGate.audienceMode === 'internal_deal_desk'
+        );
+      }
+      if (action === 'select_for_deal' && typeof args.skuId === 'string') {
+        const updated = commitDealMutation('compute', (d) =>
+          applyDealArgsToDraft(d, {
+            selectedComputeSkuId: args.skuId,
+            gpusPerRack: args.gpusPerRack,
+          })
+        );
+        return `Selected ${updated.sizing.computeSummary?.skuIdUsed} (${updated.sizing.computeSummary?.totalGpus} GPUs, ${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT) on the active deal screen.`;
+      }
+      if (action === 'delete_sku' && typeof args.skuId === 'string') {
+        const res = deleteSkuFromCatalog(catalogRef.current, args.skuId);
+        if (!res.removed) return `SKU ${args.skuId} was not found in Master Catalog.`;
+        commitCatalogUpdate(res.nextCatalog, `Removed ${args.skuId} via voice command.`);
+        return `Deleted ${args.skuId} from Master Catalog.`;
+      }
+      if (
+        action === 'update_price' &&
+        typeof args.skuId === 'string' &&
+        typeof args.unitCostInr === 'number'
+      ) {
+        const res = updateAnySkuUnitPriceInCatalog(
+          catalogRef.current,
+          args.skuId,
+          args.unitCostInr
+        );
+        if (!res.updatedName) return `SKU ${args.skuId} not found in Master Catalog.`;
+        commitCatalogUpdate(
+          res.nextCatalog,
+          `Updated unit price for ${args.skuId} (${res.updatedName}).`
+        );
+        return `Updated ${args.skuId} (${res.updatedName}) unit base cost to INR ${Math.round(args.unitCostInr).toLocaleString('en-IN')} and refreshed deal math.`;
+      }
+      if (action === 'upsert_compute_sku') {
+        const unitCat: 'gpu_rack' | 'gpu_server' =
+          args.unitCategory === 'gpu_rack' ? 'gpu_rack' : 'gpu_server';
+        const confirmDefaults = args.confirmWithDefaults === true;
+
+        // Guided elicitation for modular/PCIe GPU servers when server details or GPUs/rack are missing!
+        if (
+          unitCat === 'gpu_server' &&
+          !confirmDefaults &&
+          (typeof args.gpusPerUnit !== 'number' ||
+            typeof args.chassisU !== 'number' ||
+            typeof args.gpusPerRack !== 'number')
+        ) {
+          setCatalogModalOpen(true);
+          const missing: string[] = [];
+          if (typeof args.chassisU !== 'number') missing.push('server U-height (e.g. 2U, 4U, 8U)');
+          if (typeof args.gpusPerUnit !== 'number') missing.push('GPUs per server (e.g. 4 or 8)');
+          if (typeof args.gpusPerRack !== 'number') missing.push('target GPUs per rack (e.g. 16, 32, or 48)');
+          if (typeof args.weightKg !== 'number') missing.push('server weight in kg');
+          return `NEED_DETAILS: Opened Master Catalog Studio on screen. Ask the user concisely to confirm ${missing.join(', ')} (and unit price if not yet given) before saving this server SKU, or ask if they want standard defaults applied.`;
+        }
+
+        const cleanId =
+          (typeof args.skuId === 'string' && args.skuId.trim().toUpperCase()) ||
+          `CMP-CUSTOM-${Date.now().toString().slice(-4)}`;
+        const cleanName =
+          (typeof args.name === 'string' && args.name.trim()) || `Custom ${cleanId}`;
+        const cls: ComputeCoolingClass =
+          (args.coolingClass as ComputeCoolingClass) ||
+          (unitCat === 'gpu_rack' ? 'full_dlc_rack' : 'air_inrow');
+        const dlcPct =
+          typeof args.dlcSharePct === 'number'
+            ? args.dlcSharePct
+            : cls === 'full_dlc_rack'
+              ? 88
+              : cls === 'semi_dlc_coldplate'
+                ? 75
+                : 0;
+        const gpusUnit = Math.max(
+          1,
+          Number(args.gpusPerUnit) || (unitCat === 'gpu_rack' ? 72 : 8)
+        );
+        const vramPerGpu = Math.max(16, Number(args.vramGbPerGpu) || 96);
+        const uH = Math.max(1, Number(args.chassisU) || (unitCat === 'gpu_rack' ? 48 : 4));
+        const gpusRack =
+          unitCat === 'gpu_rack'
+            ? gpusUnit
+            : Math.max(gpusUnit, Number(args.gpusPerRack) || 32);
+        const srvPerRack = unitCat === 'gpu_rack' ? 1 : Math.max(1, Math.floor(gpusRack / gpusUnit));
+        const inletC = Number(args.maxCoolantInletTempC) || 40;
+        const maxP = Number(args.maxPressureBar) || 3.5;
+
+        const newSku: ComputeCatalogSku = {
+          skuId: cleanId,
+          name: cleanName,
+          category: unitCat,
+          vendor: typeof args.vendor === 'string' ? args.vendor : 'OEM',
+          coolingClass: cls,
+          gpuFormFactor:
+            (args.gpuFormFactor as GpuFormFactorType) ||
+            (unitCat === 'gpu_rack' ? 'nvl72_rackscale' : 'pcie_gen5'),
+          gpuModel: cleanName,
+          gpusPerUnit: gpusUnit,
+          vramGbPerUnit: gpusUnit * vramPerGpu,
+          nicsPerUnit: gpusUnit,
+          powerKwMax: Math.max(1, Number(args.powerKwMax) || (unitCat === 'gpu_rack' ? 140 : 6.0)),
+          coolingProfile: {
+            dlcSharePct: dlcPct,
+            airSharePct: 100 - dlcPct,
+            coolantSupplyTempC: dlcPct > 0 ? inletC : null,
+            coolantReturnTempC: dlcPct > 0 ? inletC + 10 : null,
+            maxInletTempC: 35,
+          },
+          ...(dlcPct > 0
+            ? {
+                hydronics: {
+                  maxCoolantInletTempC: inletC,
+                  designDeltaTC: 10,
+                  flowRateLpmPerKw: 1.35,
+                  maxPressureBar: maxP,
+                  pressureDropBar: 0.65,
+                },
+              }
+            : {}),
+          ...(unitCat === 'gpu_server'
+            ? {
+                serverPacking: {
+                  chassisU: uH,
+                  gpusPerServer: gpusUnit,
+                  hostCpuSpec: '2x Enterprise Host CPUs',
+                  systemRamGb: 1024,
+                  localNvmeTb: 15.36,
+                  defaultGpusPerRack: srvPerRack * gpusUnit,
+                  maxGpusPerRack: Math.max(srvPerRack * gpusUnit, gpusUnit * 8),
+                  recommendedAirCooling: cls === 'air_rdhx' ? 'rdhx' : cls === 'pure_air' ? 'pure_air' : 'in_row',
+                },
+              }
+            : {}),
+          physical: {
+            racksOccupied: unitCat === 'gpu_rack' ? 1.0 : Number((1 / srvPerRack).toFixed(3)),
+            uHeight: uH,
+            footprintSqm: 1.2,
+            weightKg: Math.max(15, Number(args.weightKg) || (unitCat === 'gpu_rack' ? 1550 : 82)),
+            dimensionsMm: {
+              heightMm: Number(args.heightMm) || (unitCat === 'gpu_rack' ? 2250 : uH * 44),
+              widthMm: Number(args.widthMm) || (unitCat === 'gpu_rack' ? 600 : 448),
+              depthMm: Number(args.depthMm) || (unitCat === 'gpu_rack' ? 1200 : 850),
+            },
+          },
+          unitCost: Math.max(100000, Number(args.unitCostInr) || 15000000),
+          leadTimeWeeks: Math.max(1, Number(args.leadTimeWeeks) || 8),
+          amcAnnualPct: 7.5,
+        };
+
+        const nextCat = JSON.parse(JSON.stringify(catalogRef.current)) as MasterCatalog;
+        const idx = nextCat.compute.findIndex((x) => x.skuId.toUpperCase() === cleanId);
+        if (idx >= 0) nextCat.compute[idx] = newSku;
+        else nextCat.compute.unshift(newSku);
+        nextCat.meta.catalogVersion = '2026-Q4-v3-VoiceCRUD';
+        commitCatalogUpdate(nextCat, `Saved SKU ${cleanId} (${cleanName}) to Master Catalog.`);
+        return `Saved ${cleanId} (${cleanName}, ${gpusUnit} GPUs/unit, ${newSku.powerKwMax} kW, ${newSku.physical.weightKg} kg${unitCat === 'gpu_server' ? `, ${srvPerRack * gpusUnit} GPUs/rack` : ''}) to Master Catalog.`;
+      }
+      return 'Catalog action completed.';
+    }
+
+    // TOOL 4: update_anchor_deal (Full 20+ Parameter Screen Mutation & Modal Navigation)
     if (toolName !== 'update_anchor_deal') {
       return `Executed ${toolName}.`;
     }
 
+    if (args.openCatalogModal === true) {
+      setCatalogModalOpen(true);
+    }
+    if (args.openSideBySideModal === true) {
+      setCompareModalOpen(true);
+    }
     if (args.openDeepDiveModal === true) {
       setDeepDiveModalOpen(true);
       if (typeof args.deepDiveFocusTab === 'number') {
@@ -721,88 +1285,45 @@ export default function App() {
 
     let targetCanvasId = activeCanvasIdRef.current;
     if (typeof args.branchOptionName === 'string' && args.branchOptionName.trim()) {
+      const refId = activeCanvasIdRef.current;
       targetCanvasId = handleBranchCanvas(args.branchOptionName.trim());
+      setComparePair({ leftId: refId, rightId: targetCanvasId });
+      setCompareModalOpen(true);
     }
 
-    const hasDealFieldChanges = Boolean(
-      args.clientName ||
-        args.siteCity ||
-        args.targetGpus ||
-        args.formFactor ||
-        args.archetype ||
-        args.workloadProfile ||
-        args.networkTopology ||
-        args.quantization ||
-        typeof args.applyDownsize === 'boolean'
-    );
+    const dealFieldKeys = [
+      'clientName',
+      'siteCity',
+      'selectedComputeSkuId',
+      'targetGpus',
+      'gpusPerRack',
+      'selectedContainerSkuId',
+      'formFactor',
+      'coolingStrategy',
+      'mdcEnabled',
+      'redundancyTier',
+      'amcYears',
+      'archetype',
+      'workloadProfile',
+      'modelParamsB',
+      'concurrentUsers',
+      'avgContextTokens',
+      'datasetTb',
+      'networkTopology',
+      'servingEngine',
+      'quantization',
+      'applyDownsize',
+    ];
+    const hasDealFieldChanges = dealFieldKeys.some((k) => args[k] !== undefined);
 
     const updated = hasDealFieldChanges
       ? commitDealMutation(
           'brief',
-          (draft) => {
-            if (typeof args.clientName === 'string' && args.clientName.trim()) {
-              draft.meta.clientName = args.clientName.trim();
-            }
-            if (typeof args.siteCity === 'string' && args.siteCity.trim()) {
-              draft.brief.siteCity = args.siteCity.trim();
-            }
-            if (typeof args.targetGpus === 'number' && args.targetGpus >= 8) {
-              draft.brief.useCase.overrideGpuCount = Math.round(args.targetGpus);
-            }
-            if (
-              args.formFactor === 'dlc_rack' ||
-              args.formFactor === 'air_server' ||
-              args.formFactor === 'auto'
-            ) {
-              draft.brief.computeFormFactor = args.formFactor;
-            }
-            if (
-              args.archetype === 'public_psu_ministry' ||
-              args.archetype === 'commercial_ai_factory' ||
-              args.archetype === 'private_enterprise'
-            ) {
-              const arch = args.archetype;
-              draft.brief.archetype = arch;
-              draft.commercial.marginPct = catalogRef.current.archetypes[arch].defaultMarginPct;
-              draft.commercial.contingencyPct =
-                catalogRef.current.archetypes[arch].defaultContingencyPct;
-              draft.commercial.paymentMilestones =
-                catalogRef.current.archetypes[arch].defaultPaymentMilestones;
-            }
-            if (
-              args.workloadProfile === 'sovereign_rag' ||
-              args.workloadProfile === 'agentic_long_context' ||
-              args.workloadProfile === 'commercial_maas' ||
-              args.workloadProfile === 'multi_node_training' ||
-              args.workloadProfile === 'hybrid_train_infer'
-            ) {
-              draft.brief.useCase.workloadProfile = args.workloadProfile;
-            }
-            if (
-              args.networkTopology === 'roce_2rail_oversub' ||
-              args.networkTopology === 'roce_4rail_balanced' ||
-              args.networkTopology === 'ib_8rail_fat_tree' ||
-              args.networkTopology === 'rail_only' ||
-              args.networkTopology === 'dragonfly'
-            ) {
-              draft.sizing.networkTopologyChoice = args.networkTopology;
-            }
-            if (
-              args.quantization === 'fp16' ||
-              args.quantization === 'fp8' ||
-              args.quantization === 'fp4'
-            ) {
-              draft.sizing.optimizationProfile.quantization = args.quantization;
-            }
-            if (typeof args.applyDownsize === 'boolean') {
-              draft.sizing.optimizationProfile.downsizeApplied = args.applyDownsize;
-            }
-            return draft;
-          },
+          (draft) => applyDealArgsToDraft(draft, args),
           true,
           targetCanvasId
         )
-      : graph.listCanvases().find((c) => c.canvasId === targetCanvasId)?.payload || deal;
+      : commitDealMutation('brief', (draft) => draft, false, targetCanvasId);
 
     const priceClause = financialGate.unlocked
       ? `, customer turnkey investment ${formatMoneyInCurrency(
@@ -814,14 +1335,175 @@ export default function App() {
 
     return `Saved & updated on screen: ${updated.meta.clientName} in ${updated.brief.siteCity}, ${
       updated.sizing.computeSummary?.totalGpus ?? 0
-    } GPUs (${updated.sizing.computeSummary?.formFactorUsed}), ${
-      updated.sizing.facilityEnvelope.totalItLoadKw
-    } kW IT load across ${updated.sizing.facilityEnvelope.totalRacks} racks at PUE ${
-      updated.sizing.mdcSummary?.estimatedPue ?? 1.25
-    }, ${updated.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s${priceClause}.`;
+    } GPUs on ${updated.sizing.computeSummary?.skuIdUsed} (${
+      updated.sizing.computeSummary?.gpusPerRackUsed ?? 72
+    } GPUs/rack), ${updated.sizing.facilityEnvelope.totalItLoadKw} kW IT load across ${
+      updated.sizing.facilityEnvelope.totalRacks
+    } racks at PUE ${updated.sizing.mdcSummary?.estimatedPue ?? 1.25}, ${updated.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s${priceClause}.`;
+  };
+
+  /**
+   * Natural-Language SKU & Parameter Matcher:
+   * Used both by typed chat turns AND as a Post-Turn Screen-Sync Verifier when the voice model
+   * verbally confirms a configuration or alternative without emitting a toolCall!
+   */
+  function matchCatalogSkuFromText(low: string): string | null {
+    if (low.indexOf('helios') >= 0 || low.indexOf('mi455') >= 0) return 'CMP-AMD-HELIOS-72';
+    if (low.indexOf('265') >= 0 && (low.indexOf('kw') >= 0 || low.indexOf('dlc') >= 0 || low.indexOf('warm') >= 0)) {
+      return 'CMP-DLC-265KW-WARM';
+    }
+    if (low.indexOf('nvl72') >= 0 || low.indexOf('gb200') >= 0 || low.indexOf('gb300') >= 0) {
+      return 'CMP-NVL72-DLC';
+    }
+    if (low.indexOf('rtx') >= 0 || low.indexOf('6000') >= 0) {
+      return low.indexOf('pure air') >= 0 || low.indexOf('max-q') >= 0 || low.indexOf('4x') >= 0
+        ? 'CMP-RTX6000-BW-4X-AIR'
+        : 'CMP-RTX6000-BW-8X';
+    }
+    if (low.indexOf('mi355') >= 0) return 'CMP-AMD-MI355X-SEMI';
+    if (low.indexOf('nvl8') >= 0) return 'CMP-COOLIT-NVL8-SEMI';
+    if (low.indexOf('nvl4') >= 0) return 'CMP-NVL4-AIR-4U';
+    if (low.indexOf('coolit') >= 0 || low.indexOf('semi dlc') >= 0 || low.indexOf('semi-dlc') >= 0) {
+      return 'CMP-COOLIT-B200-SEMI';
+    }
+    for (let i = 0; i < catalogRef.current.compute.length; i++) {
+      const id = catalogRef.current.compute[i].skuId;
+      if (low.indexOf(id.toLowerCase()) >= 0) return id;
+    }
+    return null;
+  }
+
+  const spokenSyncRef = useRef<
+    (params: { userText: string; agentText: string; hadToolCall: boolean }) => void
+  >(() => {});
+
+  spokenSyncRef.current = ({ userText, hadToolCall }) => {
+    const cleanUser = (userText || '').trim();
+    if (!cleanUser) return;
+    const low = cleanUser.toLowerCase();
+
+    // 1. Persist spoken turns & explicit reminders into IndexedDB Memory!
+    const isGlobalRule =
+      low.indexOf('across all deals') >= 0 ||
+      low.indexOf('across sessions') >= 0 ||
+      low.indexOf('house rule') >= 0 ||
+      (low.indexOf('remember') >= 0 && low.indexOf('always') >= 0);
+
+    if (cleanUser.length >= 10) {
+      const targetScope = isGlobalRule ? GLOBAL_ARCHITECT_MEMORY_SCOPE : deal.meta.dealId;
+      const cat =
+        low.indexOf('remember') >= 0 || low.indexOf('prefer') >= 0 || low.indexOf('must') >= 0
+          ? 'constraint'
+          : 'stakeholder_note';
+      void memory
+        .proposeEntries(targetScope, [
+          {
+            category: cat,
+            topicKey: `voice_${Date.now()}`,
+            statement: cleanUser,
+            visibility: 'shared',
+          },
+        ])
+        .then(() => refreshMemoryLedger(deal.meta.dealId))
+        .catch(() => {});
+    }
+
+    // 2. Post-Turn Screen-Sync Guard: if voice model forgot to fire toolCall, sync UI deterministically!
+    if (hadToolCall) return;
+
+    const wantsSideBySide =
+      low.indexOf('side by side') >= 0 ||
+      low.indexOf('side-by-side') >= 0 ||
+      (low.indexOf('alternative') >= 0 &&
+        (low.indexOf('build') >= 0 || low.indexOf('create') >= 0 || low.indexOf('compare') >= 0 || low.indexOf('show') >= 0));
+
+    const matchedSku = matchCatalogSkuFromText(low);
+    const gpuMatch = cleanUser.match(/(\d+)\s*gpu/i);
+    const gpusPerRackMatch = cleanUser.match(/(\d+)\s*gpus?\s*per\s*rack/i);
+    const cities = catalogRef.current.facility.siteBaselines.map((s) => s.city);
+    const matchedCity = cities.find((c) => low.indexOf(c.toLowerCase()) >= 0) || '';
+    const wantsRefresh = low.indexOf('refresh') >= 0 && low.indexOf('screen') >= 0;
+
+    if (wantsSideBySide) {
+      const refId = activeCanvasIdRef.current;
+      const altLabel = matchedSku
+        ? `${matchedSku.replace('CMP-', '')} Alt`
+        : matchedCity
+          ? `${matchedCity} Alt`
+          : gpuMatch
+            ? `${gpuMatch[1]}G Alt`
+            : `Alternative ${graph.listCanvases().length}`;
+      const newId = handleBranchCanvas(altLabel);
+      commitDealMutation(
+        'brief',
+        (d) =>
+          applyDealArgsToDraft(d, {
+            siteCity: matchedCity || undefined,
+            selectedComputeSkuId: matchedSku || undefined,
+            targetGpus: gpuMatch ? Number(gpuMatch[1]) : undefined,
+            gpusPerRack: gpusPerRackMatch ? Number(gpusPerRackMatch[1]) : undefined,
+            formFactor:
+              low.indexOf('air') >= 0 && !matchedSku
+                ? 'air_server'
+                : low.indexOf('dlc') >= 0 && !matchedSku
+                  ? 'dlc_rack'
+                  : undefined,
+          }),
+        true,
+        newId
+      );
+      setComparePair({ leftId: refId, rightId: newId });
+      setCompareModalOpen(true);
+      return;
+    }
+
+    if (matchedSku || gpuMatch || gpusPerRackMatch || matchedCity || wantsRefresh) {
+      commitDealMutation('brief', (d) =>
+        applyDealArgsToDraft(d, {
+          siteCity: matchedCity || undefined,
+          selectedComputeSkuId: matchedSku || undefined,
+          targetGpus: gpuMatch ? Number(gpuMatch[1]) : undefined,
+          gpusPerRack: gpusPerRackMatch ? Number(gpusPerRackMatch[1]) : undefined,
+        })
+      );
+    }
+
+    if (low.indexOf('master catalog') >= 0 || low.indexOf('open catalog') >= 0) {
+      setCatalogModalOpen(true);
+    } else if (low.indexOf('compare') >= 0 && graph.listCanvases().length > 1) {
+      setCompareModalOpen(true);
+    }
   };
 
   const handleTurnRef = useRef<(text: string) => Promise<string>>(async () => '');
+
+  const combinedMemorySummary = useMemo(() => {
+    const gRules = globalMemoryEntries
+      .filter((m) => m.status === 'active')
+      .slice(0, 10)
+      .map((m) => `[GLOBAL RULE] ${m.statement}`);
+    const dRules = memoryEntries
+      .filter((m) => m.status === 'active')
+      .slice(0, 12)
+      .map((m) => `[DEAL ${m.category.toUpperCase()}] ${m.statement}`);
+    return [...gRules, ...dRules].join(' ; ');
+  }, [globalMemoryEntries, memoryEntries]);
+
+  const playbookDigest = useMemo(() => {
+    if (playbooks.length === 0) return '';
+    return playbooks
+      .slice(0, 5)
+      .map((pb) => {
+        const cleanLines = (pb.content || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('#') || l.startsWith('-') || l.startsWith('*'))
+          .slice(0, 5)
+          .join(' ');
+        return `${pb.name}: ${cleanLines.slice(0, 260)}`;
+      })
+      .join(' | ');
+  }, [playbooks]);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -834,6 +1516,9 @@ export default function App() {
       displayCurrency: financialGate.currency,
     });
 
+    const showCostsToAgent =
+      financialGate.unlocked && financialGate.audienceMode === 'internal_deal_desk';
+
     const priceContext = financialGate.unlocked
       ? `Turnkey investment: ${formatMoneyInCurrency(
           deal.commercial.totalCustomerPriceInclTax,
@@ -842,20 +1527,27 @@ export default function App() {
         )} incl. tax.`
       : 'Financials: LOCKED (do not quote prices, costs, or margins).';
 
-    const playbookNote =
-      playbooks.length > 0
-        ? `Loaded Engineering Playbooks: ${playbooks.map((p) => p.name).join(', ')}.`
-        : '';
+    const catalogGroundTruth = summarizeMasterCatalogForAgent(catalog, showCostsToAgent);
 
-    const dealContext = `Active Deal: ${deal.meta.clientName} (${deal.meta.dealName}) in ${deal.brief.siteCity} (${deal.sizing.mdcSummary?.seismicZone ?? ''}) on option "${activeBranch.label}". Sizing: ${deal.sizing.computeSummary?.totalGpus ?? 0} GPUs (${deal.sizing.computeSummary?.formFactorUsed}), ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, ${deal.sizing.facilityEnvelope.totalRacks} racks, PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.25}, ${deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s. ${priceContext} ${playbookNote}`;
+    const dealContext = [
+      `Active Deal: ${deal.meta.clientName} (${deal.meta.dealName}) in ${deal.brief.siteCity} (${deal.sizing.mdcSummary?.seismicZone ?? ''}) on option "${activeBranch.label}" (${canvases.length} option tabs in workbook).`,
+      `Current Screen Sizing: ${deal.sizing.computeSummary?.totalGpus ?? 0} GPUs using SKU ${deal.sizing.computeSummary?.skuIdUsed} (${deal.sizing.computeSummary?.gpusPerRackUsed ?? 72} GPUs/rack), ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load (${deal.sizing.facilityEnvelope.dlcHeatKw} kW DLC / ${deal.sizing.facilityEnvelope.airHeatKw} kW Air), ${deal.sizing.facilityEnvelope.totalRacks} racks (peak ${deal.sizing.facilityEnvelope.maxSingleRackWeightKg} kg/rack), PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.25}, ${deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s.`,
+      priceContext,
+      catalogGroundTruth,
+      playbookDigest ? `ENGINEERING PLAYBOOK RULES: ${playbookDigest}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
 
     liveVoice.setHandlers({
       toolHandler: (name, args) => voiceToolExecRef.current(name, args),
       fallbackHandler: (spoken) => handleTurnRef.current(spoken),
+      spokenTurnCompletedHandler: (info) => spokenSyncRef.current(info),
       transcriptNormalizer: (raw, spk) =>
         vault.normalizeTranscriptTurnToEnglish(raw, spk),
       toolDeclarations: ANCHOR_LIVE_TOOLS,
       systemContext: dealContext,
+      persistentMemory: combinedMemorySummary,
       localeConfig: {
         bcp47LanguageCode: resolvedAdvisor.effectiveBcp47,
         voiceEngine: advisorCfg.voiceEngine,
@@ -869,6 +1561,8 @@ export default function App() {
     liveVoice,
     vault,
     deal,
+    canvases.length,
+    catalog,
     activeBranch.label,
     advisorCfg,
     activeGeo,
@@ -876,7 +1570,8 @@ export default function App() {
     resolvedAdvisor.effectiveBcp47,
     financialGate,
     activeFxRate,
-    playbooks,
+    playbookDigest,
+    combinedMemorySummary,
   ]);
 
   function handleUndo(): void {
@@ -1029,9 +1724,12 @@ export default function App() {
       return;
     }
     setVaultKeyPromptVisible(false);
-    const resumePkt = await memory.getResumePacket(deal.meta.dealId, { maxTokens: 400 });
+    const resumePkt = await memory.getResumePacket(deal.meta.dealId, { maxTokens: 500 });
+    const mergedMemory = [combinedMemorySummary, resumePkt.formattedContext]
+      .filter(Boolean)
+      .join(' | ');
     await liveVoice.startInteractiveVoiceSession({
-      silentMemoryPacket: resumePkt.formattedContext,
+      silentMemoryPacket: mergedMemory,
       startListening: startListeningNow,
     });
   }
@@ -1154,23 +1852,65 @@ export default function App() {
           break;
         }
       }
+      const matchedSku = matchCatalogSkuFromText(low);
       const gpuMatch = text.match(/(\d+)\s*gpu/i);
+      const gpusPerRackMatch = text.match(/(\d+)\s*gpus?\s*per\s*rack/i);
+      const wantsSideBySide =
+        low.indexOf('side by side') >= 0 ||
+        low.indexOf('side-by-side') >= 0 ||
+        (low.indexOf('alternative') >= 0 &&
+          (low.indexOf('build') >= 0 || low.indexOf('create') >= 0 || low.indexOf('compare') >= 0 || low.indexOf('show') >= 0));
 
-      if (
+      if (wantsSideBySide) {
+        const refId = activeCanvasIdRef.current;
+        const altLabel = matchedSku
+          ? `${matchedSku.replace('CMP-', '')} Alt`
+          : matchedCity
+            ? `${matchedCity} Alt`
+            : gpuMatch
+              ? `${gpuMatch[1]}G Alt`
+              : `Alternative ${canvases.length}`;
+        const newId = handleBranchCanvas(altLabel);
+        const updatedAlt = commitDealMutation(
+          'brief',
+          (draft) =>
+            applyDealArgsToDraft(draft, {
+              siteCity: matchedCity || undefined,
+              selectedComputeSkuId: matchedSku || undefined,
+              targetGpus: gpuMatch ? Number(gpuMatch[1]) : undefined,
+              gpusPerRack: gpusPerRackMatch ? Number(gpusPerRackMatch[1]) : undefined,
+              formFactor:
+                low.indexOf('air') >= 0 && !matchedSku
+                  ? 'air_server'
+                  : low.indexOf('dlc') >= 0 && !matchedSku
+                    ? 'dlc_rack'
+                    : undefined,
+            }),
+          true,
+          newId
+        );
+        setComparePair({ leftId: refId, rightId: newId });
+        setCompareModalOpen(true);
+        replyText = `${persona.name}: Built alternative "${altLabel}" (${updatedAlt.sizing.computeSummary?.totalGpus} GPUs on ${updatedAlt.sizing.computeSummary?.skuIdUsed}, ${updatedAlt.sizing.facilityEnvelope.totalItLoadKw} kW IT, PUE ${updatedAlt.sizing.mdcSummary?.estimatedPue}) and opened the Side-by-Side Comparison view on screen.`;
+      } else if (
         matchedCity ||
+        matchedSku ||
         gpuMatch ||
+        gpusPerRackMatch ||
         low.indexOf('dlc') >= 0 ||
         low.indexOf('liquid') >= 0 ||
         low.indexOf('infiniband') >= 0
       ) {
         const updated = commitDealMutation('brief', (draft) => {
-          if (matchedCity) draft.brief.siteCity = matchedCity;
-          if (gpuMatch) draft.brief.useCase.overrideGpuCount = Math.max(8, Number(gpuMatch[1]));
-          if (low.indexOf('dlc') >= 0 || low.indexOf('liquid') >= 0) {
+          applyDealArgsToDraft(draft, {
+            siteCity: matchedCity || undefined,
+            selectedComputeSkuId: matchedSku || undefined,
+            targetGpus: gpuMatch ? Math.max(4, Number(gpuMatch[1])) : undefined,
+            gpusPerRack: gpusPerRackMatch ? Math.max(4, Number(gpusPerRackMatch[1])) : undefined,
+            networkTopology: low.indexOf('infiniband') >= 0 ? 'ib_8rail_fat_tree' : undefined,
+          });
+          if (!matchedSku && (low.indexOf('dlc') >= 0 || low.indexOf('liquid') >= 0)) {
             draft.brief.computeFormFactor = 'dlc_rack';
-          }
-          if (low.indexOf('infiniband') >= 0) {
-            draft.sizing.networkTopologyChoice = 'ib_8rail_fat_tree';
           }
           return draft;
         });
@@ -1197,7 +1937,7 @@ export default function App() {
         });
         const liveText = await vault.runDeepSynthesis({
           appId: 'anchor',
-          systemPrompt: `${geoDiction} Reply in 2 to 4 crisp, grounded sentences anchored in ${deal.meta.clientName} at ${deal.brief.siteCity} (${deal.sizing.computeSummary?.totalGpus} GPUs, ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.25}).`,
+          systemPrompt: `${geoDiction} ${combinedMemorySummary ? 'PERSISTENT MEMORY: ' + combinedMemorySummary : ''} ${summarizeMasterCatalogForAgent(catalog, false)} Reply in 2 to 4 crisp, grounded sentences anchored in ${deal.meta.clientName} at ${deal.brief.siteCity} (${deal.sizing.computeSummary?.totalGpus} GPUs on ${deal.sizing.computeSummary?.skuIdUsed}, ${deal.sizing.facilityEnvelope.totalItLoadKw} kW IT load, PUE ${deal.sizing.mdcSummary?.estimatedPue ?? 1.25}).`,
           userPrompt: text,
         });
         if (liveText) {
@@ -1604,7 +2344,15 @@ export default function App() {
         </nav>
 
         <div className="rail-group">
-          {/* 1-Tap Pop-Open Deep-Dive Numbers Dialog Trigger */}
+          <button
+            type="button"
+            className="stage-pill"
+            title="Open Master Catalog Studio (CRUD & Batch CSV/JSON Upload)"
+            onClick={() => setCatalogModalOpen(true)}
+          >
+            📦 Catalog ({countTotalCatalogSkus(catalog)})
+          </button>
+
           <button
             type="button"
             className="stage-pill"
@@ -1776,6 +2524,21 @@ export default function App() {
             onClick={() => handleBranchCanvas()}
           >
             + Option
+          </button>
+          <button
+            type="button"
+            className="canvas-tab"
+            title="Compare configurations side by side"
+            onClick={() => {
+              if (canvases.length < 2) {
+                const refId = activeBranch.canvasId;
+                const altId = handleBranchCanvas('Alternative B');
+                setComparePair({ leftId: refId, rightId: altId });
+              }
+              setCompareModalOpen(true);
+            }}
+          >
+            ⇄ Side-by-Side
           </button>
 
           {renamingCanvas ? (
@@ -2207,9 +2970,7 @@ export default function App() {
                 {deal.sizing.computeSummary?.totalGpus ?? 0} GPUs
               </strong>
               <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
-                {deal.sizing.computeSummary?.formFactorUsed === 'dlc_rack'
-                  ? '72-GPU DLC Racks'
-                  : '8-GPU Air Servers'}
+                {deal.sizing.computeSummary?.skuIdUsed} ({deal.sizing.computeSummary?.gpusPerRackUsed ?? 72}G/rack)
               </div>
             </div>
             <div className="kpi-tile">
@@ -2620,42 +3381,116 @@ export default function App() {
                   </button>
                 </div>
                 {!activeAnnotations.foldedNodes.compute && (
-                  <div className="form-grid-2" style={{ marginTop: 10 }}>
-                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Form Factor</span>
-                      <select
-                        className="shell-input"
-                        value={deal.brief.computeFormFactor}
-                        onChange={(e) =>
-                          commitDealMutation('compute', (d) => {
-                            d.brief.computeFormFactor = e.target.value as ComputeFormFactor;
-                            return d;
-                          })
-                        }
-                      >
-                        <option value="auto">Auto from Density</option>
-                        <option value="air_server">8-GPU Air Enterprise Server (10.5 kW)</option>
-                        <option value="dlc_rack">72-GPU Direct Liquid Cooled Rack (120 kW)</option>
-                      </select>
-                    </label>
-                    <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                      <span>Target GPU Count (Blank = Auto)</span>
-                      <input
-                        type="number"
-                        step={8}
-                        min={8}
-                        className="shell-input"
-                        value={deal.brief.useCase.overrideGpuCount ?? ''}
-                        placeholder={`Auto (${deal.sizing.useCaseResult?.baselineGpuCount ?? 32})`}
-                        onChange={(e) =>
-                          commitDealMutation('compute', (d) => {
-                            const val = Number(e.target.value);
-                            d.brief.useCase.overrideGpuCount = val >= 8 ? val : null;
-                            return d;
-                          })
-                        }
-                      />
-                    </label>
+                  <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+                    <div className="form-grid-2">
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <span>Master Catalog Compute SKU</span>
+                        <select
+                          className="shell-input"
+                          value={deal.brief.selectedComputeSkuId ?? 'AUTO'}
+                          onChange={(e) =>
+                            commitDealMutation('compute', (d) => {
+                              const val = e.target.value;
+                              if (val === 'AUTO') {
+                                d.brief.selectedComputeSkuId = null;
+                              } else {
+                                d.brief.selectedComputeSkuId = val;
+                                const found = catalog.compute.find((c) => c.skuId === val);
+                                if (found) {
+                                  d.brief.computeFormFactor =
+                                    found.category === 'gpu_rack' ||
+                                    found.coolingProfile.dlcSharePct > 0
+                                      ? 'dlc_rack'
+                                      : 'air_server';
+                                  if (found.serverPacking) {
+                                    d.brief.gpusPerRackOverride =
+                                      found.serverPacking.defaultGpusPerRack;
+                                  }
+                                }
+                              }
+                              return d;
+                            })
+                          }
+                        >
+                          <option value="AUTO">Auto-Select from Workload Density</option>
+                          {catalog.compute.map((c) => (
+                            <option key={c.skuId} value={c.skuId}>
+                              {c.name} [{c.powerKwMax} kW · {c.physical.weightKg} kg]
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <span>Target Total GPU Count (Blank = Auto)</span>
+                        <input
+                          type="number"
+                          step={4}
+                          min={4}
+                          className="shell-input"
+                          value={deal.brief.useCase.overrideGpuCount ?? ''}
+                          placeholder={`Auto (${deal.sizing.useCaseResult?.baselineGpuCount ?? 32})`}
+                          onChange={(e) =>
+                            commitDealMutation('compute', (d) => {
+                              const val = Number(e.target.value);
+                              d.brief.useCase.overrideGpuCount = val >= 4 ? val : null;
+                              return d;
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+
+                    <div className="form-grid-2">
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                        <span>GPUs per Rack (For Modular / PCIe Servers)</span>
+                        <input
+                          type="number"
+                          step={4}
+                          min={4}
+                          max={72}
+                          className="shell-input"
+                          value={
+                            deal.brief.gpusPerRackOverride ??
+                            deal.sizing.computeSummary?.gpusPerRackUsed ??
+                            32
+                          }
+                          onChange={(e) =>
+                            commitDealMutation('compute', (d) => {
+                              const val = Number(e.target.value);
+                              d.brief.gpusPerRackOverride = val >= 4 ? val : null;
+                              return d;
+                            })
+                          }
+                        />
+                      </label>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', paddingTop: 18 }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                          <input
+                            type="checkbox"
+                            checked={deal.brief.includeStandardCpuNodes !== false}
+                            onChange={(e) =>
+                              commitDealMutation('compute', (d) => {
+                                d.brief.includeStandardCpuNodes = e.target.checked;
+                                return d;
+                              })
+                            }
+                          />
+                          <span>
+                            Include CPU Master/Service Nodes ({deal.sizing.computeSummary?.cpuSupportNodesCount ?? 0})
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          className="shell-btn"
+                          style={{ padding: '4px 9px', fontSize: 11.5 }}
+                          onClick={() => setCatalogModalOpen(true)}
+                        >
+                          📦 Edit Catalog SKUs
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -3175,6 +4010,59 @@ export default function App() {
         fxRate={activeFxRate}
       />
 
+      {/* Master Catalog Studio (Browse 6 Hardware Families, Guided Builder & Batch CSV/JSON Import) */}
+      <MasterCatalogModal
+        isOpen={catalogModalOpen}
+        onClose={() => setCatalogModalOpen(false)}
+        catalog={catalog}
+        canUndoCatalog={catalogHistory.length > 0}
+        onCommitCatalog={commitCatalogUpdate}
+        onUndoCatalog={handleUndoCatalog}
+        onSyncCatalogToDrive={handleSyncCatalogToDrive}
+        canSyncToDrive={Boolean(
+          session.provider === 'google' && extConfig?.drive?.catalogFileId
+        )}
+        activeComputeSkuId={
+          deal.brief.selectedComputeSkuId || deal.sizing.computeSummary?.skuIdUsed
+        }
+        activeContainerSkuId={deal.brief.selectedContainerSkuId}
+        onSelectComputeSkuForDeal={(skuId, gpusRack) => {
+          commitDealMutation('compute', (d) => {
+            d.brief.selectedComputeSkuId = skuId;
+            if (gpusRack) d.brief.gpusPerRackOverride = gpusRack;
+            return d;
+          });
+        }}
+        onSelectContainerSkuForDeal={(containerSkuId) => {
+          commitDealMutation('mdc', (d) => {
+            d.brief.selectedContainerSkuId = containerSkuId;
+            d.brief.activePillars.mdc = true;
+            return d;
+          });
+        }}
+        showUnitCosts={showDealDeskCosts}
+        currency={financialGate.currency}
+        fxRate={activeFxRate}
+      />
+
+      {/* Pop-Open Side-by-Side Configuration Comparison Modal */}
+      <SideBySideCompareModal
+        isOpen={compareModalOpen}
+        onClose={() => setCompareModalOpen(false)}
+        canvases={canvases}
+        initialLeftId={comparePair.leftId}
+        initialRightId={comparePair.rightId}
+        onSwitchActiveCanvas={handleSwitchCanvas}
+        advisorName={persona.name}
+        onNarrateComparison={(prompt) => {
+          void handleSendTurn(prompt);
+        }}
+        financialsUnlocked={financialGate.unlocked}
+        showDealDeskCosts={showDealDeskCosts}
+        currency={financialGate.currency}
+        fxRate={activeFxRate}
+      />
+
       {/* Slide-Over Drawers */}
       {openDrawer !== 'none' && (
         <div className="drawer-overlay" onClick={() => setOpenDrawer('none')}>
@@ -3397,9 +4285,78 @@ export default function App() {
             )}
 
             {openDrawer === 'memory' && (
-              <div style={{ display: 'grid', gap: 8 }}>
+              <div style={{ display: 'grid', gap: 10 }}>
+                <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
+                  <strong>Pin Standing Rule or Project Constraint</strong>
+                  <select
+                    className="shell-input"
+                    value={manualRuleScope}
+                    onChange={(e) => setManualRuleScope(e.target.value as 'global' | 'deal')}
+                  >
+                    <option value="global">Global House Rule (Persists Across All Deals &amp; Sessions)</option>
+                    <option value="deal">Active Project Memory ({deal.meta.clientName})</option>
+                  </select>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="shell-input"
+                      placeholder="e.g. Prefer 265kW warm-water 40°C DLC & RoCEv2 on sovereign hubs..."
+                      value={manualRuleDraft}
+                      onChange={(e) => setManualRuleDraft(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="shell-btn accent"
+                      onClick={() => {
+                        if (!manualRuleDraft.trim()) return;
+                        const scope =
+                          manualRuleScope === 'global'
+                            ? GLOBAL_ARCHITECT_MEMORY_SCOPE
+                            : deal.meta.dealId;
+                        void memory
+                          .proposeEntries(scope, [
+                            {
+                              category: 'constraint',
+                              topicKey: `pin_${Date.now()}`,
+                              statement: manualRuleDraft.trim(),
+                              visibility: 'shared',
+                            },
+                          ])
+                          .then(() => {
+                            setManualRuleDraft('');
+                            return refreshMemoryLedger(deal.meta.dealId);
+                          });
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+
+                <strong>Global Standing Rules ({globalMemoryEntries.length})</strong>
+                {globalMemoryEntries.length === 0 ? (
+                  <div className="card-calm mono-tag" style={{ marginBottom: 0 }}>
+                    No global house rules saved yet. Tell {persona.name} &ldquo;Remember across all deals...&rdquo; or add one above.
+                  </div>
+                ) : (
+                  globalMemoryEntries.map((m) => (
+                    <div
+                      key={m.id}
+                      className="card-calm"
+                      style={{ marginBottom: 0, borderColor: 'var(--anvaya-accent)' }}
+                    >
+                      <div className="mono-tag" style={{ color: 'var(--anvaya-accent)' }}>
+                        GLOBAL HOUSE RULE
+                      </div>
+                      <div style={{ fontSize: 13, marginTop: 4 }}>{m.statement}</div>
+                    </div>
+                  ))
+                )}
+
+                <strong>Active Project Memory ({memoryEntries.length})</strong>
                 {memoryEntries.length === 0 ? (
-                  <div className="card-calm">No decisions recorded for {deal.meta.dealId} yet.</div>
+                  <div className="card-calm" style={{ marginBottom: 0 }}>
+                    No spoken or typed project decisions recorded for {deal.meta.dealId} yet.
+                  </div>
                 ) : (
                   memoryEntries.map((m) => (
                     <div

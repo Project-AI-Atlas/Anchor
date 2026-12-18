@@ -201,3 +201,31 @@ export async function trashDealInVault(
     await handleDriveError(res, 'Trash Deal Iteration');
   }
 }
+
+export async function saveRestrictedCatalogToDrive(
+  accessToken: string,
+  catalogFileId: string,
+  catalog: MasterCatalog
+): Promise<void> {
+  const updated: MasterCatalog = {
+    ...catalog,
+    meta: {
+      ...catalog.meta,
+      effectiveDate: new Date().toISOString().slice(0, 10),
+    },
+  };
+  const res = await fetch(
+    `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(catalogFileId)}?uploadType=media`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify(updated, null, 2),
+    }
+  );
+  if (!res.ok) {
+    await handleDriveError(res, 'Save Master Catalog');
+  }
+}

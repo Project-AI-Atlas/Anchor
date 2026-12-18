@@ -42,6 +42,9 @@ export function sizeMdc(params: {
   coolingStrategy: CoolingStrategyChoice;
   redundancyTier: 'N' | 'N+1' | '2N';
   mdcEnabled: boolean;
+  selectedContainerSkuId?: string | null;
+  maxRackHeightMm?: number;
+  maxRackWidthMm?: number;
   catalog: MasterCatalog;
 }): MdcEngineOutput {
   const site = findSiteBaseline(params.siteCity, params.catalog);
@@ -111,9 +114,31 @@ export function sizeMdc(params: {
     }
   }
 
-  // 3. Modular Data Center Container Sizing (only if MDC pillar is active)
-  const dlcContainerSku = params.catalog.facility.containers.find((c) => c.maxDlcKw > 0);
-  const acContainerSku = params.catalog.facility.containers.find((c) => c.maxDlcKw === 0);
+  // 3. Modular Data Center Container Sizing (checks physical rack height/width/weight & explicit container SKU)
+  const needsHeavyWideBay =
+    (params.maxRackHeightMm ?? 2100) >= 2350 ||
+    (params.maxRackWidthMm ?? 600) >= 850 ||
+    params.envelope.maxSingleRackWeightKg > 1800;
+
+  const explicitContainer = params.selectedContainerSkuId
+    ? params.catalog.facility.containers.find(
+        (c) => c.skuId.toLowerCase() === params.selectedContainerSkuId!.trim().toLowerCase()
+      )
+    : undefined;
+
+  const heavyBaySku = params.catalog.facility.containers.find(
+    (c) => c.shellFormat === '13_5m_heavy_bay' || c.maxFloorLoadKgPerRack >= 2000
+  );
+  const dlcContainerSku =
+    explicitContainer && explicitContainer.maxDlcKw > 0
+      ? explicitContainer
+      : needsHeavyWideBay && heavyBaySku
+        ? heavyBaySku
+        : params.catalog.facility.containers.find((c) => c.maxDlcKw > 0);
+  const acContainerSku =
+    explicitContainer && explicitContainer.maxDlcKw === 0
+      ? explicitContainer
+      : params.catalog.facility.containers.find((c) => c.maxDlcKw === 0);
 
   let containerCount = 0;
   let basePue = hasDlc ? 1.22 : 1.38;
@@ -192,7 +217,11 @@ export function sizeMdc(params: {
   }
 
   // 5. DLC CDUs + Heat Rejection Plant (Adiabatic / Trim Chiller / Mechanical Chiller)
-  const cduSku = params.catalog.facility.coolingAndPower.find((c) => c.type === 'cdu');
+  const cduCandidates = params.catalog.facility.coolingAndPower.filter((c) => c.type === 'cdu');
+  const cduSku =
+    dlcKw > 1200 && cduCandidates.length > 1
+      ? cduCandidates.reduce((best, cur) => (cur.capacityKw > best.capacityKw ? cur : best), cduCandidates[0])
+      : cduCandidates[0];
   const adiabaticSku = params.catalog.facility.coolingAndPower.find(
     (c) => c.type === 'adiabatic_dry_cooler'
   );

@@ -140,6 +140,11 @@ export interface ComputeSummary {
   totalNodesOrRacks: number;
   formFactorUsed: 'dlc_rack' | 'air_server';
   skuIdUsed: string;
+  skuNameUsed?: string;
+  gpusPerRackUsed?: number;
+  maxCoolantInletTempC?: number | null;
+  maxPressureBar?: number | null;
+  cpuSupportNodesCount?: number;
 }
 
 export interface NetworkSummary {
@@ -285,6 +290,11 @@ export interface AnchorProject {
     voiceNotesSummary: string;
     useCase: UseCaseInputs;
     computeFormFactor: ComputeFormFactor;
+    selectedComputeSkuId?: string | null;
+    gpusPerRackOverride?: number | null;
+    selectedSwitchSkuId?: string | null;
+    selectedContainerSkuId?: string | null;
+    includeStandardCpuNodes?: boolean;
     includeKvCacheTier: boolean | 'auto';
     includeParallelTier: boolean | 'auto';
     coolingStrategy: CoolingStrategyChoice;
@@ -344,10 +354,56 @@ export interface AnchorProject {
 // ---------------------------------------------------------------------------
 // Master Catalog Strict Interfaces (Matches atlas-catalog-starter.json)
 // ---------------------------------------------------------------------------
+export type ComputeCoolingClass =
+  | 'full_dlc_rack'
+  | 'semi_dlc_coldplate'
+  | 'air_rdhx'
+  | 'air_inrow'
+  | 'pure_air';
+
+export type GpuFormFactorType =
+  | 'nvl72_rackscale'
+  | 'helios_orw_72'
+  | 'nvl8'
+  | 'nvl4'
+  | 'hgx_8'
+  | 'oam_8'
+  | 'pcie_gen5'
+  | 'pcie_gen6';
+
+export interface PhysicalDimensionsMm {
+  heightMm: number;
+  widthMm: number;
+  depthMm: number;
+}
+
+export interface DlcHydronicSpec {
+  maxCoolantInletTempC: number;
+  designDeltaTC: number;
+  flowRateLpmPerKw: number;
+  maxPressureBar: number;
+  pressureDropBar: number;
+  manifoldType?: string;
+}
+
+export interface ServerRackPackingSpec {
+  chassisU: number;
+  gpusPerServer: number;
+  hostCpuSpec: string;
+  systemRamGb: number;
+  localNvmeTb: number;
+  defaultGpusPerRack: number;
+  maxGpusPerRack: number;
+  recommendedAirCooling: 'rdhx' | 'in_row' | 'pure_air';
+}
+
 export interface ComputeCatalogSku {
   skuId: string;
   name: string;
   category: 'gpu_rack' | 'gpu_server';
+  vendor?: string;
+  coolingClass?: ComputeCoolingClass;
+  gpuFormFactor?: GpuFormFactorType;
   gpuModel: string;
   gpusPerUnit: number;
   vramGbPerUnit: number;
@@ -360,11 +416,14 @@ export interface ComputeCatalogSku {
     coolantReturnTempC: number | null;
     maxInletTempC: number;
   };
+  hydronics?: DlcHydronicSpec;
+  serverPacking?: ServerRackPackingSpec;
   physical: {
     racksOccupied: number;
     uHeight: number;
     footprintSqm: number;
     weightKg: number;
+    dimensionsMm?: PhysicalDimensionsMm;
   };
   unitCost: number;
   leadTimeWeeks: number;
@@ -375,11 +434,15 @@ export interface NetworkSwitchSku {
   skuId: string;
   name: string;
   protocol: 'rocev2' | 'infiniband';
+  role?: 'ai_leaf_spine' | 'scale_up_tray' | 'oob_mgmt';
+  coolingDomain?: 'air_19in' | 'mgx_dlc_busbar';
+  dlcSharePct?: number;
   portCount: number;
   portSpeedGbps: number;
   uHeight: number;
   powerKwMax: number;
   weightKg: number;
+  dimensionsMm?: PhysicalDimensionsMm;
   unitCost: number;
   leadTimeWeeks: number;
 }
@@ -387,9 +450,27 @@ export interface NetworkSwitchSku {
 export interface NetworkOpticSku {
   skuId: string;
   name: string;
+  mediaType?: 'smf_optic' | 'mmf_optic' | 'passive_dac' | 'active_acc' | 'mpo_trunk' | 'cat6a_oob';
+  reachMeters?: number;
   speedGbps: number;
   powerWatts: number;
   unitCost: number;
+}
+
+export interface CpuNodeCatalogSku {
+  skuId: string;
+  name: string;
+  role: 'master_control' | 'gateway_service' | 'data_ingestion';
+  cpuSpec: string;
+  ramGb: number;
+  nvmeTb: number;
+  networkPortsDesc: string;
+  uHeight: number;
+  powerKwMax: number;
+  weightKg: number;
+  dimensionsMm?: PhysicalDimensionsMm;
+  unitCost: number;
+  leadTimeWeeks: number;
 }
 
 export interface StorageCatalogSku {
@@ -402,6 +483,7 @@ export interface StorageCatalogSku {
   uHeight: number;
   powerKwMax: number;
   weightKg: number;
+  dimensionsMm?: PhysicalDimensionsMm;
   unitCost: number;
   leadTimeWeeks: number;
 }
@@ -409,6 +491,9 @@ export interface StorageCatalogSku {
 export interface MdcContainerSku {
   skuId: string;
   name: string;
+  shellFormat?: '20ft_iso' | '40ft_hc' | '13_5m_heavy_bay';
+  externalDimensionsMm?: PhysicalDimensionsMm;
+  internalClearMm?: PhysicalDimensionsMm;
   maxItLoadKw: number;
   maxDlcKw: number;
   maxAirKw: number;
@@ -422,9 +507,13 @@ export interface MdcContainerSku {
 export interface CoolingAndPowerSku {
   skuId: string;
   name: string;
-  type: 'rdhx' | 'in_row' | 'cdu' | 'adiabatic_dry_cooler';
+  type: 'rdhx' | 'in_row' | 'cdu' | 'adiabatic_dry_cooler' | 'pure_air_crah';
   capacityKw: number;
   maxAmbientDryBulbC?: number;
+  maxPressureBar?: number;
+  flowCapacityLpm?: number;
+  weightKg?: number;
+  dimensionsMm?: PhysicalDimensionsMm;
   unitCost: number;
 }
 
@@ -471,6 +560,7 @@ export interface MasterCatalog {
     fxRates: Record<string, number>;
   };
   compute: ComputeCatalogSku[];
+  cpuNodes?: CpuNodeCatalogSku[];
   network: {
     switches: NetworkSwitchSku[];
     optics: NetworkOpticSku[];
