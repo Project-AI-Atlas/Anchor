@@ -6,6 +6,8 @@ import type {
   NetworkSummary,
   NetworkTopologyOption,
   WorkloadProfile,
+  XdrSwitchCoolingDomain,
+  XdrSwitchPlacement,
 } from '../types/anchorProject';
 
 export interface NetworkEngineOutput {
@@ -22,6 +24,20 @@ export interface TopologyComparisonRow {
   totalCapexInr: number;
   switchAirHeatKw: number;
   bestFor: string;
+}
+
+export interface XdrPlacementTcoRow {
+  id: string;
+  label: string;
+  coolingDomain: XdrSwitchCoolingDomain;
+  placement: XdrSwitchPlacement;
+  switchCapexInr: number;
+  cablingOpticsCapexInr: number;
+  airCoolingOverheadKw: number;
+  dlcCoolingKw: number;
+  threeYearCoolingOpexInr: number;
+  totalThreeYearTcoInr: number;
+  cablingSummary: string;
 }
 
 export function recommendDefaultTopology(
@@ -41,28 +57,46 @@ export function recommendDefaultTopology(
   return 'roce_2rail_oversub';
 }
 
-/**
- * Pure deterministic Engine 3: Compute NICs + Topology Choice -> Switches, Optics & Air Heat Delta.
- */
 export function sizeNetwork(params: {
   totalNics: number;
   totalGpus: number;
   topology: NetworkTopologyOption;
   extraStoragePorts?: number;
+  switchCoolingDomain?: XdrSwitchCoolingDomain;
+  switchPlacementDistance?: XdrSwitchPlacement;
   catalog: MasterCatalog;
 }): NetworkEngineOutput {
   const storagePorts = params.extraStoragePorts ?? 0;
+  const coolingDomain: XdrSwitchCoolingDomain = params.switchCoolingDomain ?? 'air_19in';
+  const placement: XdrSwitchPlacement = params.switchPlacementDistance ?? 'adjacent_in_row';
+
   const roceSwitch =
-    params.catalog.network.switches.find((s) => s.protocol === 'rocev2') ??
-    params.catalog.network.switches[0];
-  const ibSwitch =
+    params.catalog.network.switches.find(
+      (s) => s.protocol === 'rocev2' && (s.role === 'ai_leaf_spine' || !s.role)
+    ) ?? params.catalog.network.switches[0];
+
+  const ibAirSwitch =
+    params.catalog.network.switches.find(
+      (s) => s.protocol === 'infiniband' && s.coolingDomain !== 'mgx_dlc_busbar'
+    ) ??
     params.catalog.network.switches.find((s) => s.protocol === 'infiniband') ??
     params.catalog.network.switches[0];
+
+  const dlcSwitch = params.catalog.network.switches.find(
+    (s) => s.coolingDomain === 'mgx_dlc_busbar'
+  );
+
+  const optic800 = params.catalog.network.optics.find((o) => o.speedGbps >= 800 && o.mediaType === 'smf_optic');
+  const optic400 = params.catalog.network.optics.find((o) => o.skuId.includes('OPT'));
+  const acc800 = params.catalog.network.optics.find((o) => o.mediaType === 'active_acc');
+  const dac400 = params.catalog.network.optics.find((o) => o.skuId.includes('DAC'));
+  const mpoTrunk = params.catalog.network.optics.find((o) => o.mediaType === 'mpo_trunk');
+
   const opticSku =
-    params.catalog.network.optics.find((o) => o.skuId.includes('OPT')) ??
+    (placement === 'segregated_air_hall' && optic800 ? optic800 : optic400) ??
     params.catalog.network.optics[0];
   const dacSku =
-    params.catalog.network.optics.find((o) => o.skuId.includes('DAC')) ??
+    (coolingDomain === 'mgx_dlc_busbar' && acc800 ? acc800 : dac400) ??
     params.catalog.network.optics[0];
 
   let protocol: 'rocev2' | 'infiniband' = 'rocev2';
@@ -120,8 +154,13 @@ export function sizeNetwork(params: {
       break;
   }
 
-  const sw = protocol === 'infiniband' ? ibSwitch : roceSwitch;
-  // Reserve ports on each leaf switch for uplinks (except rail-only where all ports are downlinks)
+  const sw =
+    coolingDomain === 'mgx_dlc_busbar' && dlcSwitch
+      ? dlcSwitch
+      : protocol === 'infiniband'
+        ? ibAirSwitch
+        : roceSwitch;
+
   const usableDownlinksPerLeaf =
     uplinkFactor === 0
       ? Math.max(16, sw.portCount - 4)
@@ -137,24 +176,35 @@ export function sizeNetwork(params: {
 
   const totalSwitches = leafSwitches + spineSwitches;
 
-  // Intra-rack GPU/leaf links use DAC (~35% for small/medium, ~20% for large); inter-rack & spine links use DR4 optics
-  const dacShare = params.totalGpus <= 64 ? 0.35 : 0.2;
+  const dacShare =
+    placement === 'segregated_air_hall'
+      ? 0.0
+      : coolingDomain === 'mgx_dlc_busbar'
+        ? 0.85
+        : params.totalGpus <= 64
+          ? 0.35
+          : 0.2;
+
   const dacCount = Math.round(effectiveDownlinkPorts * dacShare);
   const opticsCount = Math.max(
     16,
     (effectiveDownlinkPorts - dacCount) * 2 + totalUplinkPorts * 2
   );
 
-  // Switch & optical transceiver air-cooled heat (all network heat is air-cooled!)
-  const switchKw = totalSwitches * sw.powerKwMax;
-  const opticsKw = (opticsCount * opticSku.powerWatts + dacCount * dacSku.powerWatts) / 1000;
-  const switchAndOpticsAirKw = Number((switchKw + opticsKw).toFixed(2));
+  const switchTotalKw = totalSwitches * sw.powerKwMax;
+  const switchDlcPct = sw.coolingDomain === 'mgx_dlc_busbar' ? (sw.dlcSharePct ?? 85) / 100 : 0;
+  const switchDlcHeatKw = Number((switchTotalKw * switchDlcPct).toFixed(2));
+  const switchAirKw = switchTotalKw - switchDlcHeatKw;
 
-  // Pack up to 12 switches (24U + patch panels) per dedicated network rack
-  const networkRacks = Math.max(1, Math.ceil(totalSwitches / 12));
+  const opticsKw = (opticsCount * opticSku.powerWatts + dacCount * dacSku.powerWatts) / 1000;
+  const switchAndOpticsAirKw = Number((switchAirKw + opticsKw).toFixed(2));
+  const totalNetworkItKw = Number((switchDlcHeatKw + switchAndOpticsAirKw).toFixed(2));
+
+  const switchesPerRack = sw.uHeight >= 4 ? 8 : 12;
+  const networkRacks = Math.max(1, Math.ceil(totalSwitches / switchesPerRack));
   const totalSwitchWeightKg = totalSwitches * sw.weightKg;
   const maxSingleRackWeightKg = Math.round(
-    Math.min(totalSwitchWeightKg, 12 * sw.weightKg) + 220
+    Math.min(totalSwitchWeightKg, switchesPerRack * sw.weightKg) + 220
   );
 
   const items: BomLineItem[] = [
@@ -176,9 +226,15 @@ export function sizeNetwork(params: {
       qty: opticsCount,
       unitCost: opticSku.unitCost,
       sourcingTier: 'catalog_verified',
-      rationale: 'Inter-rack leaf and spine 400G optical links.',
+      rationale:
+        placement === 'segregated_air_hall'
+          ? 'Long-reach (>10m) segregated air-hall optical transceivers for leaf & spine runs.'
+          : 'Inter-rack leaf and spine optical links.',
     },
-    {
+  ];
+
+  if (dacCount > 0) {
+    items.push({
       id: `net-dac-${dacSku.skuId}`,
       skuId: dacSku.skuId,
       name: dacSku.name,
@@ -186,9 +242,28 @@ export function sizeNetwork(params: {
       qty: dacCount,
       unitCost: dacSku.unitCost,
       sourcingTier: 'catalog_verified',
-      rationale: 'Low-power intra-rack passive copper DAC links.',
-    },
-  ];
+      rationale: 'Short-reach (<=3-5m) adjacent in-row low-power copper DAC/ACC links.',
+    });
+  }
+
+  let trunkCapex = 0;
+  if (placement === 'segregated_air_hall' && mpoTrunk) {
+    const trunkQty = Math.max(4, Math.ceil(opticsCount / 16));
+    trunkCapex = trunkQty * mpoTrunk.unitCost;
+    items.push({
+      id: `net-mpo-${mpoTrunk.skuId}`,
+      skuId: mpoTrunk.skuId,
+      name: mpoTrunk.name,
+      category: 'network',
+      qty: trunkQty,
+      unitCost: mpoTrunk.unitCost,
+      sourcingTier: 'catalog_verified',
+      rationale: 'Pre-terminated 30m MPO-12 fiber trunks bridging DLC compute rows to segregated air-cooled switch hall.',
+    });
+  }
+
+  const cableAndOpticsCapexInr =
+    opticsCount * opticSku.unitCost + dacCount * dacSku.unitCost + trunkCapex;
 
   return {
     items,
@@ -203,11 +278,15 @@ export function sizeNetwork(params: {
       dacCount,
       networkRacks,
       switchAndOpticsAirKw,
+      switchCoolingDomain: coolingDomain,
+      switchPlacementDistance: placement,
+      switchDlcHeatKw,
+      cableAndOpticsCapexInr,
       rationale,
     },
     envelopeContribution: {
-      itLoadKw: switchAndOpticsAirKw,
-      dlcHeatKw: 0,
+      itLoadKw: totalNetworkItKw,
+      dlcHeatKw: switchDlcHeatKw,
       airHeatKw: switchAndOpticsAirKw,
       racks: networkRacks,
       maxSingleRackWeightKg,
@@ -257,6 +336,88 @@ export function compareNetworkTopologies(params: {
       totalCapexInr,
       switchAirHeatKw: res.summary.switchAndOpticsAirKw,
       bestFor: o.bestFor,
+    };
+  });
+}
+
+export function compareXdrPlacementTco(params: {
+  totalNics: number;
+  totalGpus: number;
+  topology: NetworkTopologyOption;
+  extraStoragePorts?: number;
+  gridTariffInrPerKwh?: number;
+  catalog: MasterCatalog;
+}): XdrPlacementTcoRow[] {
+  const tariff = params.gridTariffInrPerKwh ?? 9.2;
+  const scenarios: Array<{
+    id: string;
+    label: string;
+    coolingDomain: XdrSwitchCoolingDomain;
+    placement: XdrSwitchPlacement;
+    airCoolingOverheadFactor: number;
+    cablingSummary: string;
+  }> = [
+    {
+      id: 'xdr_dlc_adjacent',
+      label: 'Liquid MGX Switch · Adjacent In-Row (≤4m Copper)',
+      coolingDomain: 'mgx_dlc_busbar',
+      placement: 'adjacent_in_row',
+      airCoolingOverheadFactor: 0.14,
+      cablingSummary: '85% passive/active copper ACC (≤4m) + 85% liquid-cooled switches',
+    },
+    {
+      id: 'xdr_air_adjacent',
+      label: 'Air 19" Switch · Adjacent In-Row (≤5m Mixed)',
+      coolingDomain: 'air_19in',
+      placement: 'adjacent_in_row',
+      airCoolingOverheadFactor: 0.32,
+      cablingSummary: 'Short in-row copper downlinks + inter-row optics; air-side RDHX cooling',
+    },
+    {
+      id: 'xdr_air_segregated',
+      label: 'Air 19" Switch · Segregated Air Hall (>10m All-Fiber)',
+      coolingDomain: 'air_19in',
+      placement: 'segregated_air_hall',
+      airCoolingOverheadFactor: 0.4,
+      cablingSummary: '100% 800G DR8 optical transceivers + 30m MPO-12 trunks + extra hall CRAH watts',
+    },
+  ];
+
+  return scenarios.map((sc) => {
+    const out = sizeNetwork({
+      totalNics: params.totalNics,
+      totalGpus: params.totalGpus,
+      topology: params.topology,
+      extraStoragePorts: params.extraStoragePorts,
+      switchCoolingDomain: sc.coolingDomain,
+      switchPlacementDistance: sc.placement,
+      catalog: params.catalog,
+    });
+    const swItem = out.items[0];
+    const switchCapexInr = swItem ? swItem.qty * swItem.unitCost : 0;
+    const cablingOpticsCapexInr = out.summary.cableAndOpticsCapexInr ?? 0;
+    const totalNetKw = out.envelopeContribution.itLoadKw;
+    const coolingExtraKw = Number(
+      (
+        out.summary.switchAndOpticsAirKw * sc.airCoolingOverheadFactor +
+        (out.summary.switchDlcHeatKw ?? 0) * 0.08
+      ).toFixed(2)
+    );
+    const threeYearCoolingOpexInr = Math.round(
+      (totalNetKw + coolingExtraKw) * 8760 * 3 * 0.85 * tariff
+    );
+    return {
+      id: sc.id,
+      label: sc.label,
+      coolingDomain: sc.coolingDomain,
+      placement: sc.placement,
+      switchCapexInr,
+      cablingOpticsCapexInr,
+      airCoolingOverheadKw: Number((out.summary.switchAndOpticsAirKw + coolingExtraKw).toFixed(2)),
+      dlcCoolingKw: out.summary.switchDlcHeatKw ?? 0,
+      threeYearCoolingOpexInr,
+      totalThreeYearTcoInr: switchCapexInr + cablingOpticsCapexInr + threeYearCoolingOpexInr,
+      cablingSummary: sc.cablingSummary,
     };
   });
 }

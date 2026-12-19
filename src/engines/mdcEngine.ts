@@ -33,9 +33,6 @@ export function findSiteBaseline(city: string, catalog: MasterCatalog): SiteBase
   return matched ?? { ...DEFAULT_SITE_BASELINE, city: city.trim() || DEFAULT_SITE_BASELINE.city };
 }
 
-/**
- * Pure deterministic Engine 5: Convergent Facility Envelope + City ASHRAE Climate -> MDC, Cooling & Civil BOM.
- */
 export function sizeMdc(params: {
   envelope: FacilityEnvelope;
   siteCity: string;
@@ -45,6 +42,7 @@ export function sizeMdc(params: {
   selectedContainerSkuId?: string | null;
   maxRackHeightMm?: number;
   maxRackWidthMm?: number;
+  integratedInRackCdu?: boolean;
   catalog: MasterCatalog;
 }): MdcEngineOutput {
   const site = findSiteBaseline(params.siteCity, params.catalog);
@@ -57,7 +55,6 @@ export function sizeMdc(params: {
   const hasDlc = dlcKw > 0;
   const hasAir = airKw > 0;
 
-  // 1. Air-Cooled Rack Density Judgment (No rigid form rule)
   let airCoolingMethod: MdcSummary['airCoolingMethod'] = 'none';
   if (hasAir) {
     if (
@@ -86,8 +83,6 @@ export function sizeMdc(params: {
     }
   }
 
-  // 2. DLC ASHRAE Wet-Bulb Thermal Squeeze Analysis
-  // Adiabatic dry cooler realistic supply floor = designWetBulbC + 6°C (approach + pad efficiency)
   const adiabaticSupplyFloorC = site.designWetBulbC + 6;
   const hardwareCoolantSupplyTargetC = params.envelope.coolantSupplyTempC ?? 32;
   const thermalSqueezeDetected =
@@ -109,12 +104,11 @@ export function sizeMdc(params: {
     } else {
       dlcHeatRejectionMethod = 'adiabatic_only';
       notes.push(
-        `${site.city} design wet-bulb (${site.designWetBulbC}°C WB) permits year-round adiabatic dry-cooler operation (~${adiabaticSupplyFloorC}°C floor vs ${hardwareCoolantSupplyTargetC}°C target).`
+        `${site.city} design wet-bulb (${site.designWetBulbC}°C WB) permits year-round adiabatic dry-cooler operation (~${adiabaticSupplyFloorC}°C floor vs ${hardwareCoolantSupplyTargetC}°C warm-water target).`
       );
     }
   }
 
-  // 3. Modular Data Center Container Sizing (checks physical rack height/width/weight & explicit container SKU)
   const needsHeavyWideBay =
     (params.maxRackHeightMm ?? 2100) >= 2350 ||
     (params.maxRackWidthMm ?? 600) >= 850 ||
@@ -184,7 +178,6 @@ export function sizeMdc(params: {
     notes.push('MDC Shell skipped (deploying inside customer existing hall / white space).');
   }
 
-  // 4. Air-Side Cooling Equipment (RDHX / In-Row)
   const rdhxSku = params.catalog.facility.coolingAndPower.find((c) => c.type === 'rdhx');
   const inRowSku = params.catalog.facility.coolingAndPower.find((c) => c.type === 'in_row');
   const redundancyAdd = params.redundancyTier === 'N' ? 0 : 1;
@@ -216,7 +209,6 @@ export function sizeMdc(params: {
     });
   }
 
-  // 5. DLC CDUs + Heat Rejection Plant (Adiabatic / Trim Chiller / Mechanical Chiller)
   const cduCandidates = params.catalog.facility.coolingAndPower.filter((c) => c.type === 'cdu');
   const cduSku =
     dlcKw > 1200 && cduCandidates.length > 1
@@ -226,8 +218,14 @@ export function sizeMdc(params: {
     (c) => c.type === 'adiabatic_dry_cooler'
   );
 
+  let externalCdusOmitted = false;
   if (hasDlc) {
-    if (cduSku) {
+    if (params.integratedInRackCdu) {
+      externalCdusOmitted = true;
+      notes.push(
+        'Integrated In-Rack CDU active on Flagship 265 kW racks: external standalone row/pod CDUs omitted from BOM, saving floor space and primary-loop CapEx.'
+      );
+    } else if (cduSku) {
       const baseCdus = Math.max(1, Math.ceil(dlcKw / cduSku.capacityKw));
       const qty = params.redundancyTier === '2N' ? baseCdus * 2 : baseCdus + redundancyAdd;
       items.push({
@@ -238,7 +236,7 @@ export function sizeMdc(params: {
         qty,
         unitCost: cduSku.unitCost,
         sourcingTier: 'catalog_verified',
-        rationale: `${qty} CDU(s) covering ${dlcKw} kW liquid loop with ${params.redundancyTier} redundancy.`,
+        rationale: `${qty} external CDU(s) covering ${dlcKw} kW liquid loop with ${params.redundancyTier} redundancy.`,
       });
     }
 
@@ -261,10 +259,9 @@ export function sizeMdc(params: {
       });
     }
 
-    // Tier 3 Beyond-Catalog Custom Chiller when ASHRAE peak wet-bulb requires mechanical assist
     if (dlcHeatRejectionMethod === 'adiabatic_trim_chiller') {
       const trimCapacityKw = Math.max(250, Math.ceil((dlcKw * 0.45) / 50) * 50);
-      const estimatedUnitCost = trimCapacityKw * 28000; // ROM INR 28k / kW cooling
+      const estimatedUnitCost = trimCapacityKw * 28000;
       basePue += 0.05;
       items.push({
         id: 'custom-trim-chiller',
@@ -295,7 +292,6 @@ export function sizeMdc(params: {
     }
   }
 
-  // 6. Site Seismic (IS 1893) & Monsoon/Coastal Civil Engineering Allowances (Tier 3 Custom)
   if (
     site.seismicZoneIS1893.includes('Zone IV') ||
     site.seismicZoneIS1893.includes('Zone V')
@@ -333,10 +329,8 @@ export function sizeMdc(params: {
     );
   }
 
-  // Annualized PUE & Power Estimation
   const estimatedPue = Number(basePue.toFixed(2));
   const totalFacilityPowerKw = Number((totalItKw * estimatedPue).toFixed(1));
-  // Assume 75% average steady-state load factor across 8,760 hrs/yr
   const estimatedAnnualPowerCostInr = Math.round(
     totalFacilityPowerKw * 0.75 * 8760 * site.gridTariffPerKwh
   );
@@ -352,6 +346,7 @@ export function sizeMdc(params: {
       airCoolingMethod,
       dlcHeatRejectionMethod,
       thermalSqueezeDetected,
+      externalCdusOmitted,
       containerCount,
       estimatedPue,
       totalFacilityPowerKw,

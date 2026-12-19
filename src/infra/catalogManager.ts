@@ -45,7 +45,7 @@ export function upgradeAndMergeCatalog(incoming: Partial<MasterCatalog>): Master
 
   return {
     ...base,
-    schemaVersion: '3.0.0',
+    schemaVersion: '3.2.0',
     meta: {
       ...base.meta,
       ...(incoming.meta || {}),
@@ -55,6 +55,7 @@ export function upgradeAndMergeCatalog(incoming: Partial<MasterCatalog>): Master
       },
     },
     compute: mergeBySku(base.compute, incoming.compute),
+    blades: mergeBySku(base.blades || [], incoming.blades),
     cpuNodes: mergeBySku(base.cpuNodes || [], incoming.cpuNodes),
     network: {
       switches: mergeBySku(base.network.switches, incoming.network?.switches),
@@ -89,6 +90,7 @@ export function upgradeAndMergeCatalog(incoming: Partial<MasterCatalog>): Master
 export function countTotalCatalogSkus(catalog: MasterCatalog): number {
   return (
     catalog.compute.length +
+    (catalog.blades?.length || 0) +
     (catalog.cpuNodes?.length || 0) +
     catalog.network.switches.length +
     catalog.network.optics.length +
@@ -744,4 +746,21 @@ export function previewBatchCatalogImport(
     mergedCatalog: next,
     changeLines,
   };
+}
+
+export function restoreDefaultCatalogSkus(currentCatalog: MasterCatalog): MasterCatalog {
+  const starter = cloneCatalog(STARTER_MASTER_CATALOG);
+  const merged = upgradeAndMergeCatalog(currentCatalog);
+  const byId = new Map(merged.compute.map((c) => [c.skuId.toUpperCase(), c]));
+  starter.compute.forEach((s) => byId.set(s.skuId.toUpperCase(), s));
+  merged.compute = [
+    ...starter.compute,
+    ...Array.from(byId.values()).filter(
+      (c) => !starter.compute.some((s) => s.skuId.toUpperCase() === c.skuId.toUpperCase())
+    ),
+  ];
+  merged.blades = starter.blades;
+  merged.cpuNodes = starter.cpuNodes;
+  merged.meta.catalogVersion = starter.meta.catalogVersion;
+  return merged;
 }

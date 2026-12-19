@@ -4,7 +4,21 @@ export type ProcessSlotId =
   | 'live_voice'
   | 'decision_triage'
   | 'deep_synthesis'
+  | 'vision_ocr'
+  | 'web_research'
+  | 'speech_stt_tts'
   | 'tts_briefing';
+
+export type RoutingPresetId = 'economy' | 'balanced' | 'frontier';
+export type WalletCurrencyCode = 'INR' | 'USD' | 'EUR';
+
+export interface ModelPricingRate {
+  inputPer1MUsd: number;
+  outputPer1MUsd: number;
+  audioPerMinUsd?: number;
+  visionPerImageUsd?: number;
+  searchPerQueryUsd?: number;
+}
 
 export interface RegistryModelItem {
   id: string;
@@ -16,6 +30,7 @@ export interface RegistryModelItem {
   tier: string;
   capabilities: string[];
   enabled: boolean;
+  pricing?: ModelPricingRate;
 }
 
 export interface LedgerRecord {
@@ -28,7 +43,38 @@ export interface LedgerRecord {
   inputTokens: number;
   outputTokens: number;
   durationMs: number;
+  dealId?: string;
+  agentRole?: string;
   note?: string;
+}
+
+export interface WalletSettingsState {
+  capUsd: number;
+  spentUsd: number;
+  currency: WalletCurrencyCode;
+  fxInrPerUsd: number;
+  fxEurPerUsd: number;
+  hardStopAtCap: boolean;
+  ledger: LedgerRecord[];
+}
+
+export interface SessionCostSimulationInput {
+  voiceMinutes: number;
+  triageAndTranslateTurns: number;
+  deepAgentTurns: number;
+  visionOcrPages: number;
+  researchQueries: number;
+  ttsNarrations: number;
+}
+
+export interface SessionCostSimulationResult {
+  totalUsd: number;
+  bySlot: Array<{
+    slotId: ProcessSlotId | 'live_translation';
+    label: string;
+    modelId: string;
+    costUsd: number;
+  }>;
 }
 
 export interface DiscoveredDriveVault {
@@ -78,8 +124,10 @@ interface RawDecryptedVaultPayload {
 
 const DEFAULT_KOSH_CATALOG_URL = 'https://project-yantra.github.io/yantra-kosh/catalog.json';
 const LOCAL_ENCRYPTED_VAULT_KEY = 'workspace_encrypted_key_vault_v2';
-const LOCAL_STAGE_ROUTING_KEY = 'workspace_kosh_stage_routing_v2';
+const LOCAL_STAGE_ROUTING_KEY = 'workspace_kosh_stage_routing_v3';
 const LOCAL_SELECTED_MODELS_KEY = 'workspace_kosh_selected_models_v2';
+const LOCAL_WALLET_STATE_KEY = 'workspace_kosh_wallet_state_v3';
+const LOCAL_TRANSLATION_OVERRIDE_KEY = 'workspace_kosh_translation_override_v1';
 const PBKDF2_ITERATIONS = 250000;
 
 const FALLBACK_MODELS: RegistryModelItem[] = [
@@ -93,6 +141,7 @@ const FALLBACK_MODELS: RegistryModelItem[] = [
     tier: 'medium',
     capabilities: ['chat', 'audio'],
     enabled: true,
+    pricing: { inputPer1MUsd: 0.75, outputPer1MUsd: 3.0, audioPerMinUsd: 0.014 },
   },
   {
     id: 'gemini-live-duplex-1',
@@ -104,6 +153,7 @@ const FALLBACK_MODELS: RegistryModelItem[] = [
     tier: 'high',
     capabilities: ['chat', 'audio', 'vision'],
     enabled: true,
+    pricing: { inputPer1MUsd: 1.5, outputPer1MUsd: 6.0, audioPerMinUsd: 0.028, visionPerImageUsd: 0.002 },
   },
   {
     id: 'gemini-decision-2',
@@ -113,63 +163,81 @@ const FALLBACK_MODELS: RegistryModelItem[] = [
     protocol: 'google-gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     tier: 'low',
-    capabilities: ['reasoning'],
+    capabilities: ['reasoning', 'triage'],
     enabled: true,
-  },
-  {
-    id: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro (Deep Architectural Synthesis)',
-    providerId: 'google',
-    providerName: 'Google Gemini',
-    protocol: 'google-gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    tier: 'high',
-    capabilities: ['chat', 'vision', 'reasoning'],
-    enabled: true,
+    pricing: { inputPer1MUsd: 0.1, outputPer1MUsd: 0.4 },
   },
   {
     id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite (Fast Low-Latency Synthesis)',
+    label: 'Gemini 3.5 Flash-Lite (Fast Triage, Translation & Vision)',
     providerId: 'google',
     providerName: 'Google Gemini',
     protocol: 'google-gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    tier: 'medium',
-    capabilities: ['chat', 'audio', 'vision'],
+    tier: 'low',
+    capabilities: ['chat', 'audio', 'vision', 'search'],
     enabled: true,
+    pricing: { inputPer1MUsd: 0.25, outputPer1MUsd: 1.0, visionPerImageUsd: 0.001, searchPerQueryUsd: 0.015 },
+  },
+  {
+    id: 'gemini-2.5-pro',
+    label: 'Gemini 2.5 Pro (Deep Architectural Synthesis, Vision & Grounding)',
+    providerId: 'google',
+    providerName: 'Google Gemini',
+    protocol: 'google-gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    tier: 'high',
+    capabilities: ['chat', 'vision', 'reasoning', 'search', 'ocr'],
+    enabled: true,
+    pricing: { inputPer1MUsd: 1.25, outputPer1MUsd: 10.0, visionPerImageUsd: 0.003, searchPerQueryUsd: 0.035 },
   },
   {
     id: 'anthropic/claude-sonnet-4.5',
-    label: 'Claude Sonnet 4.5 (OpenRouter)',
+    label: 'Claude Sonnet 4.5 (OpenRouter · Deep Agents & Dossier)',
     providerId: 'openrouter',
     providerName: 'OpenRouter',
     protocol: 'openai-compatible',
     baseUrl: 'https://openrouter.ai/api/v1',
     tier: 'high',
-    capabilities: ['chat', 'reasoning'],
+    capabilities: ['chat', 'vision', 'reasoning'],
     enabled: true,
+    pricing: { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, visionPerImageUsd: 0.0045 },
   },
   {
     id: 'openai/gpt-5.1',
-    label: 'GPT-5.1 (OpenRouter)',
+    label: 'GPT-5.1 (OpenRouter · Frontier Reasoning & Vision)',
     providerId: 'openrouter',
     providerName: 'OpenRouter',
     protocol: 'openai-compatible',
     baseUrl: 'https://openrouter.ai/api/v1',
     tier: 'high',
-    capabilities: ['chat', 'reasoning'],
+    capabilities: ['chat', 'vision', 'reasoning', 'search'],
     enabled: true,
+    pricing: { inputPer1MUsd: 2.5, outputPer1MUsd: 10.0, visionPerImageUsd: 0.004, searchPerQueryUsd: 0.03 },
+  },
+  {
+    id: 'mistralai/mistral-ocr-4.1',
+    label: 'Mistral OCR 4.1 (Dedicated RFP / PDF Table Extractor)',
+    providerId: 'openrouter',
+    providerName: 'OpenRouter',
+    protocol: 'openai-compatible',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    tier: 'medium',
+    capabilities: ['vision', 'ocr'],
+    enabled: true,
+    pricing: { inputPer1MUsd: 0.4, outputPer1MUsd: 1.2, visionPerImageUsd: 0.0012 },
   },
   {
     id: 'sarvam-m',
-    label: 'Sarvam-M (Indic Multilingual Reasoning)',
+    label: 'Sarvam-M & Bulbul (Indic Translation, STT & Studio TTS)',
     providerId: 'sarvam',
     providerName: 'Sarvam AI',
     protocol: 'sarvam',
     baseUrl: 'https://api.sarvam.ai',
     tier: 'medium',
-    capabilities: ['chat', 'reasoning'],
+    capabilities: ['chat', 'reasoning', 'audio', 'tts', 'translation'],
     enabled: true,
+    pricing: { inputPer1MUsd: 0.35, outputPer1MUsd: 1.1, audioPerMinUsd: 0.009 },
   },
 ];
 
@@ -185,6 +253,45 @@ function canonicalizeProviderId(rawId: string): string {
   if (low.indexOf('groq') >= 0) return 'groq';
   if (low.indexOf('deepseek') >= 0) return 'deepseek';
   return low || 'custom';
+}
+
+function inferModelPricing(model: Partial<RegistryModelItem>): ModelPricingRate {
+  if (model.pricing) return model.pricing;
+  const id = (model.id || '').toLowerCase();
+  if (id.includes('live-duplex')) {
+    return { inputPer1MUsd: 1.5, outputPer1MUsd: 6.0, audioPerMinUsd: 0.028, visionPerImageUsd: 0.002 };
+  }
+  if (id.includes('live')) {
+    return { inputPer1MUsd: 0.75, outputPer1MUsd: 3.0, audioPerMinUsd: 0.014 };
+  }
+  if (id.includes('decision')) {
+    return { inputPer1MUsd: 0.1, outputPer1MUsd: 0.4 };
+  }
+  if (id.includes('flash-lite') || id.includes('haiku') || id.includes('mini') || id.includes('small')) {
+    return { inputPer1MUsd: 0.25, outputPer1MUsd: 1.0, visionPerImageUsd: 0.001, searchPerQueryUsd: 0.015 };
+  }
+  if (id.includes('flash')) {
+    return { inputPer1MUsd: 0.35, outputPer1MUsd: 1.5, visionPerImageUsd: 0.0015, searchPerQueryUsd: 0.02 };
+  }
+  if (id.includes('ocr')) {
+    return { inputPer1MUsd: 0.4, outputPer1MUsd: 1.2, visionPerImageUsd: 0.0012 };
+  }
+  if (id.includes('sarvam') || id.includes('bulbul') || id.includes('saaras')) {
+    return { inputPer1MUsd: 0.35, outputPer1MUsd: 1.1, audioPerMinUsd: 0.009 };
+  }
+  if (id.includes('opus')) {
+    return { inputPer1MUsd: 15.0, outputPer1MUsd: 75.0, visionPerImageUsd: 0.01 };
+  }
+  if (id.includes('sonnet') || id.includes('claude')) {
+    return { inputPer1MUsd: 3.0, outputPer1MUsd: 15.0, visionPerImageUsd: 0.0045 };
+  }
+  if (id.includes('pro') || id.includes('gpt-5') || id.includes('large') || id.includes('grok')) {
+    return { inputPer1MUsd: 1.5, outputPer1MUsd: 10.0, visionPerImageUsd: 0.003, searchPerQueryUsd: 0.035 };
+  }
+  const tier = (model.tier || 'medium').toLowerCase();
+  if (tier === 'low') return { inputPer1MUsd: 0.2, outputPer1MUsd: 0.8 };
+  if (tier === 'high') return { inputPer1MUsd: 2.0, outputPer1MUsd: 10.0, visionPerImageUsd: 0.003 };
+  return { inputPer1MUsd: 0.8, outputPer1MUsd: 3.2, visionPerImageUsd: 0.002 };
 }
 
 function bytesToB64(bytes: Uint8Array): string {
@@ -232,27 +339,36 @@ export class KoshVaultBridge implements VaultBridgeLike {
   private keys = new Map<string, string>();
   private walletCapUsd = 10.0;
   private spentUsd = 0;
+  private walletCurrency: WalletCurrencyCode = 'INR';
+  private fxInrPerUsd = 85.0;
+  private fxEurPerUsd = 0.92;
+  private walletHardStop = false;
   private ledger: LedgerRecord[] = [];
   private catalogModels: RegistryModelItem[] = [...FALLBACK_MODELS];
-  private catalogVersion = '2.0.0-builtin';
+  private catalogVersion = '3.2.0-builtin';
   private catalogSyncedAt: string | null = null;
   private catalogPromise: Promise<RegistryModelItem[]> | null = null;
   private cachedDriveVaults: DiscoveredDriveVault[] = [];
   private selectedModelIds: Set<string>;
+  private liveTranslationOverride = '';
   private processMap: Record<ProcessSlotId, string> = {
     live_voice: 'gemini-live-1',
-    decision_triage: 'gemini-decision-2',
+    decision_triage: 'gemini-3.5-flash-lite',
     deep_synthesis: 'gemini-2.5-pro',
-    tts_briefing: 'gemini-live-1',
+    vision_ocr: 'gemini-2.5-pro',
+    web_research: 'gemini-2.5-pro',
+    speech_stt_tts: 'sarvam-m',
+    tts_briefing: 'sarvam-m',
   };
 
   constructor(opts: { catalogUrl?: string; walletCapUsd?: number } = {}) {
     this.catalogUrl = opts.catalogUrl || DEFAULT_KOSH_CATALOG_URL;
-    if (opts.walletCapUsd && opts.walletCapUsd > 0) {
-      this.walletCapUsd = opts.walletCapUsd;
-    }
     this.selectedModelIds = new Set(FALLBACK_MODELS.map((m) => m.id));
     this.restoreRoutingPreferences();
+    this.restoreWalletState();
+    if (opts.walletCapUsd && opts.walletCapUsd > 0 && this.spentUsd === 0 && this.ledger.length === 0) {
+      this.walletCapUsd = opts.walletCapUsd;
+    }
   }
 
   private restoreRoutingPreferences(): void {
@@ -270,6 +386,10 @@ export class KoshVaultBridge implements VaultBridgeLike {
           this.selectedModelIds = new Set(arr);
         }
       }
+      const savedTrans = window.localStorage.getItem(LOCAL_TRANSLATION_OVERRIDE_KEY);
+      if (savedTrans !== null) {
+        this.liveTranslationOverride = savedTrans;
+      }
     } catch {
       // ignore storage errors
     }
@@ -283,13 +403,248 @@ export class KoshVaultBridge implements VaultBridgeLike {
         LOCAL_SELECTED_MODELS_KEY,
         JSON.stringify(Array.from(this.selectedModelIds))
       );
+      window.localStorage.setItem(LOCAL_TRANSLATION_OVERRIDE_KEY, this.liveTranslationOverride);
+    } catch {
+      // ignore
+    }
+  }
+
+  private restoreWalletState(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem(LOCAL_WALLET_STATE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<WalletSettingsState>;
+      if (typeof parsed.capUsd === 'number' && parsed.capUsd > 0) this.walletCapUsd = parsed.capUsd;
+      if (typeof parsed.spentUsd === 'number' && parsed.spentUsd >= 0) this.spentUsd = parsed.spentUsd;
+      if (parsed.currency === 'INR' || parsed.currency === 'USD' || parsed.currency === 'EUR') {
+        this.walletCurrency = parsed.currency;
+      }
+      if (typeof parsed.fxInrPerUsd === 'number' && parsed.fxInrPerUsd > 1) {
+        this.fxInrPerUsd = parsed.fxInrPerUsd;
+      }
+      if (typeof parsed.fxEurPerUsd === 'number' && parsed.fxEurPerUsd > 0.1) {
+        this.fxEurPerUsd = parsed.fxEurPerUsd;
+      }
+      if (typeof parsed.hardStopAtCap === 'boolean') this.walletHardStop = parsed.hardStopAtCap;
+      if (Array.isArray(parsed.ledger)) this.ledger = parsed.ledger.slice(0, 120);
+    } catch {
+      // ignore
+    }
+  }
+
+  private persistWalletState(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: WalletSettingsState = {
+        capUsd: this.walletCapUsd,
+        spentUsd: this.spentUsd,
+        currency: this.walletCurrency,
+        fxInrPerUsd: this.fxInrPerUsd,
+        fxEurPerUsd: this.fxEurPerUsd,
+        hardStopAtCap: this.walletHardStop,
+        ledger: this.ledger.slice(0, 120),
+      };
+      window.localStorage.setItem(LOCAL_WALLET_STATE_KEY, JSON.stringify(payload));
     } catch {
       // ignore
     }
   }
 
   public setWalletCap(capUsd: number): void {
-    if (capUsd > 0) this.walletCapUsd = capUsd;
+    if (capUsd > 0) {
+      this.walletCapUsd = Number(capUsd.toFixed(2));
+      this.persistWalletState();
+    }
+  }
+
+  public setWalletSettings(patch: {
+    capUsd?: number;
+    currency?: WalletCurrencyCode;
+    fxInrPerUsd?: number;
+    fxEurPerUsd?: number;
+    hardStopAtCap?: boolean;
+  }): void {
+    if (typeof patch.capUsd === 'number' && patch.capUsd > 0) {
+      this.walletCapUsd = Number(patch.capUsd.toFixed(2));
+    }
+    if (patch.currency) this.walletCurrency = patch.currency;
+    if (typeof patch.fxInrPerUsd === 'number' && patch.fxInrPerUsd > 1) {
+      this.fxInrPerUsd = patch.fxInrPerUsd;
+    }
+    if (typeof patch.fxEurPerUsd === 'number' && patch.fxEurPerUsd > 0.1) {
+      this.fxEurPerUsd = patch.fxEurPerUsd;
+    }
+    if (typeof patch.hardStopAtCap === 'boolean') {
+      this.walletHardStop = patch.hardStopAtCap;
+    }
+    this.persistWalletState();
+  }
+
+  public resetWalletSpend(): void {
+    this.spentUsd = 0;
+    this.ledger = [];
+    this.persistWalletState();
+  }
+
+  public formatUsdInWalletCurrency(usd: number, decimals = 2): string {
+    if (this.walletCurrency === 'INR') {
+      return `₹${(usd * this.fxInrPerUsd).toFixed(decimals)}`;
+    }
+    if (this.walletCurrency === 'EUR') {
+      return `€${(usd * this.fxEurPerUsd).toFixed(decimals)}`;
+    }
+    return `$${usd.toFixed(decimals)}`;
+  }
+
+  public exportWalletCsv(): string {
+    const header = 'timestamp,capability,provider,model,dealId,agentRole,inputTokens,outputTokens,durationMs,costUsd,note';
+    const rows = this.ledger.map((r) =>
+      [
+        r.timestamp,
+        r.capability,
+        r.providerId,
+        r.modelId,
+        r.dealId || '',
+        r.agentRole || '',
+        r.inputTokens,
+        r.outputTokens,
+        r.durationMs,
+        r.actualCostUsd.toFixed(6),
+        `"${(r.note || '').replace(/"/g, '""')}"`,
+      ].join(',')
+    );
+    return [header, ...rows].join('\n');
+  }
+
+  public getModelPricing(modelId: string): ModelPricingRate {
+    const hit = this.catalogModels.find((m) => m.id === modelId);
+    if (hit) return inferModelPricing(hit);
+    return inferModelPricing({ id: modelId });
+  }
+
+  public setLiveTranslationOverride(modelId: string): void {
+    this.liveTranslationOverride = modelId.trim();
+    if (this.liveTranslationOverride) {
+      this.selectedModelIds.add(this.liveTranslationOverride);
+    }
+    this.persistRoutingPreferences();
+  }
+
+  public applyRoutingPreset(preset: RoutingPresetId): void {
+    if (preset === 'economy') {
+      this.processMap = {
+        live_voice: 'gemini-live-1',
+        decision_triage: 'gemini-decision-2',
+        deep_synthesis: 'gemini-3.5-flash-lite',
+        vision_ocr: 'mistralai/mistral-ocr-4.1',
+        web_research: 'gemini-3.5-flash-lite',
+        speech_stt_tts: 'sarvam-m',
+        tts_briefing: 'sarvam-m',
+      };
+    } else if (preset === 'balanced') {
+      this.processMap = {
+        live_voice: 'gemini-live-1',
+        decision_triage: 'gemini-3.5-flash-lite',
+        deep_synthesis: 'gemini-2.5-pro',
+        vision_ocr: 'gemini-2.5-pro',
+        web_research: 'gemini-2.5-pro',
+        speech_stt_tts: 'sarvam-m',
+        tts_briefing: 'sarvam-m',
+      };
+    } else {
+      this.processMap = {
+        live_voice: 'gemini-live-duplex-1',
+        decision_triage: 'gemini-3.5-flash-lite',
+        deep_synthesis: 'anthropic/claude-sonnet-4.5',
+        vision_ocr: 'openai/gpt-5.1',
+        web_research: 'gemini-2.5-pro',
+        speech_stt_tts: 'sarvam-m',
+        tts_briefing: 'sarvam-m',
+      };
+    }
+    Object.values(this.processMap).forEach((id) => this.selectedModelIds.add(id));
+    this.persistRoutingPreferences();
+  }
+
+  public simulateSessionCost(input: SessionCostSimulationInput): SessionCostSimulationResult {
+    const pVoice = this.getModelPricing(this.processMap.live_voice);
+    const pTriage = this.getModelPricing(this.processMap.decision_triage);
+    const pTrans = this.liveTranslationOverride
+      ? this.getModelPricing(this.liveTranslationOverride)
+      : pTriage;
+    const pDeep = this.getModelPricing(this.processMap.deep_synthesis);
+    const pVision = this.getModelPricing(this.processMap.vision_ocr);
+    const pWeb = this.getModelPricing(this.processMap.web_research);
+    const pSpeech = this.getModelPricing(this.processMap.speech_stt_tts);
+
+    const voiceCost = input.voiceMinutes * (pVoice.audioPerMinUsd ?? 0.014);
+    const triageCost =
+      input.triageAndTranslateTurns *
+      ((600 * pTriage.inputPer1MUsd + 160 * pTriage.outputPer1MUsd) / 1_000_000);
+    const transCost =
+      Math.round(input.triageAndTranslateTurns * 0.45) *
+      ((260 * pTrans.inputPer1MUsd + 120 * pTrans.outputPer1MUsd) / 1_000_000);
+    const deepCost =
+      input.deepAgentTurns *
+      ((4500 * pDeep.inputPer1MUsd + 1200 * pDeep.outputPer1MUsd) / 1_000_000);
+    const visionCost =
+      input.visionOcrPages *
+      ((pVision.visionPerImageUsd ?? 0.0025) +
+        (1800 * pVision.inputPer1MUsd + 600 * pVision.outputPer1MUsd) / 1_000_000);
+    const researchCost =
+      input.researchQueries *
+      ((pWeb.searchPerQueryUsd ?? 0.03) +
+        (3200 * pWeb.inputPer1MUsd + 1100 * pWeb.outputPer1MUsd) / 1_000_000);
+    const speechCost = input.ttsNarrations * 0.4 * (pSpeech.audioPerMinUsd ?? 0.01);
+
+    const bySlot: SessionCostSimulationResult['bySlot'] = [
+      {
+        slotId: 'live_voice',
+        label: '1. Live Duplex Audio',
+        modelId: this.processMap.live_voice,
+        costUsd: Number(voiceCost.toFixed(5)),
+      },
+      {
+        slotId: 'decision_triage',
+        label: '2. Fast Triage & Decisions',
+        modelId: this.processMap.decision_triage,
+        costUsd: Number(triageCost.toFixed(5)),
+      },
+      {
+        slotId: 'live_translation',
+        label: '2b. Live Room Translation',
+        modelId: this.liveTranslationOverride || `${this.processMap.decision_triage} (Slot 2)`,
+        costUsd: Number(transCost.toFixed(5)),
+      },
+      {
+        slotId: 'deep_synthesis',
+        label: '3. Deep Agents & Dossier',
+        modelId: this.processMap.deep_synthesis,
+        costUsd: Number(deepCost.toFixed(5)),
+      },
+      {
+        slotId: 'vision_ocr',
+        label: '4. Vision & RFP OCR',
+        modelId: this.processMap.vision_ocr,
+        costUsd: Number(visionCost.toFixed(5)),
+      },
+      {
+        slotId: 'web_research',
+        label: '5. Grounded Research (Role 12)',
+        modelId: this.processMap.web_research,
+        costUsd: Number(researchCost.toFixed(5)),
+      },
+      {
+        slotId: 'speech_stt_tts',
+        label: '6. Speech Transcribe & TTS',
+        modelId: this.processMap.speech_stt_tts,
+        costUsd: Number(speechCost.toFixed(5)),
+      },
+    ];
+
+    const totalUsd = Number(bySlot.reduce((acc, s) => acc + s.costUsd, 0).toFixed(5));
+    return { totalUsd, bySlot };
   }
 
   public async fetchKoshCatalog(forceRefresh = false): Promise<RegistryModelItem[]> {
@@ -320,6 +675,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
                 tier?: string;
                 active?: boolean;
                 capabilities?: string[];
+                pricing?: { prompt?: number; completion?: number; inputPer1M?: number; outputPer1M?: number };
               }>;
             }>;
             models?: Array<{
@@ -328,6 +684,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
               tier?: string;
               active?: boolean;
               capabilities?: string[];
+              pricing?: { prompt?: number; completion?: number; inputPer1M?: number; outputPer1M?: number };
             }>;
           }>;
           labs?: Array<{
@@ -348,12 +705,26 @@ export class KoshVaultBridge implements VaultBridgeLike {
         const normalized: RegistryModelItem[] = [];
         const seen = new Set<string>();
 
-        // Always keep primary Live / Decision models at the top of the list
         for (let i = 0; i < FALLBACK_MODELS.length; i++) {
           const fb = FALLBACK_MODELS[i];
           normalized.push(fb);
           seen.add(fb.id);
         }
+
+        const extractPricing = (mod: {
+          id: string;
+          tier?: string;
+          pricing?: { prompt?: number; completion?: number; inputPer1M?: number; outputPer1M?: number };
+        }): ModelPricingRate => {
+          if (mod.pricing && (mod.pricing.inputPer1M || mod.pricing.prompt)) {
+            const inRate = mod.pricing.inputPer1M ?? (mod.pricing.prompt ?? 0) * 1_000_000;
+            const outRate = mod.pricing.outputPer1M ?? (mod.pricing.completion ?? 0) * 1_000_000;
+            if (inRate > 0 || outRate > 0) {
+              return { inputPer1MUsd: Number(inRate.toFixed(3)), outputPer1MUsd: Number(outRate.toFixed(3)) };
+            }
+          }
+          return inferModelPricing({ id: mod.id, tier: mod.tier });
+        };
 
         if (Array.isArray(raw.providers)) {
           for (let i = 0; i < raw.providers.length; i++) {
@@ -379,6 +750,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
                     tier: mod.tier || 'standard',
                     capabilities: mod.capabilities || fam.capabilities || ['chat'],
                     enabled: mod.active !== false,
+                    pricing: extractPricing(mod),
                   });
                 }
               }
@@ -398,6 +770,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
                   tier: mod.tier || 'standard',
                   capabilities: mod.capabilities || ['chat'],
                   enabled: mod.active !== false,
+                  pricing: extractPricing(mod),
                 });
               }
             }
@@ -421,13 +794,14 @@ export class KoshVaultBridge implements VaultBridgeLike {
                 tier: mod.tier || 'standard',
                 capabilities: mod.capabilities || ['chat'],
                 enabled: mod.enabled !== false,
+                pricing: inferModelPricing({ id: mod.id, tier: mod.tier }),
               });
             }
           }
         }
 
         this.catalogModels = normalized;
-        this.catalogVersion = raw.schemaVersion || raw.version || '2.0.0-live';
+        this.catalogVersion = raw.schemaVersion || raw.version || '3.2.0-live';
         this.catalogSyncedAt = new Date().toISOString();
       } catch {
         this.catalogSyncedAt = new Date().toISOString();
@@ -658,7 +1032,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
       }
     }
 
-    // Auto- detect provider by key prefix if a custom key slot was used
     this.keys.forEach((val, keyId) => {
       if (keyId === 'custom') {
         if (val.indexOf('AIza') === 0 && !this.keys.has('google')) {
@@ -692,7 +1065,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
   public async discoverDriveVaults(accessToken: string): Promise<DiscoveredDriveVault[]> {
     if (!accessToken || accessToken === 'sandbox-local-token') return [];
 
-    // 1. Check designated YantraVault folder first (matching Yantra SDK VaultManager)
     let designatedFolderId = '';
     try {
       const fq = encodeURIComponent(
@@ -867,6 +1239,11 @@ export class KoshVaultBridge implements VaultBridgeLike {
 
   public setProcessModel(slot: ProcessSlotId, modelId: string): void {
     this.processMap[slot] = modelId;
+    if (slot === 'speech_stt_tts') {
+      this.processMap.tts_briefing = modelId;
+    } else if (slot === 'tts_briefing') {
+      this.processMap.speech_stt_tts = modelId;
+    }
     this.selectedModelIds.add(modelId);
     this.persistRoutingPreferences();
   }
@@ -874,7 +1251,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
   public getProviderWallet(_labId: string): { exhausted?: boolean; remainingUsd?: number } {
     const remaining = Math.max(0, Number((this.walletCapUsd - this.spentUsd).toFixed(6)));
     return {
-      exhausted: this.spentUsd >= this.walletCapUsd,
+      exhausted: this.walletHardStop && this.spentUsd >= this.walletCapUsd,
       remainingUsd: remaining,
     };
   }
@@ -888,6 +1265,8 @@ export class KoshVaultBridge implements VaultBridgeLike {
     inputTokens?: number;
     outputTokens?: number;
     durationMs?: number;
+    dealId?: string;
+    agentRole?: string;
     note?: string;
   }): LedgerRecord {
     const cost = Math.max(0, Number(input.actualCostUsd) || 0);
@@ -902,10 +1281,13 @@ export class KoshVaultBridge implements VaultBridgeLike {
       inputTokens: input.inputTokens ?? 0,
       outputTokens: input.outputTokens ?? 0,
       durationMs: input.durationMs ?? 0,
+      dealId: input.dealId,
+      agentRole: input.agentRole,
       note: input.note,
     };
     this.ledger.unshift(entry);
-    if (this.ledger.length > 50) this.ledger.length = 50;
+    if (this.ledger.length > 120) this.ledger.length = 120;
+    this.persistWalletState();
     return entry;
   }
 
@@ -913,8 +1295,12 @@ export class KoshVaultBridge implements VaultBridgeLike {
     systemPrompt: string;
     userPrompt: string;
     appId?: string;
+    dealId?: string;
+    agentRole?: string;
   }): Promise<string | null> {
     if (!this.unlocked || this.keys.size === 0) return null;
+    if (this.walletHardStop && this.spentUsd >= this.walletCapUsd) return null;
+
     const requestedId = this.processMap.deep_synthesis;
     const resolvedId =
       requestedId === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : requestedId;
@@ -928,6 +1314,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
 
     const useOpenRouter = !directKey && Boolean(orKey);
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const rate = this.getModelPricing(modelSpec.id);
 
     try {
       if (!useOpenRouter && modelSpec.protocol === 'google-gemini') {
@@ -941,7 +1328,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: params.systemPrompt }] },
               contents: [{ role: 'user', parts: [{ text: params.userPrompt }] }],
-              generationConfig: { temperature: 0.35, maxOutputTokens: 420 },
+              generationConfig: { temperature: 0.35, maxOutputTokens: 480 },
             }),
           });
           if (!resp.ok) continue;
@@ -955,15 +1342,20 @@ export class KoshVaultBridge implements VaultBridgeLike {
           );
           const inTok = Math.ceil((params.systemPrompt.length + params.userPrompt.length) / 4);
           const outTok = Math.ceil(text.length / 4);
+          const cidRate = this.getModelPricing(cid);
           this.recordWalletLedgerEntry({
             appId: params.appId || 'anchor',
             capability: 'deep_synthesis',
             providerId: 'google',
             modelId: cid,
-            actualCostUsd: Number(((inTok * 1.25 + outTok * 5.0) / 1_000_000).toFixed(6)),
+            actualCostUsd: Number(
+              ((inTok * cidRate.inputPer1MUsd + outTok * cidRate.outputPer1MUsd) / 1_000_000).toFixed(6)
+            ),
             inputTokens: inTok,
             outputTokens: outTok,
             durationMs: dt,
+            dealId: params.dealId,
+            agentRole: params.agentRole,
             note: 'Live Kosh synthesis',
           });
           return text;
@@ -989,7 +1381,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
             { role: 'user', content: params.userPrompt },
           ],
           temperature: 0.35,
-          max_tokens: 420,
+          max_tokens: 480,
         }),
       });
       if (!resp.ok) return null;
@@ -1008,10 +1400,14 @@ export class KoshVaultBridge implements VaultBridgeLike {
         capability: 'deep_synthesis',
         providerId: useOpenRouter ? 'openrouter' : modelSpec.providerId,
         modelId: targetModel,
-        actualCostUsd: Number(((inTok * 1.5 + outTok * 6.0) / 1_000_000).toFixed(6)),
+        actualCostUsd: Number(
+          ((inTok * rate.inputPer1MUsd + outTok * rate.outputPer1MUsd) / 1_000_000).toFixed(6)
+        ),
         inputTokens: inTok,
         outputTokens: outTok,
         durationMs: dt,
+        dealId: params.dealId,
+        agentRole: params.agentRole,
         note: 'Live Kosh synthesis',
       });
       return text;
@@ -1020,11 +1416,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
     }
   }
 
-  /**
-   * Dual-Track Multilingual Room Sidecar ("Speak Local, Log English"):
-   * Detects non-English scripts or room utterances and normalizes them into clean English
-   * for the transcript below while tagging the detected room language.
-   */
   public async normalizeTranscriptTurnToEnglish(
     rawText: string,
     speaker: 'user' | 'agent'
@@ -1038,8 +1429,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
       return { englishText: '', detectedLanguage: null, wasTranslated: false };
     }
 
-    // Detect non-ASCII scripts (Devanagari, Tamil, Telugu, Bengali, Assamese, CJK, Arabic, European accents)
-    // or common romanized non-English greetings/phrases
     const hasDevanagari = /[\u0900-\u097F]/.test(clean);
     const hasBengaliAssamese = /[\u0980-\u09FF]/.test(clean);
     const hasGurmukhi = /[\u0A00-\u0A7F]/.test(clean);
@@ -1095,10 +1484,14 @@ export class KoshVaultBridge implements VaultBridgeLike {
     const sysPrompt =
       'You are a real-time executive meeting transcript normalizer. Identify the spoken language and translate/normalize the utterance into clear, natural English preserving all technical AI/datacenter numbers (GPUs, kW, PUE, cities). If already 100% standard English, reply ONLY with SAME. Otherwise reply strictly in the format: LANG: <Language Name> | EN: <Clean English translation>';
 
+    const preferredTransModel = this.liveTranslationOverride || this.processMap.decision_triage;
+
     try {
       let out = '';
       if (googleKey) {
-        const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro'];
+        const modelsToTry = [preferredTransModel, 'gemini-3.5-flash-lite', 'gemini-2.5-pro'].filter(
+          (m) => m && !m.includes('/') && !m.includes('sarvam') && !m.includes('decision')
+        );
         for (let i = 0; i < modelsToTry.length; i++) {
           const mid = modelsToTry[i];
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mid)}:generateContent?key=${encodeURIComponent(googleKey)}`;
@@ -1116,7 +1509,24 @@ export class KoshVaultBridge implements VaultBridgeLike {
             candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
           };
           out = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-          if (out) break;
+          if (out) {
+            const rate = this.getModelPricing(mid);
+            const inTok = Math.ceil((sysPrompt.length + clean.length) / 4);
+            const outTok = Math.ceil(out.length / 4);
+            this.recordWalletLedgerEntry({
+              appId: 'anchor',
+              capability: 'live_translation',
+              providerId: 'google',
+              modelId: mid,
+              actualCostUsd: Number(
+                ((inTok * rate.inputPer1MUsd + outTok * rate.outputPer1MUsd) / 1_000_000).toFixed(6)
+              ),
+              inputTokens: inTok,
+              outputTokens: outTok,
+              note: `Live translation (${scriptGuess})`,
+            });
+            break;
+          }
         }
       } else if (orKey) {
         const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -1126,7 +1536,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            model: 'google/gemini-2.5-flash',
+            model: preferredTransModel.includes('/') ? preferredTransModel : 'google/gemini-2.5-flash',
             messages: [
               { role: 'system', content: sysPrompt },
               { role: 'user', content: `Speaker (${speaker}): ${clean}` },
@@ -1179,6 +1589,11 @@ export class KoshVaultBridge implements VaultBridgeLike {
     hasLocalEncryptedVault: boolean;
     walletCapUsd: number;
     spentUsd: number;
+    walletCurrency: WalletCurrencyCode;
+    fxInrPerUsd: number;
+    fxEurPerUsd: number;
+    walletHardStop: boolean;
+    liveTranslationOverride: string;
     catalogVersion: string;
     catalogSyncedAt: string | null;
     catalogModels: RegistryModelItem[];
@@ -1197,6 +1612,11 @@ export class KoshVaultBridge implements VaultBridgeLike {
       hasLocalEncryptedVault: this.hasLocalEncryptedVault(),
       walletCapUsd: this.walletCapUsd,
       spentUsd: this.spentUsd,
+      walletCurrency: this.walletCurrency,
+      fxInrPerUsd: this.fxInrPerUsd,
+      fxEurPerUsd: this.fxEurPerUsd,
+      walletHardStop: this.walletHardStop,
+      liveTranslationOverride: this.liveTranslationOverride,
       catalogVersion: this.catalogVersion,
       catalogSyncedAt: this.catalogSyncedAt,
       catalogModels: [...this.catalogModels],

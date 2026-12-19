@@ -5,6 +5,8 @@ import type {
   DiscoveredDriveVault,
   KoshVaultBridge,
   ProcessSlotId,
+  RoutingPresetId,
+  WalletCurrencyCode,
 } from '../platform/vault/koshVaultBridge';
 import {
   clearBrandLogo,
@@ -15,11 +17,15 @@ import {
   type StoredBrandLogo,
 } from '../platform/canvas/multiCanvasEngine';
 
+export type KoshDrawerTabId = 'vault' | 'selection' | 'routing' | 'wallet' | 'canvas';
+
 export interface KoshVaultDrawerProps {
   appSlug: string;
   vault: KoshVaultBridge;
   googleAccessToken?: string;
   userEmail?: string;
+  activeDealId?: string;
+  initialTab?: KoshDrawerTabId;
   personaId: string;
   onSelectPersona: (id: string) => void;
   canvasTheme: CanvasSurfaceThemeId;
@@ -29,13 +35,49 @@ export interface KoshVaultDrawerProps {
   logos: Partial<Record<BrandLogoSlot, StoredBrandLogo>>;
   onLogosChanged: () => void;
   onVaultUpdated: () => void;
+  onRequestDriveConnect?: () => Promise<string | undefined>;
 }
 
-const SLOT_LABELS: Array<{ id: ProcessSlotId; label: string; hint: string }> = [
-  { id: 'live_voice', label: '1. Live Spoken Voice', hint: 'Real-time mic & speaker dialog with Vidur' },
-  { id: 'decision_triage', label: '2. Parallel Decision Triage', hint: 'Fast turn stance & rubric checks' },
-  { id: 'deep_synthesis', label: '3. Deep Executive Synthesis', hint: 'Vision flywheels & architectural advice' },
-  { id: 'tts_briefing', label: '4. Briefing Narration', hint: 'Spoken executive walkthroughs' },
+const CORE_SLOT_LABELS: Array<{ id: ProcessSlotId; label: string; hint: string }> = [
+  { id: 'live_voice', label: '1. Live Duplex Audio', hint: 'Real-time spoken room + 1-FPS whiteboard sight' },
+  { id: 'decision_triage', label: '2. Fast Triage & Live Translation', hint: 'Intent routing, Hands-Up & English boardroom log' },
+  { id: 'deep_synthesis', label: '3. Deep Reasoning, Agents & Dossier', hint: 'Lane-2 specialist agents, JSON specs & Living Dossier' },
+  { id: 'vision_ocr', label: '4. Vision & Document OCR', hint: '2-way iPad whiteboard, Sample Lab & RFP PDF tables' },
+  { id: 'web_research', label: '5. Grounded Live Research (Role 12)', hint: 'Search-cited regional use cases & market intel' },
+  { id: 'speech_stt_tts', label: '6. Speech — Transcribe & Regional TTS', hint: 'Sarvam Bulbul narration & session transcription' },
+];
+
+const SIM_SCENARIOS = [
+  {
+    id: 'quick',
+    label: 'Quick Check-In (15m)',
+    voiceMinutes: 15,
+    triageAndTranslateTurns: 18,
+    deepAgentTurns: 4,
+    visionOcrPages: 1,
+    researchQueries: 1,
+    ttsNarrations: 2,
+  },
+  {
+    id: 'workshop',
+    label: 'Client Workshop (45m)',
+    voiceMinutes: 45,
+    triageAndTranslateTurns: 50,
+    deepAgentTurns: 14,
+    visionOcrPages: 4,
+    researchQueries: 3,
+    ttsNarrations: 6,
+  },
+  {
+    id: 'rfp_sprint',
+    label: 'Heavy RFP Sprint (90m)',
+    voiceMinutes: 90,
+    triageAndTranslateTurns: 110,
+    deepAgentTurns: 30,
+    visionOcrPages: 25,
+    researchQueries: 8,
+    ttsNarrations: 10,
+  },
 ];
 
 export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
@@ -43,6 +85,8 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
   vault,
   googleAccessToken,
   userEmail = 'architect@workspace',
+  activeDealId,
+  initialTab = 'vault',
   personaId,
   onSelectPersona,
   canvasTheme,
@@ -52,8 +96,9 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
   logos,
   onLogosChanged,
   onVaultUpdated,
+  onRequestDriveConnect,
 }) => {
-  const [tab, setTab] = useState<'vault' | 'selection' | 'routing' | 'canvas'>('vault');
+  const [tab, setTab] = useState<KoshDrawerTabId>(initialTab);
   const [vaultPassphrase, setVaultPassphrase] = useState<string>('');
   const [showEditKeys, setShowEditKeys] = useState<boolean>(false);
   const [geminiKey, setGeminiKey] = useState<string>(() => vault.getProviderKey('google'));
@@ -67,12 +112,23 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
     () => vault.getCachedDriveVaults()[0]?.id || ''
   );
   const [modelFilter, setModelFilter] = useState<string>('');
-  const [showAllModels, setShowAllModels] = useState<boolean>(false);
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
   const [tick, setTick] = useState<number>(0);
 
-  // Stable callback ref — prevents useEffect re-trigger loops when parent re-renders!
+  const [simScenarioId, setSimScenarioId] = useState<string>('workshop');
+  const [simVoiceMins, setSimVoiceMins] = useState<number>(45);
+  const [simAgentTurns, setSimAgentTurns] = useState<number>(14);
+  const [simResearchCount, setSimResearchCount] = useState<number>(3);
+  const [simVisionPages, setSimVisionPages] = useState<number>(4);
+  const [prevSimUsd, setPrevSimUsd] = useState<number | null>(null);
+
+  const [walletScope, setWalletScope] = useState<'all' | 'deal'>('all');
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
   const onVaultUpdatedRef = useRef(onVaultUpdated);
   onVaultUpdatedRef.current = onVaultUpdated;
 
@@ -81,7 +137,6 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
     return vault.getSnapshot();
   }, [vault, tick]);
 
-  // Run catalog fetch & automatic cloud vault discovery ONCE on drawer mount
   useEffect(() => {
     let alive = true;
     void vault.fetchKoshCatalog(false).then(() => {
@@ -118,15 +173,26 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
     onVaultUpdatedRef.current();
   }
 
-  async function handleScanDriveVaults(): Promise<DiscoveredDriveVault[]> {
-    if (!googleAccessToken || googleAccessToken === 'sandbox-local-token') {
-      setStatusMsg('Sign in with Google OAuth to scan your cloud YantraVault folder.');
-      return [];
+  async function resolveDriveToken(): Promise<string | undefined> {
+    if (googleAccessToken && googleAccessToken !== 'sandbox-local-token') {
+      return googleAccessToken;
     }
+    if (onRequestDriveConnect) {
+      return onRequestDriveConnect();
+    }
+    return undefined;
+  }
+
+  async function handleScanDriveVaults(): Promise<DiscoveredDriveVault[]> {
     setBusy(true);
-    setStatusMsg('Scanning Google Drive for .yantra-vault files...');
+    setStatusMsg('Connecting to Google Drive and scanning for .yantra-vault files...');
     try {
-      const files = await vault.discoverDriveVaults(googleAccessToken);
+      const token = await resolveDriveToken();
+      if (!token) {
+        setStatusMsg('Connect Google Drive to scan your cloud YantraVault folder.');
+        return [];
+      }
+      const files = await vault.discoverDriveVaults(token);
       setDriveVaults(files);
       if (files[0]) setSelectedDriveVaultId(files[0].id);
       setStatusMsg(
@@ -154,14 +220,15 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
     try {
       let targetVaultId = selectedDriveVaultId;
       let currentList = driveVaults;
+      const token =
+        googleAccessToken && googleAccessToken !== 'sandbox-local-token'
+          ? googleAccessToken
+          : !vault.hasLocalEncryptedVault() && onRequestDriveConnect
+            ? await onRequestDriveConnect().catch(() => undefined)
+            : undefined;
 
-      // Auto-discover Drive vault if user clicked Unlock directly before scanning!
-      if (
-        !targetVaultId &&
-        googleAccessToken &&
-        googleAccessToken !== 'sandbox-local-token'
-      ) {
-        currentList = await vault.discoverDriveVaults(googleAccessToken);
+      if (!targetVaultId && token) {
+        currentList = await vault.discoverDriveVaults(token);
         setDriveVaults(currentList);
         if (currentList[0]) {
           targetVaultId = currentList[0].id;
@@ -169,10 +236,10 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
         }
       }
 
-      if (targetVaultId && googleAccessToken && googleAccessToken !== 'sandbox-local-token') {
+      if (targetVaultId && token) {
         const meta = currentList.find((v) => v.id === targetVaultId);
         const labs = await vault.unlockDriveVaultFile(
-          googleAccessToken,
+          token,
           targetVaultId,
           meta?.name || 'cloud.yantra-vault',
           pass
@@ -213,13 +280,15 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
     });
     if (!vaultPassphrase.trim()) {
       notifyParentAndRefreshInputs();
-      setStatusMsg('Keys active for this session! Add a master passphrase above if you want to save an encrypted .yantra-vault.');
+      setStatusMsg('Keys active for this session! Add a master passphrase above to save an encrypted .yantra-vault.');
       return;
     }
     setBusy(true);
     try {
-      if (pushToDrive && googleAccessToken && googleAccessToken !== 'sandbox-local-token') {
-        await vault.syncEncryptedVaultToDrive(googleAccessToken, vaultPassphrase, userEmail);
+      if (pushToDrive) {
+        const token = await resolveDriveToken();
+        if (!token) throw new Error('Google Drive authorization required to sync .yantra-vault.');
+        await vault.syncEncryptedVaultToDrive(token, vaultPassphrase, userEmail);
         setStatusMsg('Encrypted .yantra-vault saved to Google Drive (YantraVault).');
       } else {
         await vault.saveEncryptedVaultEnvelope(vaultPassphrase, userEmail);
@@ -247,12 +316,12 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
 
   const curatedModels = useMemo(() => {
     const chosen = snap.catalogModels.filter((m) => selectedSet.has(m.id));
-    return chosen.length > 0 ? chosen : snap.catalogModels.slice(0, 8);
+    return chosen.length > 0 ? chosen : snap.catalogModels.slice(0, 10);
   }, [snap.catalogModels, selectedSet]);
 
   const filteredCatalog = useMemo(() => {
     const q = modelFilter.trim().toLowerCase();
-    const list = !q
+    return !q
       ? snap.catalogModels
       : snap.catalogModels.filter(
           (m) =>
@@ -260,50 +329,79 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
             m.id.toLowerCase().indexOf(q) >= 0 ||
             m.providerName.toLowerCase().indexOf(q) >= 0
         );
-    return showAllModels || q.length > 0 ? list : list.slice(0, 50);
-  }, [snap.catalogModels, modelFilter, showAllModels]);
+  }, [snap.catalogModels, modelFilter]);
+
+  const simResult = useMemo(
+    () =>
+      vault.simulateSessionCost({
+        voiceMinutes: simVoiceMins,
+        triageAndTranslateTurns: Math.max(10, Math.round(simVoiceMins * 1.1)),
+        deepAgentTurns: simAgentTurns,
+        visionOcrPages: simVisionPages,
+        researchQueries: simResearchCount,
+        ttsNarrations: Math.max(2, Math.round(simAgentTurns * 0.4)),
+      }),
+    [vault, tick, simVoiceMins, simAgentTurns, simVisionPages, simResearchCount]
+  );
+
+  function triggerRoutingChange(fn: () => void): void {
+    setPrevSimUsd(simResult.totalUsd);
+    fn();
+    setTick((t) => t + 1);
+    onVaultUpdatedRef.current();
+  }
+
+  const filteredLedger = useMemo(() => {
+    if (walletScope === 'deal' && activeDealId) {
+      return snap.ledger.filter((r) => r.dealId === activeDealId);
+    }
+    return snap.ledger;
+  }, [snap.ledger, walletScope, activeDealId]);
+
+  const spendByCapability = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredLedger.forEach((r) => {
+      map.set(r.capability, (map.get(r.capability) || 0) + r.actualCostUsd);
+    });
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [filteredLedger]);
+
+  const walletPct = Math.min(100, Math.round((snap.spentUsd / Math.max(0.01, snap.walletCapUsd)) * 100));
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className={'shell-btn ' + (tab === 'vault' ? 'primary' : '')}
-          onClick={() => setTab('vault')}
-        >
-          1. Key Vault
-        </button>
-        <button
-          type="button"
-          className={'shell-btn ' + (tab === 'selection' ? 'primary' : '')}
-          onClick={() => setTab('selection')}
-        >
-          2. Kosh Models ({snap.selectedModelIds.length})
-        </button>
-        <button
-          type="button"
-          className={'shell-btn ' + (tab === 'routing' ? 'primary' : '')}
-          onClick={() => setTab('routing')}
-        >
-          3. Routing
-        </button>
-        <button
-          type="button"
-          className={'shell-btn ' + (tab === 'canvas' ? 'primary' : '')}
-          onClick={() => setTab('canvas')}
-        >
-          4. Theme &amp; Persona
-        </button>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 10 }}>
+      <div style={{ flexShrink: 0, display: 'grid', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+          {(
+            [
+              { id: 'vault', label: '1. Key Vault' },
+              { id: 'selection', label: `2. Kosh Models (${snap.selectedModelIds.length})` },
+              { id: 'routing', label: '3. Routing & Sim' },
+              { id: 'wallet', label: `4. Wallet (${vault.formatUsdInWalletCurrency(snap.spentUsd, 2)})` },
+              { id: 'canvas', label: '5. Theme' },
+            ] as Array<{ id: KoshDrawerTabId; label: string }>
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={'shell-btn ' + (tab === t.id ? 'primary' : '')}
+              style={{ padding: '6px 9px', fontSize: 12 }}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {statusMsg && (
+          <div className="card-calm mono-tag" style={{ marginBottom: 0, padding: '8px 10px' }}>
+            {statusMsg}
+          </div>
+        )}
       </div>
 
-      {statusMsg && (
-        <div className="card-calm mono-tag" style={{ marginBottom: 0 }}>
-          {statusMsg}
-        </div>
-      )}
-
       {tab === 'vault' && (
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div className="drawer-scroll-region" style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
           {snap.isKeyed ? (
             <div
               className="card-calm"
@@ -424,7 +522,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
 
               <SecretPasskeyInput
                 secretId={`${appSlug}-provider-google-gemini`}
-                label="Google Gemini API Key (Enables Live Voice with Vidur + Decision 2)"
+                label="Google Gemini API Key (Live Duplex Voice + Decision 2 + Grounding)"
                 placeholder="AIza..."
                 accountHint={userEmail}
                 value={geminiKey}
@@ -438,7 +536,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
 
               <SecretPasskeyInput
                 secretId={`${appSlug}-provider-openrouter`}
-                label="OpenRouter API Key (Multi-Lab Synthesis)"
+                label="OpenRouter API Key (Multi-Lab Synthesis & OCR)"
                 placeholder="sk-or-v1-..."
                 accountHint={userEmail}
                 value={openRouterKey}
@@ -452,7 +550,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
 
               <SecretPasskeyInput
                 secretId={`${appSlug}-provider-anthropic`}
-                label="Anthropic API Key (Optional)"
+                label="Anthropic API Key (Optional Direct)"
                 placeholder="sk-ant-..."
                 accountHint={userEmail}
                 value={anthropicKey}
@@ -466,7 +564,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
 
               <SecretPasskeyInput
                 secretId={`${appSlug}-provider-sarvam`}
-                label="Sarvam AI Key (Optional Indic Audio/Text)"
+                label="Sarvam AI Key (Indic Bulbul TTS / Saaras Translation)"
                 placeholder="sarvam-..."
                 accountHint={userEmail}
                 value={sarvamKey}
@@ -487,16 +585,14 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
                 >
                   Save &amp; Encrypt Locally
                 </button>
-                {googleAccessToken && googleAccessToken !== 'sandbox-local-token' && (
-                  <button
-                    type="button"
-                    className="shell-btn accent"
-                    disabled={busy}
-                    onClick={() => void handleSaveAndEncryptVault(true)}
-                  >
-                    Sync .yantra-vault to Drive
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="shell-btn accent"
+                  disabled={busy}
+                  onClick={() => void handleSaveAndEncryptVault(true)}
+                >
+                  Sync .yantra-vault to Drive
+                </button>
               </div>
             </div>
           )}
@@ -504,13 +600,13 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
       )}
 
       {tab === 'selection' && (
-        <div style={{ display: 'grid', gap: 10 }}>
-          <div className="card-calm" style={{ marginBottom: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 10 }}>
+          <div className="card-calm" style={{ marginBottom: 0, flexShrink: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div>
                 <strong>Kosh Global Model Registry</strong>
                 <div className="mono-tag" style={{ marginTop: 2 }}>
-                  {snap.catalogModels.length} Models Available &middot; {snap.selectedModelIds.length} Selected
+                  {snap.catalogModels.length} Models Available &middot; {snap.selectedModelIds.length} Selected &middot; Showing {filteredCatalog.length}
                 </div>
               </div>
               <button
@@ -530,16 +626,26 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
             <input
               className="shell-input"
               style={{ marginTop: 8 }}
-              placeholder="Search models by name or provider (e.g. gemini, claude, sarvam)..."
+              placeholder="Search models by name or provider (e.g. gemini, claude, sarvam, ocr)..."
               value={modelFilter}
               onChange={(e) => setModelFilter(e.target.value)}
             />
           </div>
 
-          <div style={{ display: 'grid', gap: 6, maxHeight: 390, overflowY: 'auto' }}>
+          <div
+            className="drawer-scroll-region"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              paddingTop: 2,
+              paddingBottom: 'max(36px, env(safe-area-inset-bottom))',
+            }}
+          >
             {filteredCatalog.map((m) => {
               const checked = selectedSet.has(m.id);
               const runnable = vault.isModelRunnable(m);
+              const rate = vault.getModelPricing(m.id);
               return (
                 <div
                   key={m.id}
@@ -551,25 +657,26 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
                   className="card-calm"
                   style={{
                     marginBottom: 0,
-                    padding: '8px 11px',
+                    padding: '9px 11px',
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     gap: 8,
                     cursor: 'pointer',
+                    flexShrink: 0,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
                     <input
                       type="checkbox"
                       checked={checked}
                       readOnly
-                      style={{ pointerEvents: 'none' }}
+                      style={{ pointerEvents: 'none', flexShrink: 0 }}
                     />
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 600, fontSize: 13 }}>{m.label}</div>
                       <div className="mono-tag" style={{ fontSize: 10, opacity: 0.8 }}>
-                        {m.providerName} &middot; {m.id}
+                        {m.providerName} &middot; {m.id} &middot; ${rate.inputPer1MUsd}/${rate.outputPer1MUsd}/1M
                       </div>
                     </div>
                   </div>
@@ -579,6 +686,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
                       padding: '2px 7px',
                       borderRadius: 999,
                       fontSize: 9.5,
+                      flexShrink: 0,
                       background: runnable ? 'var(--status-ok)' : 'var(--anvaya-border)',
                       color: runnable ? '#FFFFFF' : 'var(--anvaya-ink)',
                     }}
@@ -588,70 +696,390 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
                 </div>
               );
             })}
-
-            {!showAllModels && !modelFilter.trim() && snap.catalogModels.length > 50 && (
-              <button
-                type="button"
-                className="shell-btn"
-                onClick={() => setShowAllModels(true)}
-              >
-                Show All {snap.catalogModels.length} Kosh Models
-              </button>
-            )}
           </div>
         </div>
       )}
 
       {tab === 'routing' && (
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div className="drawer-scroll-region" style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
           <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
-            <strong>4-Slot Capability Process Router</strong>
-            {SLOT_LABELS.map((slot) => (
-              <label key={slot.id} style={{ display: 'grid', gap: 3, fontSize: 12.5 }}>
-                <span>
-                  <strong>{slot.label}</strong> &middot; <span style={{ opacity: 0.78 }}>{slot.hint}</span>
-                </span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong>6+1 Capability Process Router</strong>
+              <div style={{ display: 'flex', gap: 5 }}>
+                {(['economy', 'balanced', 'frontier'] as RoutingPresetId[]).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="shell-btn"
+                    style={{ padding: '4px 8px', fontSize: 11 }}
+                    onClick={() => triggerRoutingChange(() => vault.applyRoutingPreset(preset))}
+                  >
+                    {preset.charAt(0).toUpperCase() + preset.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {CORE_SLOT_LABELS.map((slot) => {
+              const activeId = snap.processMap[slot.id];
+              const rate = vault.getModelPricing(activeId);
+              return (
+                <label key={slot.id} style={{ display: 'grid', gap: 3, fontSize: 12.2 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                    <span>
+                      <strong>{slot.label}</strong> &middot; <span style={{ opacity: 0.78 }}>{slot.hint}</span>
+                    </span>
+                    <span className="mono-tag" style={{ fontSize: 10, color: 'var(--anvaya-accent)' }}>
+                      {rate.audioPerMinUsd
+                        ? `~$${rate.audioPerMinUsd.toFixed(3)}/m`
+                        : `$${rate.inputPer1MUsd}/$${rate.outputPer1MUsd}`}
+                    </span>
+                  </div>
+                  <select
+                    className="shell-input"
+                    value={activeId}
+                    onChange={(e) =>
+                      triggerRoutingChange(() => vault.setProcessModel(slot.id, e.target.value))
+                    }
+                  >
+                    {curatedModels.map((m) => {
+                      const r = vault.getModelPricing(m.id);
+                      return (
+                        <option key={m.id} value={m.id}>
+                          {m.label} [{m.providerName} · ${r.inputPer1MUsd}/${r.outputPer1MUsd}]
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              );
+            })}
+
+            <label style={{ display: 'grid', gap: 3, fontSize: 12.2, paddingTop: 6, borderTop: '1px dashed var(--anvaya-border)' }}>
+              <span>
+                <strong>+1. Live Room Translation Override</strong> &middot;{' '}
+                <span style={{ opacity: 0.78 }}>Default uses Slot 2; override for Indic Sarvam / dedicated translator</span>
+              </span>
+              <select
+                className="shell-input"
+                value={snap.liveTranslationOverride}
+                onChange={(e) =>
+                  triggerRoutingChange(() => vault.setLiveTranslationOverride(e.target.value))
+                }
+              >
+                <option value="">Use Slot 2 Default ({snap.processMap.decision_triage})</option>
+                {curatedModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} [{m.providerName}]
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div
+            className="card-calm"
+            style={{
+              marginBottom: 0,
+              borderColor: 'var(--anvaya-accent)',
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div>
+                <strong>What-If Wallet Impact Simulator</strong>
+                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.8 }}>
+                  Swap any model above to preview real session spend before calling APIs
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <strong style={{ fontSize: 17, color: 'var(--anvaya-accent)' }}>
+                  {vault.formatUsdInWalletCurrency(simResult.totalUsd, 2)}
+                </strong>
+                <div className="mono-tag" style={{ fontSize: 10 }}>
+                  (${simResult.totalUsd.toFixed(3)} USD)
+                  {prevSimUsd !== null && prevSimUsd !== simResult.totalUsd
+                    ? ` · ${simResult.totalUsd > prevSimUsd ? '+' : ''}${Math.round(((simResult.totalUsd - prevSimUsd) / Math.max(0.0001, prevSimUsd)) * 100)}%`
+                    : ''}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+              {SIM_SCENARIOS.map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  className={'shell-btn ' + (simScenarioId === sc.id ? 'accent' : '')}
+                  style={{ padding: '4px 8px', fontSize: 11 }}
+                  onClick={() => {
+                    setSimScenarioId(sc.id);
+                    setSimVoiceMins(sc.voiceMinutes);
+                    setSimAgentTurns(sc.deepAgentTurns);
+                    setSimResearchCount(sc.researchQueries);
+                    setSimVisionPages(sc.visionOcrPages);
+                  }}
+                >
+                  {sc.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="form-grid-2" style={{ fontSize: 11.5 }}>
+              <label style={{ display: 'grid', gap: 2 }}>
+                <span>Live Voice: <strong>{simVoiceMins} min</strong></span>
+                <input
+                  type="range"
+                  min={0}
+                  max={120}
+                  step={5}
+                  value={simVoiceMins}
+                  onChange={(e) => setSimVoiceMins(Number(e.target.value))}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: 2 }}>
+                <span>Lane-2 Agent Turns: <strong>{simAgentTurns}</strong></span>
+                <input
+                  type="range"
+                  min={0}
+                  max={50}
+                  step={2}
+                  value={simAgentTurns}
+                  onChange={(e) => setSimAgentTurns(Number(e.target.value))}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: 2 }}>
+                <span>Vision / RFP Pages: <strong>{simVisionPages}</strong></span>
+                <input
+                  type="range"
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={simVisionPages}
+                  onChange={(e) => setSimVisionPages(Number(e.target.value))}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: 2 }}>
+                <span>Role 12 Research: <strong>{simResearchCount}</strong></span>
+                <input
+                  type="range"
+                  min={0}
+                  max={15}
+                  step={1}
+                  value={simResearchCount}
+                  onChange={(e) => setSimResearchCount(Number(e.target.value))}
+                />
+              </label>
+            </div>
+
+            <div style={{ display: 'grid', gap: 5 }}>
+              {simResult.bySlot.map((s) => {
+                const pct = simResult.totalUsd > 0 ? Math.round((s.costUsd / simResult.totalUsd) * 100) : 0;
+                return (
+                  <div key={s.slotId} style={{ display: 'grid', gap: 2 }}>
+                    <div className="mono-tag" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10 }}>
+                      <span>{s.label}</span>
+                      <strong>
+                        {vault.formatUsdInWalletCurrency(s.costUsd, 3)} ({pct}%)
+                      </strong>
+                    </div>
+                    <div style={{ height: 5, borderRadius: 99, background: 'var(--anvaya-border)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${Math.max(pct > 0 ? 3 : 0, pct)}%`,
+                          height: '100%',
+                          background: 'var(--anvaya-accent)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'wallet' && (
+        <div className="drawer-scroll-region" style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
+          <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div>
+                <strong>Persistent BYOK Credit Wallet</strong>
+                <div className="mono-tag" style={{ fontSize: 10, opacity: 0.8 }}>
+                  Survives page reloads &middot; Syncs with session ledger
+                </div>
+              </div>
+              <strong
+                style={{
+                  fontSize: 16,
+                  color: walletPct >= 95 ? '#B91C1C' : walletPct >= 75 ? '#B45309' : 'var(--status-ok)',
+                }}
+              >
+                {vault.formatUsdInWalletCurrency(snap.spentUsd, 2)} /{' '}
+                {vault.formatUsdInWalletCurrency(snap.walletCapUsd, 2)} ({walletPct}%)
+              </strong>
+            </div>
+
+            <div style={{ height: 8, borderRadius: 99, background: 'var(--anvaya-border)', overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${walletPct}%`,
+                  height: '100%',
+                  background: walletPct >= 95 ? '#B91C1C' : walletPct >= 75 ? '#C29B38' : 'var(--status-ok)',
+                }}
+              />
+            </div>
+
+            <div className="form-grid-2">
+              <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                <strong>Display Currency</strong>
                 <select
                   className="shell-input"
-                  value={snap.processMap[slot.id]}
+                  value={snap.walletCurrency}
                   onChange={(e) => {
-                    vault.setProcessModel(slot.id, e.target.value);
+                    vault.setWalletSettings({ currency: e.target.value as WalletCurrencyCode });
                     setTick((t) => t + 1);
                     onVaultUpdatedRef.current();
                   }}
                 >
-                  {curatedModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} [{m.providerName}]
-                    </option>
-                  ))}
+                  <option value="INR">INR (₹)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
                 </select>
               </label>
-            ))}
+
+              <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                <strong>Budget Cap (USD Base)</strong>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className="shell-input"
+                  value={snap.walletCapUsd}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (val > 0) {
+                      vault.setWalletSettings({ capUsd: val });
+                      setTick((t) => t + 1);
+                      onVaultUpdatedRef.current();
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={snap.walletHardStop}
+                onChange={(e) => {
+                  vault.setWalletSettings({ hardStopAtCap: e.target.checked });
+                  setTick((t) => t + 1);
+                  onVaultUpdatedRef.current();
+                }}
+              />
+              <span>Hard-Stop autonomous background calls when budget cap reaches 100%</span>
+            </label>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="shell-btn primary"
+                onClick={() => {
+                  vault.setWalletSettings({ capUsd: snap.walletCapUsd + 5 });
+                  setTick((t) => t + 1);
+                  onVaultUpdatedRef.current();
+                }}
+              >
+                + Top Up $5
+              </button>
+              <button
+                type="button"
+                className="shell-btn"
+                onClick={() => {
+                  const csv = vault.exportWalletCsv();
+                  const blob = new Blob([csv], { type: 'text/csv' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `anchor-wallet-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  setTimeout(() => URL.revokeObjectURL(url), 1500);
+                }}
+              >
+                ⬇ Export Ledger (.csv)
+              </button>
+              <button
+                type="button"
+                className="shell-btn"
+                style={{ color: 'var(--anvaya-accent)' }}
+                onClick={() => {
+                  if (typeof window !== 'undefined' && !window.confirm('Reset metered Wallet spend and clear ledger?')) {
+                    return;
+                  }
+                  vault.resetWalletSpend();
+                  setTick((t) => t + 1);
+                  onVaultUpdatedRef.current();
+                }}
+              >
+                Reset Counter
+              </button>
+            </div>
           </div>
 
-          <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 6 }}>
+          <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong>Session Wallet Passbook</strong>
-              <span className="mono-tag">
-                Spent: ${snap.spentUsd.toFixed(5)} / ${snap.walletCapUsd.toFixed(2)}
-              </span>
+              <strong>Metered Spend Breakdown ({filteredLedger.length} calls)</strong>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className={'shell-btn ' + (walletScope === 'all' ? 'primary' : '')}
+                  style={{ padding: '3px 8px', fontSize: 10.5 }}
+                  onClick={() => setWalletScope('all')}
+                >
+                  All-Time
+                </button>
+                <button
+                  type="button"
+                  className={'shell-btn ' + (walletScope === 'deal' ? 'primary' : '')}
+                  style={{ padding: '3px 8px', fontSize: 10.5 }}
+                  onClick={() => setWalletScope('deal')}
+                >
+                  This Deal
+                </button>
+              </div>
             </div>
-            {snap.ledger.length === 0 ? (
+
+            {spendByCapability.length > 0 && (
+              <div style={{ display: 'grid', gap: 4, paddingBottom: 6, borderBottom: '1px solid var(--anvaya-border)' }}>
+                {spendByCapability.map(([cap, usd]) => (
+                  <div key={cap} className="mono-tag" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>{cap}</span>
+                    <strong>{vault.formatUsdInWalletCurrency(usd, 4)}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {filteredLedger.length === 0 ? (
               <div className="mono-tag" style={{ opacity: 0.75 }}>
-                No metered API calls recorded in this session yet.
+                No metered API calls recorded in this scope yet.
               </div>
             ) : (
-              snap.ledger.slice(0, 8).map((row) => (
+              filteredLedger.slice(0, 20).map((row) => (
                 <div
                   key={row.id}
                   className="mono-tag"
-                  style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
+                  style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10.5 }}
                 >
                   <span>
-                    {row.capability} &middot; {row.modelId} ({row.durationMs}ms)
+                    {row.capability} &middot; {row.modelId} ({row.inputTokens}in/{row.outputTokens}out)
                   </span>
-                  <strong>${row.actualCostUsd.toFixed(5)}</strong>
+                  <strong>{vault.formatUsdInWalletCurrency(row.actualCostUsd, 4)}</strong>
                 </div>
               ))
             )}
@@ -660,7 +1088,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
       )}
 
       {tab === 'canvas' && (
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div className="drawer-scroll-region" style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
           <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
             <strong>Executive Co-Architect Persona &amp; Voice</strong>
             <select
@@ -724,7 +1152,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
                 checked={whiteLabel}
                 onChange={(e) => onToggleWhiteLabel(e.target.checked)}
               />
-              <span>Client White-Label Mode (Hides internal margins &amp; cash trough)</span>
+              <span>External Customer Safe Mode (Hides internal margins &amp; cash trough)</span>
             </label>
           </div>
 

@@ -1,7 +1,10 @@
 import type {
   BomLineItem,
+  ComputeBladeSku,
   ComputeCatalogSku,
   ComputeFormFactor,
+  ComputePoolSpec,
+  ComputePoolSummary,
   ComputeSummary,
   EnvelopeContribution,
   MasterCatalog,
@@ -16,6 +19,31 @@ export interface ComputeEngineOutput {
   dlcRacks: number;
   maxRackHeightMm: number;
   maxRackWidthMm: number;
+  integratedInRackCdu: boolean;
+}
+
+function findBladeForRack(
+  rackSku: ComputeCatalogSku,
+  requestedBladeSkuId: string | null | undefined,
+  catalog: MasterCatalog
+): ComputeBladeSku | undefined {
+  const blades = catalog.blades || [];
+  if (blades.length === 0) return undefined;
+  if (requestedBladeSkuId) {
+    const exact = blades.find(
+      (b) => b.bladeSkuId.toLowerCase() === requestedBladeSkuId.trim().toLowerCase()
+    );
+    if (exact) return exact;
+  }
+  if (rackSku.defaultBladeSkuId) {
+    const def = blades.find(
+      (b) => b.bladeSkuId.toLowerCase() === rackSku.defaultBladeSkuId!.toLowerCase()
+    );
+    if (def) return def;
+  }
+  return blades.find((b) =>
+    b.compatibleRackSkuIds.some((id) => id.toLowerCase() === rackSku.skuId.toLowerCase())
+  );
 }
 
 export function sizeCompute(params: {
@@ -23,101 +51,345 @@ export function sizeCompute(params: {
   preferredFormFactor: ComputeFormFactor;
   recommendedFormFactor: 'dlc_rack' | 'air_server';
   selectedComputeSkuId?: string | null;
+  selectedBladeSkuId?: string | null;
+  bladesPerRackOverride?: number | null;
+  targetRackCount?: number | null;
+  computePools?: ComputePoolSpec[];
   gpusPerRackOverride?: number | null;
   includeStandardCpuNodes?: boolean;
+  includeScaleUpSmpNodes?: boolean;
+  scaleUpSmpNodeCount?: number;
   workloadProfile?: WorkloadProfile;
   catalog: MasterCatalog;
 }): ComputeEngineOutput {
-  let selectedSku: ComputeCatalogSku | undefined;
-  if (params.selectedComputeSkuId) {
-    selectedSku = params.catalog.compute.find(
-      (s) => s.skuId.toLowerCase() === params.selectedComputeSkuId!.trim().toLowerCase()
-    );
-  }
+  const items: BomLineItem[] = [];
+  const poolSummaries: ComputePoolSummary[] = [];
+
+  let totalGpus = 0;
+  let totalVramGb = 0;
+  let totalNics = 0;
+  let totalNodesOrRacks = 0;
+  let totalItLoadKw = 0;
+  let dlcHeatKw = 0;
+  let airHeatKw = 0;
+  let computeDlcRacks = 0;
+  let computeAirRacks = 0;
+  let maxSingleRackWeightKg = 0;
+  let maxRackHeightMm = 2100;
+  let maxRackWidthMm = 600;
+  let primarySku: ComputeCatalogSku | undefined;
+  let primaryBlade: ComputeBladeSku | undefined;
+  let primaryGpusPerRack = 72;
+  let primaryBladesPerRack: number | undefined;
+  let primaryTotalBlades: number | undefined;
+  let primaryFullRacks: number | undefined;
+  let primaryLastRackBlades: number | undefined;
+  let primaryLastRackKw: number | undefined;
+  let allDlcRacksIntegratedCdu = true;
+  let sawAnyDlcRack = false;
 
   const chosenFormFallback: 'dlc_rack' | 'air_server' =
     params.preferredFormFactor === 'auto'
       ? params.recommendedFormFactor
       : params.preferredFormFactor;
 
-  if (!selectedSku) {
+  const resolveRackSku = (skuId?: string | null): ComputeCatalogSku => {
+    if (skuId) {
+      const hit = params.catalog.compute.find(
+        (s) => s.skuId.toLowerCase() === skuId.trim().toLowerCase()
+      );
+      if (hit) return hit;
+    }
     const dlcSku =
+      params.catalog.compute.find((s) => s.category === 'gpu_rack' && s.integratedInRackCdu) ??
       params.catalog.compute.find((s) => s.category === 'gpu_rack') ??
       params.catalog.compute[0];
     const airSku =
       params.catalog.compute.find((s) => s.category === 'gpu_server') ??
       params.catalog.compute[0];
-    selectedSku = chosenFormFallback === 'dlc_rack' ? dlcSku : airSku;
-  }
+    return chosenFormFallback === 'dlc_rack' ? dlcSku : airSku;
+  };
 
-  const isDlcDomain = selectedSku.coolingProfile.dlcSharePct > 0;
-  const effectiveFormUsed: 'dlc_rack' | 'air_server' =
-    selectedSku.category === 'gpu_rack' || isDlcDomain ? 'dlc_rack' : 'air_server';
+  const poolsToSize: ComputePoolSpec[] =
+    Array.isArray(params.computePools) && params.computePools.length > 0
+      ? params.computePools
+      : [
+          {
+            id: 'pool-primary',
+            label: 'Primary Compute Pool',
+            rackSkuId: params.selectedComputeSkuId || '',
+            bladeSkuId: params.selectedBladeSkuId,
+            targetRacks: params.targetRackCount,
+            targetGpus: params.targetGpuCount,
+            bladesPerRackOverride: params.bladesPerRackOverride,
+          },
+        ];
 
-  const qty = Math.max(1, Math.ceil(params.targetGpuCount / selectedSku.gpusPerUnit));
-  const totalGpus = qty * selectedSku.gpusPerUnit;
-  const totalVramGb = qty * selectedSku.vramGbPerUnit;
-  const totalNics = qty * selectedSku.nicsPerUnit;
+  for (let pIdx = 0; pIdx < poolsToSize.length; pIdx++) {
+    const pool = poolsToSize[pIdx];
+    const selectedSku = resolveRackSku(pool.rackSkuId);
+    if (!primarySku) primarySku = selectedSku;
 
-  let totalItLoadKw = Number((qty * selectedSku.powerKwMax).toFixed(2));
-  const dlcHeatKw = Number(
-    (totalItLoadKw * (selectedSku.coolingProfile.dlcSharePct / 100)).toFixed(2)
-  );
-  let airHeatKw = Number((totalItLoadKw - dlcHeatKw).toFixed(2));
+    const isDlcDomain = selectedSku.coolingProfile.dlcSharePct > 0;
+    if (isDlcDomain) {
+      sawAnyDlcRack = true;
+      if (!selectedSku.integratedInRackCdu) {
+        allDlcRacksIntegratedCdu = false;
+      }
+    }
 
-  let gpusPerRackUsed = selectedSku.gpusPerUnit;
-  let occupiedRacks = 1;
-  let maxSingleRackWeightKg = selectedSku.physical.weightKg;
+    const blade =
+      selectedSku.supportsBladePacking
+        ? findBladeForRack(selectedSku, pool.bladeSkuId, params.catalog)
+        : undefined;
 
-  if (selectedSku.category === 'gpu_rack') {
-    occupiedRacks = Math.max(1, Math.ceil(qty * selectedSku.physical.racksOccupied));
-    gpusPerRackUsed = selectedSku.gpusPerUnit;
-    maxSingleRackWeightKg = Math.round(selectedSku.physical.weightKg);
-  } else {
-    const defaultGpusPerRack =
-      selectedSku.serverPacking?.defaultGpusPerRack ??
-      Math.max(
-        selectedSku.gpusPerUnit,
-        Math.round(selectedSku.gpusPerUnit / Math.max(0.1, selectedSku.physical.racksOccupied))
+    if (blade && selectedSku.category === 'gpu_rack') {
+      const chassisBaseKw = selectedSku.chassisBasePowerKw ?? 6.5;
+      const thermalMaxBlades = Math.max(
+        1,
+        Math.floor((selectedSku.powerKwMax - chassisBaseKw) / Math.max(0.5, blade.powerKwPerBlade))
       );
-    const maxPhysServersByU = Math.max(
-      1,
-      Math.floor(40 / Math.max(1, selectedSku.physical.uHeight || 4))
-    );
-    const requestedGpusPerRack =
-      params.gpusPerRackOverride && params.gpusPerRackOverride >= selectedSku.gpusPerUnit
-        ? params.gpusPerRackOverride
-        : defaultGpusPerRack;
-    const serversPerRack = Math.max(
-      1,
-      Math.min(maxPhysServersByU, Math.floor(requestedGpusPerRack / selectedSku.gpusPerUnit))
-    );
-    gpusPerRackUsed = serversPerRack * selectedSku.gpusPerUnit;
-    occupiedRacks = Math.max(1, Math.ceil(qty / serversPerRack));
-    const populatedServersInPeakRack = Math.min(qty, serversPerRack);
-    maxSingleRackWeightKg = Math.round(
-      populatedServersInPeakRack * selectedSku.physical.weightKg + 180
-    );
+      const specMaxBlades = Math.min(
+        36,
+        selectedSku.maxBladesPerRack ?? blade.maxBladesPerRack,
+        blade.maxBladesPerRack
+      );
+      const requestedBladesPerRack =
+        pool.bladesPerRackOverride && pool.bladesPerRackOverride >= 1
+          ? Math.min(36, Math.round(pool.bladesPerRackOverride))
+          : Math.min(blade.defaultBladesPerRack, specMaxBlades, thermalMaxBlades);
+      const bladesPerRack = Math.max(1, requestedBladesPerRack);
+
+      const totalBlades =
+        pool.targetRacks && pool.targetRacks > 0
+          ? Math.round(pool.targetRacks) * bladesPerRack
+          : Math.max(1, Math.ceil((pool.targetGpus ?? params.targetGpuCount) / blade.gpusPerBlade));
+
+      const racksNeeded = Math.max(1, Math.ceil(totalBlades / bladesPerRack));
+      const fullRacks = Math.floor(totalBlades / bladesPerRack);
+      const remainderBlades = totalBlades % bladesPerRack;
+      const lastRackBlades = remainderBlades === 0 ? bladesPerRack : remainderBlades;
+
+      const fullRackKw = Number((chassisBaseKw + bladesPerRack * blade.powerKwPerBlade).toFixed(2));
+      const lastRackKw = Number((chassisBaseKw + lastRackBlades * blade.powerKwPerBlade).toFixed(2));
+      const poolItKw = Number(
+        (remainderBlades === 0 ? racksNeeded * fullRackKw : fullRacks * fullRackKw + lastRackKw).toFixed(2)
+      );
+      const poolDlcKw = Number(
+        (poolItKw * (selectedSku.coolingProfile.dlcSharePct / 100)).toFixed(2)
+      );
+      const poolAirKw = Number((poolItKw - poolDlcKw).toFixed(2));
+      const poolGpus = totalBlades * blade.gpusPerBlade;
+      const poolVram = totalBlades * blade.vramGbPerBlade;
+      const poolNics = totalBlades * blade.nicsPerBlade;
+      const peakBladesInRack = Math.min(totalBlades, bladesPerRack);
+      const peakRackKg = Math.round(
+        (selectedSku.chassisBaseWeightKg ?? 440) + peakBladesInRack * blade.weightKgPerBlade
+      );
+
+      totalGpus += poolGpus;
+      totalVramGb += poolVram;
+      totalNics += poolNics;
+      totalNodesOrRacks += racksNeeded;
+      totalItLoadKw = Number((totalItLoadKw + poolItKw).toFixed(2));
+      dlcHeatKw = Number((dlcHeatKw + poolDlcKw).toFixed(2));
+      airHeatKw = Number((airHeatKw + poolAirKw).toFixed(2));
+      computeDlcRacks += racksNeeded;
+      maxSingleRackWeightKg = Math.max(maxSingleRackWeightKg, peakRackKg);
+      maxRackHeightMm = Math.max(maxRackHeightMm, selectedSku.physical.dimensionsMm?.heightMm ?? 2500);
+      maxRackWidthMm = Math.max(maxRackWidthMm, selectedSku.physical.dimensionsMm?.widthMm ?? 900);
+
+      if (pIdx === 0) {
+        primaryBlade = blade;
+        primaryGpusPerRack = bladesPerRack * blade.gpusPerBlade;
+        primaryBladesPerRack = bladesPerRack;
+        primaryTotalBlades = totalBlades;
+        primaryFullRacks = remainderBlades === 0 ? racksNeeded : fullRacks;
+        primaryLastRackBlades = lastRackBlades;
+        primaryLastRackKw = lastRackKw;
+      }
+
+      const rackChassisUnitCost = selectedSku.chassisBaseCostInr ?? 42000000;
+      const fracNote =
+        remainderBlades > 0
+          ? `${fullRacks} full rack(s) @ ${bladesPerRack} blades + 1 partial rack @ ${lastRackBlades} blades (${lastRackKw} kW)`
+          : `${racksNeeded} full rack(s) @ ${bladesPerRack} blades/rack (${fullRackKw} kW/rack)`;
+
+      items.push({
+        id: `cmp-rack-${selectedSku.skuId}-${pIdx}`,
+        skuId: selectedSku.skuId,
+        name: `${selectedSku.name} — Rack Chassis & Integrated CDU`,
+        category: 'compute',
+        qty: racksNeeded,
+        unitCost: rackChassisUnitCost,
+        sourcingTier: 'catalog_verified',
+        rationale: `${pool.label}: ${fracNote}. Integrated redundant in-rack CDU eliminates external row CDUs.`,
+      });
+      items.push({
+        id: `cmp-blade-${blade.bladeSkuId}-${pIdx}`,
+        skuId: blade.bladeSkuId,
+        name: `${blade.name} (${pool.label})`,
+        category: 'compute',
+        qty: totalBlades,
+        unitCost: blade.unitCost,
+        sourcingTier: 'catalog_verified',
+        rationale: `${totalBlades} homogeneous blade(s) × ${blade.gpusPerBlade} GPUs = ${poolGpus} GPUs (${Math.round(poolVram / 1024)} TB HBM, ${blade.powerKwPerBlade} kW/blade).`,
+      });
+
+      poolSummaries.push({
+        id: pool.id,
+        label: pool.label,
+        rackSkuId: selectedSku.skuId,
+        bladeSkuId: blade.bladeSkuId,
+        racks: racksNeeded,
+        fullRacks: remainderBlades === 0 ? racksNeeded : fullRacks,
+        lastRackBlades,
+        totalBlades,
+        totalGpus: poolGpus,
+        itLoadKw: poolItKw,
+        integratedInRackCdu: Boolean(selectedSku.integratedInRackCdu),
+      });
+    } else if (selectedSku.category === 'gpu_rack') {
+      const qty =
+        pool.targetRacks && pool.targetRacks > 0
+          ? Math.round(pool.targetRacks)
+          : Math.max(1, Math.ceil((pool.targetGpus ?? params.targetGpuCount) / selectedSku.gpusPerUnit));
+      const poolGpus = qty * selectedSku.gpusPerUnit;
+      const poolVram = qty * selectedSku.vramGbPerUnit;
+      const poolNics = qty * selectedSku.nicsPerUnit;
+      const poolItKw = Number((qty * selectedSku.powerKwMax).toFixed(2));
+      const poolDlcKw = Number(
+        (poolItKw * (selectedSku.coolingProfile.dlcSharePct / 100)).toFixed(2)
+      );
+      const poolAirKw = Number((poolItKw - poolDlcKw).toFixed(2));
+      const occupiedRacks = Math.max(1, Math.ceil(qty * selectedSku.physical.racksOccupied));
+
+      totalGpus += poolGpus;
+      totalVramGb += poolVram;
+      totalNics += poolNics;
+      totalNodesOrRacks += qty;
+      totalItLoadKw = Number((totalItLoadKw + poolItKw).toFixed(2));
+      dlcHeatKw = Number((dlcHeatKw + poolDlcKw).toFixed(2));
+      airHeatKw = Number((airHeatKw + poolAirKw).toFixed(2));
+      if (isDlcDomain) computeDlcRacks += occupiedRacks;
+      else computeAirRacks += occupiedRacks;
+
+      maxSingleRackWeightKg = Math.max(maxSingleRackWeightKg, Math.round(selectedSku.physical.weightKg));
+      maxRackHeightMm = Math.max(maxRackHeightMm, selectedSku.physical.dimensionsMm?.heightMm ?? 2200);
+      maxRackWidthMm = Math.max(maxRackWidthMm, selectedSku.physical.dimensionsMm?.widthMm ?? 600);
+
+      if (pIdx === 0) {
+        primaryGpusPerRack = selectedSku.gpusPerUnit;
+      }
+
+      items.push({
+        id: pIdx === 0 ? `cmp-${selectedSku.skuId}` : `cmp-${selectedSku.skuId}-${pIdx}`,
+        skuId: selectedSku.skuId,
+        name: selectedSku.name,
+        category: 'compute',
+        qty,
+        unitCost: selectedSku.unitCost,
+        sourcingTier: 'catalog_verified',
+        rationale: `Sized ${qty}x rack-scale unit(s) delivering ${poolGpus} GPUs (${Math.round(poolVram / 1024)} TB memory, ${selectedSku.powerKwMax} kW/rack).`,
+      });
+
+      poolSummaries.push({
+        id: pool.id,
+        label: pool.label,
+        rackSkuId: selectedSku.skuId,
+        bladeSkuId: null,
+        racks: occupiedRacks,
+        fullRacks: occupiedRacks,
+        lastRackBlades: 1,
+        totalBlades: qty,
+        totalGpus: poolGpus,
+        itLoadKw: poolItKw,
+        integratedInRackCdu: Boolean(selectedSku.integratedInRackCdu),
+      });
+    } else {
+      const qty = Math.max(
+        1,
+        Math.ceil((pool.targetGpus ?? params.targetGpuCount) / selectedSku.gpusPerUnit)
+      );
+      const poolGpus = qty * selectedSku.gpusPerUnit;
+      const poolVram = qty * selectedSku.vramGbPerUnit;
+      const poolNics = qty * selectedSku.nicsPerUnit;
+      const poolItKw = Number((qty * selectedSku.powerKwMax).toFixed(2));
+      const poolDlcKw = Number(
+        (poolItKw * (selectedSku.coolingProfile.dlcSharePct / 100)).toFixed(2)
+      );
+      const poolAirKw = Number((poolItKw - poolDlcKw).toFixed(2));
+
+      const defaultGpusPerRack =
+        selectedSku.serverPacking?.defaultGpusPerRack ??
+        Math.max(
+          selectedSku.gpusPerUnit,
+          Math.round(selectedSku.gpusPerUnit / Math.max(0.1, selectedSku.physical.racksOccupied))
+        );
+      const maxPhysServersByU = Math.max(
+        1,
+        Math.floor(40 / Math.max(1, selectedSku.physical.uHeight || 4))
+      );
+      const requestedGpusPerRack =
+        params.gpusPerRackOverride && params.gpusPerRackOverride >= selectedSku.gpusPerUnit
+          ? params.gpusPerRackOverride
+          : defaultGpusPerRack;
+      const serversPerRack = Math.max(
+        1,
+        Math.min(maxPhysServersByU, Math.floor(requestedGpusPerRack / selectedSku.gpusPerUnit))
+      );
+      const gpusPerRackUsed = serversPerRack * selectedSku.gpusPerUnit;
+      const occupiedRacks = Math.max(1, Math.ceil(qty / serversPerRack));
+      const populatedServersInPeakRack = Math.min(qty, serversPerRack);
+      const rackKg = Math.round(populatedServersInPeakRack * selectedSku.physical.weightKg + 180);
+
+      totalGpus += poolGpus;
+      totalVramGb += poolVram;
+      totalNics += poolNics;
+      totalNodesOrRacks += qty;
+      totalItLoadKw = Number((totalItLoadKw + poolItKw).toFixed(2));
+      dlcHeatKw = Number((dlcHeatKw + poolDlcKw).toFixed(2));
+      airHeatKw = Number((airHeatKw + poolAirKw).toFixed(2));
+      if (isDlcDomain) computeDlcRacks += occupiedRacks;
+      else computeAirRacks += occupiedRacks;
+
+      maxSingleRackWeightKg = Math.max(maxSingleRackWeightKg, rackKg);
+      if (pIdx === 0) {
+        primaryGpusPerRack = gpusPerRackUsed;
+      }
+
+      items.push({
+        id: pIdx === 0 ? `cmp-${selectedSku.skuId}` : `cmp-${selectedSku.skuId}-${pIdx}`,
+        skuId: selectedSku.skuId,
+        name: selectedSku.name,
+        category: 'compute',
+        qty,
+        unitCost: selectedSku.unitCost,
+        sourcingTier: 'catalog_verified',
+        rationale: `Sized ${qty}x server(s) (${gpusPerRackUsed} GPUs/rack across ${occupiedRacks} compute rack(s)) delivering ${poolGpus} GPUs (${Math.round(poolVram / 1024)} TB memory).`,
+      });
+
+      poolSummaries.push({
+        id: pool.id,
+        label: pool.label,
+        rackSkuId: selectedSku.skuId,
+        bladeSkuId: null,
+        racks: occupiedRacks,
+        fullRacks: Math.floor(qty / serversPerRack),
+        lastRackBlades: qty % serversPerRack || serversPerRack,
+        totalBlades: qty,
+        totalGpus: poolGpus,
+        itLoadKw: poolItKw,
+        integratedInRackCdu: false,
+      });
+    }
   }
 
-  const items: BomLineItem[] = [
-    {
-      id: `cmp-${selectedSku.skuId}`,
-      skuId: selectedSku.skuId,
-      name: selectedSku.name,
-      category: 'compute',
-      qty,
-      unitCost: selectedSku.unitCost,
-      sourcingTier: 'catalog_verified',
-      rationale:
-        selectedSku.category === 'gpu_rack'
-          ? `Sized ${qty}x rack-scale unit(s) delivering ${totalGpus} GPUs (${Math.round(totalVramGb / 1024)} TB memory, ${selectedSku.powerKwMax} kW/rack).`
-          : `Sized ${qty}x server(s) (${gpusPerRackUsed} GPUs/rack across ${occupiedRacks} compute rack(s)) delivering ${totalGpus} GPUs (${Math.round(totalVramGb / 1024)} TB memory).`,
-    },
-  ];
-
+  const occupiedGpuRacks = computeDlcRacks + computeAirRacks;
   let cpuSupportNodesCount = 0;
+  let smpNodesCount = 0;
   let extraCpuAirRacks = 0;
+
   if (
     params.includeStandardCpuNodes !== false &&
     Array.isArray(params.catalog.cpuNodes) &&
@@ -148,7 +420,7 @@ export function sizeCompute(params: {
     }
 
     if (gwSku) {
-      const gwQty = Math.max(2, Math.ceil(occupiedRacks / 4) * 2);
+      const gwQty = Math.max(2, Math.ceil(occupiedGpuRacks / 4) * 2);
       cpuSupportNodesCount += gwQty;
       cpuTotalU += gwQty * gwSku.uHeight;
       const kw = Number((gwQty * gwSku.powerKwMax).toFixed(2));
@@ -190,27 +462,49 @@ export function sizeCompute(params: {
       });
     }
 
+    if (params.includeScaleUpSmpNodes) {
+      const smpSku =
+        params.catalog.cpuNodes.find((n) => n.role === 'scale_up_smp' && n.ramGb >= 65536) ??
+        params.catalog.cpuNodes.find((n) => n.role === 'scale_up_smp');
+      if (smpSku) {
+        const smpQty = Math.max(1, params.scaleUpSmpNodeCount ?? 2);
+        smpNodesCount = smpQty;
+        cpuSupportNodesCount += smpQty;
+        cpuTotalU += smpQty * smpSku.uHeight;
+        const kw = Number((smpQty * smpSku.powerKwMax).toFixed(2));
+        totalItLoadKw = Number((totalItLoadKw + kw).toFixed(2));
+        airHeatKw = Number((airHeatKw + kw).toFixed(2));
+        items.push({
+          id: `smp-${smpSku.skuId}`,
+          skuId: smpSku.skuId,
+          name: smpSku.name,
+          category: 'compute',
+          qty: smpQty,
+          unitCost: smpSku.unitCost,
+          sourcingTier: 'catalog_verified',
+          rationale: `${smpQty}x Scale-Up Coherent SMP node(s) (${Math.round(smpSku.ramGb / 1024)} TB DDR5 each) for geospatial, graph, and in-memory defense/scientific workloads.`,
+        });
+      }
+    }
+
     if (cpuTotalU > 12) {
       extraCpuAirRacks = Math.ceil((cpuTotalU - 12) / 36);
     }
   }
 
+  const finalPrimary = primarySku ?? params.catalog.compute[0];
+  const effectiveFormUsed: 'dlc_rack' | 'air_server' =
+    finalPrimary.category === 'gpu_rack' || finalPrimary.coolingProfile.dlcSharePct > 0
+      ? 'dlc_rack'
+      : 'air_server';
+
   const maxCoolantInlet =
-    selectedSku.hydronics?.maxCoolantInletTempC ??
-    selectedSku.coolingProfile.coolantSupplyTempC;
+    finalPrimary.hydronics?.maxCoolantInletTempC ??
+    finalPrimary.coolingProfile.coolantSupplyTempC;
 
-  const maxRackHeightMm =
-    selectedSku.category === 'gpu_rack'
-      ? selectedSku.physical.dimensionsMm?.heightMm ?? 2200
-      : 2100;
-  const maxRackWidthMm =
-    selectedSku.category === 'gpu_rack'
-      ? selectedSku.physical.dimensionsMm?.widthMm ?? 600
-      : 600;
-
-  const computeDlcRacks = isDlcDomain ? occupiedRacks : 0;
-  const computeAirRacks = (isDlcDomain ? 0 : occupiedRacks) + extraCpuAirRacks;
-  const totalOccupiedRacks = computeDlcRacks + computeAirRacks;
+  const totalAirRacks = computeAirRacks + extraCpuAirRacks;
+  const totalOccupiedRacks = computeDlcRacks + totalAirRacks;
+  const integratedInRackCdu = sawAnyDlcRack && allDlcRacksIntegratedCdu;
 
   return {
     items,
@@ -218,14 +512,24 @@ export function sizeCompute(params: {
       totalGpus,
       totalVramGb,
       totalNics,
-      totalNodesOrRacks: qty,
+      totalNodesOrRacks,
       formFactorUsed: effectiveFormUsed,
-      skuIdUsed: selectedSku.skuId,
-      skuNameUsed: selectedSku.name,
-      gpusPerRackUsed,
+      skuIdUsed: finalPrimary.skuId,
+      skuNameUsed: finalPrimary.name,
+      gpusPerRackUsed: primaryGpusPerRack,
       maxCoolantInletTempC: maxCoolantInlet,
-      maxPressureBar: selectedSku.hydronics?.maxPressureBar ?? null,
+      maxPressureBar: finalPrimary.hydronics?.maxPressureBar ?? null,
       cpuSupportNodesCount,
+      smpNodesCount,
+      integratedInRackCdu,
+      bladeSkuIdUsed: primaryBlade?.bladeSkuId ?? null,
+      bladeNameUsed: primaryBlade?.name ?? null,
+      bladesPerRackUsed: primaryBladesPerRack,
+      totalBlades: primaryTotalBlades,
+      fullRacks: primaryFullRacks,
+      lastRackBlades: primaryLastRackBlades,
+      lastRackKw: primaryLastRackKw,
+      poolBreakdown: poolSummaries,
     },
     envelopeContribution: {
       itLoadKw: totalItLoadKw,
@@ -235,11 +539,12 @@ export function sizeCompute(params: {
       maxSingleRackWeightKg,
       footprintSqm: Number((totalOccupiedRacks * (maxRackWidthMm >= 850 ? 1.5 : 1.2)).toFixed(2)),
       coolantSupplyTempC: maxCoolantInlet,
-      maxInletTempC: selectedSku.coolingProfile.maxInletTempC,
+      maxInletTempC: finalPrimary.coolingProfile.maxInletTempC,
     },
-    airRacks: computeAirRacks,
+    airRacks: totalAirRacks,
     dlcRacks: computeDlcRacks,
     maxRackHeightMm,
     maxRackWidthMm,
+    integratedInRackCdu,
   };
 }

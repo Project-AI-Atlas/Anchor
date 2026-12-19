@@ -1,13 +1,17 @@
 import type {
   AnchorProject,
   BomLineItem,
+  CenterObjective,
   CustomerArchetype,
   EnvelopeContribution,
   FacilityEnvelope,
   MasterCatalog,
+  NetworkTopologyOption,
   PillarId,
   PillarStatus,
   UseCaseInputs,
+  WorkloadGravity,
+  WorkloadProfile,
 } from '../types/anchorProject';
 import { calcCommercials } from './commercialEngine';
 import { sizeCompute } from './computeEngine';
@@ -39,7 +43,6 @@ export const PILLAR_LABELS: Record<PillarId, string> = {
   commercials: '7. Containers & Commercials',
 };
 
-// Downstream dependency graph including the Optimization back-pressure loop
 const RIPPLE_MAP: Record<PillarId, PillarId[]> = {
   brief: ['compute', 'network', 'mdc', 'storage', 'optimization', 'commercials'],
   compute: ['network', 'mdc', 'storage', 'optimization', 'commercials'],
@@ -58,6 +61,70 @@ const ZERO_CONTRIB: EnvelopeContribution = {
   maxSingleRackWeightKg: 0,
   footprintSqm: 0,
 };
+
+export interface NorthStarRecommendation {
+  archetype: CustomerArchetype;
+  workloadProfile: WorkloadProfile;
+  recommendedRackSkuId: string;
+  recommendedTopology: NetworkTopologyOption;
+  redundancyTier: 'N' | 'N+1' | '2N';
+  includeKvCacheTier: boolean | 'auto';
+  includeParallelTier: boolean | 'auto';
+  rationale: string;
+}
+
+export function recommendNorthStarDefaults(
+  objective: CenterObjective,
+  gravity: WorkloadGravity
+): NorthStarRecommendation {
+  const archetype: CustomerArchetype =
+    objective === 'commercial_ai_factory'
+      ? 'commercial_ai_factory'
+      : objective === 'sovereign_ai_dc'
+        ? 'public_psu_ministry'
+        : 'private_enterprise';
+
+  const workloadProfile: WorkloadProfile =
+    gravity === 'training'
+      ? 'multi_node_training'
+      : gravity === 'agentic_long_context'
+        ? 'agentic_long_context'
+        : gravity === 'mixed'
+          ? 'hybrid_train_infer'
+          : objective === 'commercial_ai_factory'
+            ? 'commercial_maas'
+            : 'sovereign_rag';
+
+  const recommendedRackSkuId =
+    objective === 'in_department_hub' && gravity === 'inference'
+      ? 'CMP-RTX6000-BW-8X'
+      : 'CMP-DLC-265KW-WARM';
+
+  const recommendedTopology: NetworkTopologyOption =
+    gravity === 'training'
+      ? objective === 'frontier_ai_lab'
+        ? 'rail_only'
+        : 'ib_8rail_fat_tree'
+      : gravity === 'agentic_long_context' || gravity === 'mixed'
+        ? 'roce_4rail_balanced'
+        : objective === 'commercial_ai_factory'
+          ? 'ib_8rail_fat_tree'
+          : 'roce_2rail_oversub';
+
+  const redundancyTier: 'N' | 'N+1' | '2N' =
+    objective === 'sovereign_ai_dc' || objective === 'commercial_ai_factory' ? 'N+1' : 'N';
+
+  return {
+    archetype,
+    workloadProfile,
+    recommendedRackSkuId,
+    recommendedTopology,
+    redundancyTier,
+    includeKvCacheTier: gravity === 'agentic_long_context' || gravity === 'inference' ? true : 'auto',
+    includeParallelTier: gravity === 'training' || gravity === 'mixed' ? true : 'auto',
+    rationale: `${objective.replace(/_/g, ' ')} × ${gravity.replace(/_/g, ' ')} favors ${recommendedRackSkuId} with ${recommendedTopology.replace(/_/g, ' ')} fabric and ${redundancyTier} MEP resilience.`,
+  };
+}
 
 export function defaultUseCaseForArchetype(archetype: CustomerArchetype): UseCaseInputs {
   if (archetype === 'commercial_ai_factory') {
@@ -108,6 +175,20 @@ export function createBlankDeal(params: {
   const idSuffix =
     now.slice(0, 10).replace(/-/g, '') + '-' + Math.floor(100 + Math.random() * 900);
 
+  const defaultObj: CenterObjective =
+    params.archetype === 'commercial_ai_factory'
+      ? 'commercial_ai_factory'
+      : params.archetype === 'public_psu_ministry'
+        ? 'sovereign_ai_dc'
+        : 'in_department_hub';
+
+  const defaultGrav: WorkloadGravity =
+    params.archetype === 'commercial_ai_factory'
+      ? 'mixed'
+      : params.archetype === 'public_psu_ministry'
+        ? 'inference'
+        : 'agentic_long_context';
+
   return {
     schemaVersion: '2.0.0',
     meta: {
@@ -132,6 +213,8 @@ export function createBlankDeal(params: {
     },
     brief: {
       archetype: params.archetype,
+      centerObjective: defaultObj,
+      workloadGravity: defaultGrav,
       siteCity: params.siteCity.trim() || 'Navi Mumbai',
       activePillars: {
         brief: true,
@@ -147,6 +230,8 @@ export function createBlankDeal(params: {
       voiceNotesSummary: '',
       useCase: defaultUseCaseForArchetype(params.archetype),
       computeFormFactor: 'auto',
+      switchCoolingDomain: 'air_19in',
+      switchPlacementDistance: 'adjacent_in_row',
       includeKvCacheTier: 'auto',
       includeParallelTier: 'auto',
       coolingStrategy: 'auto',
@@ -242,9 +327,6 @@ export function createBlankDeal(params: {
   };
 }
 
-/**
- * Hydrates older Milestone 1 `.anchor.json` deals loaded from Google Drive so they never crash in M2.
- */
 export function normalizeDeal(raw: AnchorProject): AnchorProject {
   const fresh = createBlankDeal({
     clientName: raw.meta?.clientName || 'Client',
@@ -252,7 +334,7 @@ export function normalizeDeal(raw: AnchorProject): AnchorProject {
     archetype: raw.brief?.archetype || 'public_psu_ministry',
     siteCity: raw.brief?.siteCity || 'Navi Mumbai',
     ownerEmail: raw.meta?.ownerEmail || '',
-    catalogVersion: raw.meta?.catalogVersionUsed || '2026-Q4-v1',
+    catalogVersion: raw.meta?.catalogVersionUsed || '2026-Q4-v3.2-Flagship',
   });
 
   return {
@@ -355,27 +437,20 @@ export function mergeFacilityEnvelope(params: {
   };
 }
 
-/**
- * Runs all 9 deterministic engines cleanly end-to-end across the 7 pillars, preserving any
- * prior Tier 3 custom-item acknowledgments and converging Compute + Network + Storage into MDC.
- */
 export function runFullDealPipeline(
   inputDeal: AnchorProject,
   catalog: MasterCatalog
 ): AnchorProject {
   const deal = normalizeDeal(inputDeal);
 
-  // Preserve previous Tier 3 acknowledgments across recalculations
   const priorAckIds = new Set(
     getAllBomItems(deal)
       .filter((i) => i.acknowledgedForFreeze)
       .map((i) => i.id)
   );
 
-  // Pillar 1: Use Case
   const useCaseResult = sizeUseCase(deal.brief.archetype, deal.brief.useCase);
 
-  // Pillar 2: Compute (respects optimization downsize if user explicitly applied it)
   const targetGpus =
     deal.sizing.optimizationProfile.downsizeApplied &&
     deal.sizing.optimizationProfile.potentialDownsizedGpus > 0
@@ -387,13 +462,18 @@ export function runFullDealPipeline(
     preferredFormFactor: deal.brief.computeFormFactor,
     recommendedFormFactor: useCaseResult.recommendedFormFactor,
     selectedComputeSkuId: deal.brief.selectedComputeSkuId,
+    selectedBladeSkuId: deal.brief.selectedBladeSkuId,
+    bladesPerRackOverride: deal.brief.bladesPerRackOverride,
+    targetRackCount: deal.brief.targetRackCount,
+    computePools: deal.brief.computePools,
     gpusPerRackOverride: deal.brief.gpusPerRackOverride,
     includeStandardCpuNodes: deal.brief.includeStandardCpuNodes,
+    includeScaleUpSmpNodes: deal.brief.includeScaleUpSmpNodes,
+    scaleUpSmpNodeCount: deal.brief.scaleUpSmpNodeCount,
     workloadProfile: deal.brief.useCase.workloadProfile,
     catalog,
   });
 
-  // Pillar 5: Storage (computed before Network so storage RDMA ports enter switch sizing!)
   const includeKv =
     deal.brief.includeKvCacheTier === 'auto'
       ? useCaseResult.recommendKvCacheTier
@@ -411,7 +491,6 @@ export function runFullDealPipeline(
     catalog,
   });
 
-  // Pillar 3: Network Topology
   const chosenTopology =
     deal.sizing.networkTopologyChoice ??
     recommendDefaultTopology(
@@ -425,10 +504,11 @@ export function runFullDealPipeline(
     totalGpus: computeOut.summary.totalGpus,
     topology: chosenTopology,
     extraStoragePorts: storageOut.summary.storageFabricPorts,
+    switchCoolingDomain: deal.brief.switchCoolingDomain,
+    switchPlacementDistance: deal.brief.switchPlacementDistance,
     catalog,
   });
 
-  // Convergent Facility Envelope (Pillars 2 + 3 + 5 -> Pillar 4)
   const facilityEnvelope = mergeFacilityEnvelope({
     compute: computeOut.envelopeContribution,
     network: networkOut.envelopeContribution,
@@ -437,7 +517,6 @@ export function runFullDealPipeline(
     computeDlcRacks: computeOut.dlcRacks,
   });
 
-  // Pillar 4: Thermal & MDC
   const mdcOut = sizeMdc({
     envelope: facilityEnvelope,
     siteCity: deal.brief.siteCity,
@@ -447,15 +526,14 @@ export function runFullDealPipeline(
     selectedContainerSkuId: deal.brief.selectedContainerSkuId,
     maxRackHeightMm: computeOut.maxRackHeightMm,
     maxRackWidthMm: computeOut.maxRackWidthMm,
+    integratedInRackCdu: computeOut.integratedInRackCdu,
     catalog,
   });
 
-  // Restore any prior Tier 3 acknowledgments on MDC items
   const mdcItemsWithAck = mdcOut.items.map((item) =>
     priorAckIds.has(item.id) ? { ...item, acknowledgedForFreeze: true } : item
   );
 
-  // Pillar 6: Serving Optimization & Container Stack
   const chosenEngine =
     deal.sizing.optimizationProfile.servingEngine ??
     recommendServingEngine(
@@ -483,7 +561,6 @@ export function runFullDealPipeline(
     downsizeApplied: deal.sizing.optimizationProfile.downsizeApplied,
   });
 
-  // Pillar 7a: Platform, Optimization Services, Commissioning & AMC
   const infraSubtotal = [
     ...computeOut.items,
     ...networkOut.items,
@@ -501,7 +578,6 @@ export function runFullDealPipeline(
     catalog,
   });
 
-  // Pillar 7b: Commercials, Working Capital Cash Flow & Unit-Cost Floor
   const allItems: BomLineItem[] = [
     ...computeOut.items,
     ...networkOut.items,
@@ -582,7 +658,6 @@ export function runFullDealPipeline(
     },
   };
 
-  // Engine 9: Red-Team Critique
   const flags = runCritique(nextDeal);
   nextDeal.critique = {
     lastRunAt: new Date().toISOString(),

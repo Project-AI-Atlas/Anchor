@@ -393,13 +393,193 @@ body {
 }
 
 .drawer-panel {
-  width: min(560px, 95vw);
+  width: min(580px, 96vw);
   background: var(--anvaya-bg);
   color: var(--anvaya-ink);
-  height: 100%;
-  padding: 20px;
-  overflow-y: auto;
+  height: 100dvh;
+  max-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-left: 1px solid var(--anvaya-border);
+}
+
+.drawer-header {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--anvaya-border);
+  background: var(--anvaya-bg);
+}
+
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px 20px 14px;
+}
+
+.drawer-scroll-region {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-bottom: max(32px, env(safe-area-inset-bottom));
+}
+
+/* Wave 1: Single-Line Running KPI Dashboard Strip */
+.running-kpi-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  background: var(--anvaya-surface);
+  border-bottom: 1px solid var(--anvaya-border);
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.running-kpi-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.running-kpi-label {
+  font-family: var(--anvaya-font-mono);
+  font-size: 10px;
+  opacity: 0.72;
+  text-transform: uppercase;
+}
+
+.stage-pill.wallet-warn {
+  border-color: #C29B38;
+  background: rgba(194, 155, 56, 0.25);
+  color: #FEF3C7;
+}
+
+.stage-pill.wallet-crit {
+  border-color: #EF4444;
+  background: rgba(185, 28, 28, 0.38);
+  color: #FEE2E2;
+}
+
+.stage-pill.save-dirty {
+  border-color: #F59E0B;
+  background: rgba(245, 158, 11, 0.22);
+  color: #FEF3C7;
+}
+
+.stage-pill.view-active {
+  background: var(--anvaya-accent);
+  border-color: var(--anvaya-accent);
+  color: #FFFFFF;
+}
+
+/* Wave 1: Big Blank Runtime White-Space Stage */
+.whiteboard-stage {
+  background: var(--anvaya-surface);
+  border: 1px solid var(--anvaya-border);
+  border-radius: 12px;
+  padding: 14px;
+  min-height: calc(100dvh - 155px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.whiteboard-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--anvaya-border);
+}
+
+.whiteboard-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 10px;
+  border: 1.5px dashed var(--anvaya-border);
+  border-radius: 12px;
+  background: var(--anvaya-bg);
+}
+
+.meal-card-btn {
+  padding: 13px;
+  border-radius: 10px;
+  border: 1px solid var(--anvaya-border);
+  background: var(--anvaya-surface);
+  color: var(--anvaya-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.meal-card-btn:hover {
+  border-color: var(--anvaya-accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.07);
+}
+
+.whiteboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .whiteboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.artifact-card {
+  background: var(--anvaya-bg);
+  border: 1.5px solid var(--anvaya-border);
+  border-radius: 11px;
+  padding: 13px;
+  display: grid;
+  gap: 12px;
+}
+
+.artifact-card.artifact-status-accepted {
+  border-color: var(--status-ok);
+}
+
+.artifact-card.artifact-status-on_hold {
+  border-color: #C29B38;
+}
+
+.artifact-card.artifact-status-rejected {
+  opacity: 0.65;
+  border-style: dashed;
+}
+
+.artifact-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--anvaya-border);
+}
+
+.artifact-body {
+  min-width: 0;
 }
 
 

@@ -131,13 +131,22 @@ export async function saveDealToVault(
   accessToken: string,
   dealsFolderId: string,
   deal: AnchorProject,
-  existingFileId?: string
+  existingFileId?: string,
+  snapshotLabel?: string
 ): Promise<{ fileId: string; fileName: string }> {
-  const safeClient = deal.meta.clientName
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '') || 'Draft_Baseline';
+  const safeClient =
+    deal.meta.clientName
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'Draft_Baseline';
   const dateTag = deal.meta.createdAt.slice(0, 10);
-  const fileName = `${safeClient}_${dateTag}.anchor.json`;
+  const safeSnap = snapshotLabel
+    ? '_' +
+      snapshotLabel
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 36)
+    : '';
+  const fileName = `${safeClient}${safeSnap}_${dateTag}.anchor.json`;
 
   const updatedDeal: AnchorProject = {
     ...deal,
@@ -148,9 +157,10 @@ export async function saveDealToVault(
   };
 
   const boundary = 'anchor_multipart_boundary_2026';
-  const metadata = existingFileId
-    ? { name: fileName, mimeType: 'application/json' }
-    : { name: fileName, mimeType: 'application/json', parents: [dealsFolderId] };
+  const metadata =
+    existingFileId && !snapshotLabel
+      ? { name: fileName, mimeType: 'application/json' }
+      : { name: fileName, mimeType: 'application/json', parents: [dealsFolderId] };
 
   const body = [
     `--${boundary}`,
@@ -164,12 +174,13 @@ export async function saveDealToVault(
     `--${boundary}--`,
   ].join('\r\n');
 
-  const endpoint = existingFileId
-    ? `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(existingFileId)}?uploadType=multipart`
+  const isPatch = Boolean(existingFileId && !snapshotLabel);
+  const endpoint = isPatch
+    ? `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(existingFileId!)}?uploadType=multipart`
     : `${DRIVE_UPLOAD_API}/files?uploadType=multipart`;
 
   const res = await fetch(endpoint, {
-    method: existingFileId ? 'PATCH' : 'POST',
+    method: isPatch ? 'PATCH' : 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': `multipart/related; boundary=${boundary}`,

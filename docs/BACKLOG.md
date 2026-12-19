@@ -1,58 +1,53 @@
-# Anchor — Master Product Backlog & Agentic Architecture Roadmap
+# Anchor — Master Product Backlog & 4-Wave Architecture Roadmap (Rev 11)
 
-Last Updated: 2026-12-18 (Rev 3 — Co-Creative Vision Studio & Blackboard Edition)
+Last Updated: 2026-12-19 (Rev 11 — Wave 1 Shipped: Dynamic White-Space Stage, Pre-Cooked Meals, 6+1 Kosh Router + Simulator + Multi-Currency Wallet, 2-Stage Lazy Google OAuth, Fixed 100dvh Drawer Scroll, Top-Rail Save/Snapshots & Flagship 265 kW Integrated-CDU Catalog v3.2)
 
 ---
 
-## Completed & Deployed Foundations (Gates 1 -> 4.4A)
+## 1. Completed & Deployed Foundations (Gates 1 -> 4.4A + Wave 1)
 - [x] **Core 9-Engine Deterministic Pipeline:** Use-Case Floor, Compute, Fabric Topologies, RDMA Storage, Convergent Facility/MDC, Runtime Optimization, Platform/AMC, Commercials & Cash-Flow, Red-Team Critique & Freeze Gate.
-- [x] **Master Catalog Studio v3 (35+ SKUs across 6 Hardware Families):** 265 kW Warm-Water DLC, GB200/GB300 NVL72, AMD Helios ORW, CoolIT Semi-DLC, RTX PRO 6000 Blackwell / Air servers, Air & MGX DLC switches/optics/cables, CPU Master/Service/Ingestion nodes, and 20ft / 40ft / 13.5m Heavy MDC pods.
-- [x] **Voice Catalog CRUD + Batch CSV/TSV/JSON Import & Rollback:** Live rack thermal/weight validator, server-to-rack packing (`gpusPerRack`), and Google Drive `01_Master_Catalog` sync.
-- [x] **Country-Adaptive Regional Persona Teams & Multilingual Room:** Per-country rosters (`IN`, `FR`, `DE`, `ES`, `AE_SG`, `GLOBAL`), native voice prosody + optional Sarvam Bulbul studio TTS, Multilingual Room hospitality with English transcript normalization, and dedicated `Pause / Resume` + `Mic ON / Off`.
-- [x] **Two-Tier Persistent Memory & Screen Sync:** Global Standing Rules + Project Decision Ledger in IndexedDB, Persona Voice Cards, persistent login across reloads, pop-open `Deep-Dive Numbers` dialog, and pop-open `Side-by-Side Configuration Comparison` modal.
-- [x] **Strict Financial Confidentiality Gate & 4-Way Role View Lens:** `Customer`, `Executive`, `Technical`, and `Deal-Desk` lenses with multi-currency (`INR`, `USD`, `EUR`) and audience-scoped price vs. cost/margin gating.
+- [x] **Wave 1 — Dynamic White-Space Runtime Stage (Retiring Rigid 1–6 Stepper):** Single-line Top Running KPI Dashboard, existing Speaker & Open Message Board, and Big Blank White Space with user-selectable `▣ Focus / Flipbook` <-> `⊞ Multi-Card Grid`, `Strawman · v0` / `v1` / `v2` versioning, 1-tap `✓ Accept` / `⏸ Hold` / `✕ Reject` triage, `⬇ Export`, and `∑ Deep-Dive` equation provenance.
+- [x] **Wave 1 — Pre-Cooked Meal (`Strawman · v0`) Mode:** 1-tap warm-start archetypes (*Sovereign 30×265 kW State AI DC*, *Commercial MaaS Factory*, *Geospatial/Defense + 16-Socket SMP*, *Frontier Training Lab*) + Clone & Adapt saved snapshots.
+- [x] **Wave 1 — System & Session Hygiene:**
+  - Two-stage lazy Google OAuth (`openid email profile` at login for 1-tap landing without unverified-app warning + silent `{ prompt: '', hint }` Drive renewal).
+  - Fixed `100dvh` flex-column `.drawer-panel` + `min-height: 0` scrolling across all 69+ Kosh models with zero top/bottom clipping.
+  - Top-rail `Save` button with dirty indicator, `Cmd/Ctrl + S`, 30-second local IndexedDB auto-save, and named `Save Snapshot` milestones.
+- [x] **Wave 1 — Kosh 6+1 Capability Router, What-If Simulator & Persistent Multi-Currency Wallet:** 6 core slots (`live_voice`, `decision_triage`, `deep_synthesis`, `vision_ocr`, `web_research`, `speech_stt_tts`) + optional Live Translation override, `Economy`/`Balanced`/`Frontier` presets, live session What-If Cost Simulator, top-rail Wallet pill (`INR`/`USD`/`EUR`), hard-stop budget cap, and CSV ledger export.
+- [x] **Wave 1 — Catalog v3.2 Hardware Truth & XDR TCO:**
+  - **Flagship 265 kW Warm-Water Integrated-CDU Rack** promoted to 1st preference (omitting external standalone row CDUs in `mdcEngine`, routing to `13.5m` Heavy Bay), strictly separate from **NVIDIA MGX NVL72**.
+  - 2-tier `Rack SKU -> Blade SKU -> Fixed GPU Board` sizing (up to 30 GB200 NVL4 blades/rack = 120 GPUs/rack), Rack-First & GPU-First entry, user-overrideable `1–36` blades/rack, fractional last-rack loading, heterogeneous `computePools[]`, and 8/16-socket Scale-Up Coherent SMP nodes.
+  - XDR (800G) Switch Cooling (`Air` vs `Liquid MGX`) × Hall Placement (`Adjacent <=4m Copper` vs `Segregated Air Hall >10m Fiber`) 3-year TCO comparison, Vision North Star (`Center Objective × Workload Gravity`), and Catalog `🔒 Protected Mode` + `↺ Restore Default SKUs`.
 
 ---
 
-## Next Up — Gate 4.4B (Co-Creative Canvas Surfaces & Pass B Completion)
-- [ ] **1. Live Co-Creative Mandala Mindmap (Stage 1 Vision Surface + Export):**
-  - Promoted from a static end-of-deal export into a **live Stage 1 co-creation canvas** where human participants and the Vision Agent build the strategy tree together node by node (`Mandate -> Pillars/Themes -> Use Cases -> Sovereignty/Factory Model -> Architecture Implications`), plus `.svg` and `.json` export.
-- [ ] **2. `Voice Notes & Sketch` Scratchpad (Chief-of-Staff Ready Schema):**
-  - Timestamped voice/typed meeting notepad accessible from any stage, structured with `domainRole`, `owner`, `status`, and `Private` vs. `Shared Deal` visibility.
-  - Multi-color stylus/touch Sketchy whiteboard (`Pen`, `Highlighter`, `Eraser`, `Grid / Blank`, `PNG` snapshot) + collapsible sticky notes persisted per deal and option tab.
-- [ ] **3. Token & Credit Wallet Passbook:**
-  - Live header/drawer credit balance (`USD`, `INR`, `EUR`), budget caps, low-balance alerts, per-turn token & live-audio counters, and encrypted wallet state inside `.yantra-vault`.
+## 2. Wave 2 — 12 Autonomous Agents, Multimodal Assessment & 2-Way Touch Whiteboard
+- [ ] **2.1 Three-Lane Parallel Multitasking & 12-Role Agentic Practice:** Lane 1 single active voice speaker, Lane 2 parallel background specialist pool (`boundedLoop`, scoped Blackboard track slices, real tool execution, quiet `✋ Hands-Up` queue), Lane 3 non-blocking Chief of Staff (`CoS`) backplane.
+- [ ] **2.2 Role-Scoped Persona Identity Cards & Named Teammate Handoffs:** Distinct `owns`, `defersTo`, `picksUpFrom`, and `handsOffTo` per role grounded in regional roster & live project context + `introducedRoles[]` anti-repetition guard + full 9-playbook domain routing.
+- [ ] **2.3 Role 12 — Parallel On-Demand `Research & Domain Intelligence Analyst`:** Live search-grounded regional/sector/competitor research with inline citations -> Role 1 live `✓ Keep / ✎ Edit / ✕ Delete` curation onto Mandala -> Role 4 immediate sizing ripple.
+- [ ] **2.4 Live Multimodal Assessment of Customer Documents & Images (Slot 4 `vision_ocr`):**
+  - *Drop-Anywhere Evidence Docket:* Parse uploaded RFPs (`.pdf`), BOQs (`.xlsx`), decks (`.pptx`), and photos into page-cited Evidence Cards with Blackboard delta detection.
+  - *Role 4 Sample Feasibility Lab:* Live modality analysis on uploaded satellite tiles, scans, or documents -> model architecture, SMP triggers, and sizing ripple.
+  - *AI-Cooked Custom Pre-Meeting Meals:* Pre-generate tailored `Strawman · v0` bundles from client briefs/RFPs before entering the room.
+- [ ] **2.5 2-Way Touch / Apple Pencil Whiteboard:** Palm-rejected HTML5 ink overlay on any white-space artifact or blank canvas -> composite image + Blackboard JSON capture -> Live Duplex voice + Lane-2 agent vision reaction emitting `v2` while preserving annotated `v1`.
 
 ---
 
-## Phase 5 — Co-Creative Vision Studio, Lifecycle Evidence Ingestion & Multi-Agent Consulting Room
-- [ ] **1. Dual-Mode Strategy Experience (Co-Creative Studio Default vs. Opt-In Blackbox):**
-  - **Default — Interactive Co-Creative Brainstorming Studio:** Open, participatory canvas where customers and users shape the strategy step by step alongside the AI team. As participants speak, sketch, or drag nodes on the Mandala Mindmap and Sketchy pad, the **Vision & Strategy Lead** expands branches visually in real time, invites brief specialist pulse-checks, and pauses at decision forks rather than dumping a pre-baked wall of text.
-  - **Bi-Directional Human <-> Agent Spatial Awareness:** Human stylus circles, node edits, sticky notes, and branch deletions are read as first-class conversational inputs; rejected branches are pruned visually and logged with rationale by the Chief of Staff.
-  - **Opt-In — Express Blackbox Synthesis Mode:** Triggered only when explicitly requested (e.g., solo pre-meeting prep or *"draft two full options from this RFP"*), running the bounded `Plan -> Act -> Verify -> Propose` loop autonomously across all stages.
-- [ ] **2. Lifecycle Customer Artifact & Conversation Ingestion ("Deal Evidence Docket"):**
-  - Drop-anywhere intake at any lifecycle stage for call transcripts/recordings, meeting notes, RFPs/tenders (`.pdf`, `.docx`), customer slide decks (`.pptx`), workload sheets (`.xlsx`, `.csv`), and whiteboard/site photos.
-  - Multimodal extraction into provenance-tagged **Evidence Cards** (`sourceFile`, `pageOrSlide`, `timestamp`), routed to domain specialists on the shared Deal Blackboard with conflict/delta detection (`Apply` vs. `Branch Delta` vs. `Log Open Question`).
-- [ ] **3. Multi-Modal Engagement Scope Selector (5 Combinable Modes):**
-  - *AI Infrastructure & MDC* | *Sovereign DC & Sovereignty Posture* | *Commercial GPUaaS & MaaS Factory* | *Agentic AI & Use-Case Portfolio* | *Full End-to-End Strategic Transformation*.
-- [ ] **4. Choreographed 7-Role Multi-Agent Team + Shared Blackboard + Chief of Staff (CoS):**
-  - **Vision & Strategy Partner (Orchestrator):** Leads open brainstorming, drives the live Mandala Mindmap, and choreographs concise specialist handoffs (with 1-tap human `Huddle / Pause`).
-  - **Specialist Ring (Reading/Writing One Canonical Deal Blackboard):** *Management & Operating-Model Consultant*, *Use-Case & Agentic Analyst*, *AI Factory (MaaS/GPUaaS) Designer*, *Infrastructure & MDC Chief Architect*, and *Financial & Business-Case Architect*.
-  - **Chief of Staff / Session Assistant (Quiet-by-Default Scribe & Taskmaster):** Continuously captures live **Meeting Minutes**, **Decision & Rejection Rationale**, and **Action / Task Assignments** (across both AI specialists and human owners) on a dedicated CoS rail.
+## 3. Wave 3 — `CoS` Living Dossier & View-Scoped Formal Deliverable Factory
+- [ ] **3.1 Continuous `CoS` Living Dossier & Staleness Sweep:** Automatically pulls `Accepted` outputs into a structured dossier, parks `On Hold` options separately, records `Rejected` rationale, and flags stale artifacts for `1-Tap Re-Sync`.
+- [ ] **3.2 View-Scoped Multi-Format Exports (`External` | `Internal` | `Executive`):** Consulting-grade **Master Deal Dossier (`.docx`/PDF)**, **16:9 Slide Deck (`.pptx`)**, **1-Click Full MDC Engineering Pack**, and structured **`.xlsx`** workbook enforcing strict cost/margin masking in External Mode.
 
 ---
 
-## Phase 6 — Management-Consulting Document & Business-Case Factory
-- [ ] **1. Multi-Tab Excel Financial & Business-Case Workbook (`.xlsx`):**
-  - Linked tabs: *Executive Summary*, *Assumptions & FX*, *Use-Case & Token Demand*, *MaaS/GPUaaS Pricing & Utilization Ramp*, *Infrastructure & MDC BOM*, *12-Month Cash-Flow & Working Capital*, and *5-Year P&L / Payback / Sensitivity* (*Customer Safe* vs. *Deal-Desk* modes).
-- [ ] **2. Detailed Consulting Proposal & Architecture Dossier (`.docx` & Print PDF):**
-  - Full consulting narrative with inline evidence citations, mindmap/architecture diagrams, risk register, and CoS Minutes & Actions appendix.
-- [ ] **3. Consulting-Grade 16:9 Executive Slide Deck (`.pptx`):**
-  - Action-titled storyboard slides, KPI cards, side-by-side option comparisons, and business-case charts in corporate or neutral client white-label styling.
+## 4. Wave 4 — Deep Internal Deal-Ops Workbench & Executive Sign-Off
+- [ ] **4.1 Three-Currency Engine (`Procurement` -> `Customer Billing` -> `Internal Review`):** Line-level `USD`/`INR`/`EUR` procurement, duration-matched FX forward-cover cost, and toggleable corporate review currency.
+- [ ] **4.2 Flexible Multi-Tier Channel Builder:** `Direct` | `Distributor Only` | `SI Partner Only` | `Distributor + SI` net revenue/margin waterfalls, PPP-MII DVA % roll-up, and Direct `MCR` vs Distributor credit-shield trade-off.
+- [ ] **4.3 Public-Tender Bank Guarantees (`EMD` / `ABG` / `PBG` / `WBG`), `0–84M` Cash-Flow & `MCR` (`Quantum` + `Duration`):** Full BG commission/collateral lifecycle, milestone certification & PSU disbursement lags (`DSO`), `TDS`/`GST-TDS`, upfront customs/`IGST` mismatch, `MCR` peak trough & cash-negative duration, and `FAT/SAT` slip what-ifs.
+- [ ] **4.4 Gated IFRS 15 Calculator (`Gross vs. Net` + `POC vs. Point-in-Time`), Incoterms® 2020 Landed Logistics, Quantitative `EMV` Risk `%` (`Quantum × Probability`) & 5-Gate Deal Assurance Sign-Off.**
 
 ---
 
-## Phase 7 — Multi-Device Shared Virtual Deal Room
-- [ ] **1. Shared Immersive Room & Synchronized Voice:** Multi-user real-time co-presence around the live Mandala Mindmap, Sketchy canvas, and synchronized AI team audio stream (with local table-echo mute).
-- [ ] **2. Per-Device Role / View Lens:** Customer room screen stays in participatory **Customer Safe View** (mindmap, sketches, architecture, CoS minutes—no internal costs/margins) while personal devices in **Deal-Desk / Executive View** monitor live commercials and margins.
-- [ ] **3. Personal vs. Shared Notepads & Sketch Layers:** Private per-device scratchpads alongside a 1-tap publish action onto the shared room canvas.
+## 5. Parked for Post-Wave 4
+- [ ] **`CoS` Live Session Audio Recording & Automated MoM Pipeline** (white-labeled transcription & distillation engine under the hood).
+- [ ] **Distributed Agent Action Ledgers (`myActions[]`) + `CoS` MoM Reconciliation Handshake.**
+- [ ] **Dedicated Internal-Facing Bid Squad Personas** (*Bid Manager, Financial Architect, Tax Specialist, IFRS Specialist, Supply Chain Specialist*).
+- [ ] **Phase 7 — Multi-Device Shared Virtual Deal Room** (concurrent per-device `External` vs `Internal` views + synchronized room audio).

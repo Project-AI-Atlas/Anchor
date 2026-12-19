@@ -4,6 +4,7 @@ import {
   deleteSkuFromCatalog,
   exportCatalogToCsv,
   previewBatchCatalogImport,
+  restoreDefaultCatalogSkus,
   type CatalogBatchPreview,
 } from '../infra/catalogManager';
 import { formatMoneyInCurrency } from '../infra/formatters';
@@ -64,6 +65,7 @@ export const MasterCatalogModal: React.FC<MasterCatalogModalProps> = ({
   const [filter, setFilter] = useState<FamilyFilter>('all');
   const [search, setSearch] = useState<string>('');
   const [notice, setNotice] = useState<string>('');
+  const [protectedMode, setProtectedMode] = useState<boolean>(true);
 
   const [skuId, setSkuId] = useState<string>('CMP-CUSTOM-SKU-01');
   const [skuName, setSkuName] = useState<string>('Custom 8x RTX PRO 6000 Blackwell Inference Server');
@@ -312,6 +314,33 @@ export const MasterCatalogModal: React.FC<MasterCatalogModalProps> = ({
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={'shell-btn ' + (protectedMode ? 'primary' : 'accent')}
+              title="Protect built-in reference SKUs from accidental deletion"
+              onClick={() => {
+                setProtectedMode((p) => !p);
+                setNotice(
+                  protectedMode
+                    ? 'Catalog unlocked for SKU deletion/editing (confirmations still active).'
+                    : 'Protected Mode ON — built-in reference SKUs locked against accidental deletion.'
+                );
+              }}
+            >
+              {protectedMode ? '🔒 Protected Mode' : '🔓 Unlocked'}
+            </button>
+            <button
+              type="button"
+              className="shell-btn"
+              title="Restore all built-in flagship 265 kW, NVL72, Blade, and SMP reference SKUs"
+              onClick={() => {
+                const restored = restoreDefaultCatalogSkus(catalog);
+                onCommitCatalog(restored, 'Restored built-in reference SKUs (v3.2 Flagship).');
+                setNotice('Restored all built-in reference SKUs (custom SKUs preserved).');
+              }}
+            >
+              ↺ Restore Default SKUs
+            </button>
             {canUndoCatalog && (
               <button type="button" className="shell-btn" onClick={onUndoCatalog}>
                 ↶ Rollback Catalog
@@ -475,8 +504,20 @@ export const MasterCatalogModal: React.FC<MasterCatalogModalProps> = ({
                               <button
                                 type="button"
                                 className="shell-btn"
+                                disabled={protectedMode && Boolean(c.isBuiltInReference)}
+                                title={
+                                  protectedMode && c.isBuiltInReference
+                                    ? 'Built-in reference SKU locked (disable Protected Mode to delete)'
+                                    : `Delete ${c.skuId}`
+                                }
                                 style={{ padding: '4px 8px', fontSize: 11, color: 'var(--anvaya-accent)' }}
                                 onClick={() => {
+                                  if (
+                                    typeof window !== 'undefined' &&
+                                    !window.confirm(`Delete SKU "${c.skuId}" (${c.name}) from Master Catalog?`)
+                                  ) {
+                                    return;
+                                  }
                                   const res = deleteSkuFromCatalog(catalog, c.skuId);
                                   if (res.removed) {
                                     onCommitCatalog(res.nextCatalog, `Deleted ${c.skuId}`);
@@ -484,7 +525,7 @@ export const MasterCatalogModal: React.FC<MasterCatalogModalProps> = ({
                                   }
                                 }}
                               >
-                                ✕
+                                {protectedMode && c.isBuiltInReference ? '🔒' : '✕'}
                               </button>
                             )}
                           </div>
@@ -499,6 +540,29 @@ export const MasterCatalogModal: React.FC<MasterCatalogModalProps> = ({
                       </div>
                     );
                   })}
+
+              {(filter === 'all' || filter === 'full_dlc') &&
+                (catalog.blades || [])
+                  .filter((b) => matchesQuery(`${b.bladeSkuId} ${b.name} ${b.gpuBoardUnit} ${b.vendor}`))
+                  .map((b) => (
+                    <div
+                      key={b.bladeSkuId}
+                      className="card-calm"
+                      style={{ marginBottom: 0, borderLeft: '4px solid var(--anvaya-accent)' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div>
+                          <strong>[Tier-2 Blade] {b.name}</strong>
+                          <div className="mono-tag" style={{ fontSize: 10.5, marginTop: 2 }}>
+                            {b.bladeSkuId} &middot; {b.gpusPerBlade} GPUs/blade ({b.vramGbPerBlade} GB) &middot; {b.powerKwPerBlade} kW/blade &middot; Max {b.maxBladesPerRack} blades/rack ({b.maxBladesPerRack * b.gpusPerBlade} GPUs/rack) &middot; Fits: {b.compatibleRackSkuIds.join(', ')}
+                          </div>
+                        </div>
+                        <span className="mono-tag" style={{ fontWeight: 700 }}>
+                          {formatPriceBadge(b.unitCost)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
 
               {(filter === 'all' || filter === 'network') && (
                 <>

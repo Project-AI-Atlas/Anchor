@@ -3,6 +3,23 @@ export type CustomerArchetype =
   | 'public_psu_ministry'
   | 'private_enterprise';
 
+export type DealViewMode = 'external' | 'internal' | 'executive';
+
+export type CenterObjective =
+  | 'commercial_ai_factory'
+  | 'sovereign_ai_dc'
+  | 'frontier_ai_lab'
+  | 'in_department_hub';
+
+export type WorkloadGravity =
+  | 'training'
+  | 'inference'
+  | 'agentic_long_context'
+  | 'mixed';
+
+export type XdrSwitchCoolingDomain = 'air_19in' | 'mgx_dlc_busbar';
+export type XdrSwitchPlacement = 'adjacent_in_row' | 'segregated_air_hall';
+
 export type PillarId =
   | 'brief'
   | 'compute'
@@ -47,6 +64,54 @@ export type CoolingStrategyChoice =
   | 'full_mechanical_chiller';
 
 export type ServingEngineChoice = 'vllm' | 'sglang' | 'tensorrt_llm' | 'dynamo';
+
+export type StageArtifactStatus = 'active' | 'accepted' | 'on_hold' | 'rejected';
+
+export type StageArtifactKind =
+  | 'executive_overview'
+  | 'compute_rack_blade'
+  | 'xdr_fabric_tco'
+  | 'mdc_flipbook'
+  | 'mandala_strategy'
+  | 'optimization_ladder'
+  | 'solution_walkthrough'
+  | 'commercial_gate'
+  | 'redteam_freeze'
+  | 'custom_brief';
+
+export interface StageArtifactVersion {
+  versionTag: string;
+  createdAt: string;
+  note: string;
+  dealSnapshotSummary: string;
+  markdownBody?: string;
+}
+
+export interface StageArtifactItem {
+  id: string;
+  kind: StageArtifactKind;
+  title: string;
+  ownerRole: string;
+  status: StageArtifactStatus;
+  isStrawman?: boolean;
+  rejectionRationale?: string;
+  activeVersionIdx: number;
+  versions: StageArtifactVersion[];
+  flipbookPage?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DealSnapshotRecord {
+  id: string;
+  label: string;
+  createdAt: string;
+  clientName: string;
+  siteCity: string;
+  totalGpus: number;
+  totalRacks: number;
+  dealPayload: AnchorProject;
+}
 
 export interface AnchorAppConfig {
   appName: string;
@@ -133,6 +198,30 @@ export interface UseCaseSizingResult {
   notes: string[];
 }
 
+export interface ComputePoolSpec {
+  id: string;
+  label: string;
+  rackSkuId: string;
+  bladeSkuId?: string | null;
+  targetRacks?: number | null;
+  targetGpus?: number | null;
+  bladesPerRackOverride?: number | null;
+}
+
+export interface ComputePoolSummary {
+  id: string;
+  label: string;
+  rackSkuId: string;
+  bladeSkuId?: string | null;
+  racks: number;
+  fullRacks: number;
+  lastRackBlades: number;
+  totalBlades: number;
+  totalGpus: number;
+  itLoadKw: number;
+  integratedInRackCdu: boolean;
+}
+
 export interface ComputeSummary {
   totalGpus: number;
   totalVramGb: number;
@@ -145,6 +234,16 @@ export interface ComputeSummary {
   maxCoolantInletTempC?: number | null;
   maxPressureBar?: number | null;
   cpuSupportNodesCount?: number;
+  smpNodesCount?: number;
+  integratedInRackCdu?: boolean;
+  bladeSkuIdUsed?: string | null;
+  bladeNameUsed?: string | null;
+  bladesPerRackUsed?: number;
+  totalBlades?: number;
+  fullRacks?: number;
+  lastRackBlades?: number;
+  lastRackKw?: number;
+  poolBreakdown?: ComputePoolSummary[];
 }
 
 export interface NetworkSummary {
@@ -158,6 +257,10 @@ export interface NetworkSummary {
   dacCount: number;
   networkRacks: number;
   switchAndOpticsAirKw: number;
+  switchCoolingDomain?: XdrSwitchCoolingDomain;
+  switchPlacementDistance?: XdrSwitchPlacement;
+  switchDlcHeatKw?: number;
+  cableAndOpticsCapexInr?: number;
   rationale: string;
 }
 
@@ -183,6 +286,7 @@ export interface MdcSummary {
   airCoolingMethod: 'none' | 'pure_air' | 'in_row' | 'rdhx';
   dlcHeatRejectionMethod: 'none' | 'adiabatic_only' | 'adiabatic_trim_chiller' | 'full_mechanical_chiller';
   thermalSqueezeDetected: boolean;
+  externalCdusOmitted?: boolean;
   containerCount: number;
   estimatedPue: number;
   totalFacilityPowerKw: number;
@@ -279,10 +383,13 @@ export interface AnchorProject {
     status: 'draft' | 'frozen';
     brandSkin: BrandSkin;
     advisorProfile?: DealAdvisorSavedConfig;
+    activeMealArchetypeId?: string;
   };
   pillars: Record<PillarId, PillarStatus>;
   brief: {
     archetype: CustomerArchetype;
+    centerObjective?: CenterObjective;
+    workloadGravity?: WorkloadGravity;
     siteCity: string;
     activePillars: Record<PillarId, boolean>;
     amcYears: number;
@@ -291,10 +398,18 @@ export interface AnchorProject {
     useCase: UseCaseInputs;
     computeFormFactor: ComputeFormFactor;
     selectedComputeSkuId?: string | null;
+    selectedBladeSkuId?: string | null;
+    bladesPerRackOverride?: number | null;
+    targetRackCount?: number | null;
+    computePools?: ComputePoolSpec[];
     gpusPerRackOverride?: number | null;
     selectedSwitchSkuId?: string | null;
+    switchCoolingDomain?: XdrSwitchCoolingDomain;
+    switchPlacementDistance?: XdrSwitchPlacement;
     selectedContainerSkuId?: string | null;
     includeStandardCpuNodes?: boolean;
+    includeScaleUpSmpNodes?: boolean;
+    scaleUpSmpNodeCount?: number;
     includeKvCacheTier: boolean | 'auto';
     includeParallelTier: boolean | 'auto';
     coolingStrategy: CoolingStrategyChoice;
@@ -352,7 +467,7 @@ export interface AnchorProject {
 }
 
 // ---------------------------------------------------------------------------
-// Master Catalog Strict Interfaces (Matches atlas-catalog-starter.json)
+// Master Catalog Strict Interfaces (v3.2 — 2-Tier Rack -> Blade -> GPU Board)
 // ---------------------------------------------------------------------------
 export type ComputeCoolingClass =
   | 'full_dlc_rack'
@@ -397,6 +512,24 @@ export interface ServerRackPackingSpec {
   recommendedAirCooling: 'rdhx' | 'in_row' | 'pure_air';
 }
 
+export interface ComputeBladeSku {
+  bladeSkuId: string;
+  name: string;
+  compatibleRackSkuIds: string[];
+  vendor: string;
+  gpuBoardUnit: string;
+  gpusPerBlade: number;
+  vramGbPerBlade: number;
+  nicsPerBlade: number;
+  powerKwPerBlade: number;
+  weightKgPerBlade: number;
+  maxBladesPerRack: number;
+  defaultBladesPerRack: number;
+  unitCost: number;
+  leadTimeWeeks: number;
+  isBuiltInReference?: boolean;
+}
+
 export interface ComputeCatalogSku {
   skuId: string;
   name: string;
@@ -409,6 +542,17 @@ export interface ComputeCatalogSku {
   vramGbPerUnit: number;
   nicsPerUnit: number;
   powerKwMax: number;
+  /** True for flagship 265 kW warm-water racks with redundant in-rack CDU (omits external row CDUs in mdcEngine) */
+  integratedInRackCdu?: boolean;
+  /** True when Rack Platform accepts Tier-2 homogeneous Blade SKUs */
+  supportsBladePacking?: boolean;
+  defaultBladeSkuId?: string;
+  maxBladesPerRack?: number;
+  defaultBladesPerRack?: number;
+  chassisBasePowerKw?: number;
+  chassisBaseWeightKg?: number;
+  chassisBaseCostInr?: number;
+  isBuiltInReference?: boolean;
   coolingProfile: {
     dlcSharePct: number;
     airSharePct: number;
@@ -460,7 +604,7 @@ export interface NetworkOpticSku {
 export interface CpuNodeCatalogSku {
   skuId: string;
   name: string;
-  role: 'master_control' | 'gateway_service' | 'data_ingestion';
+  role: 'master_control' | 'gateway_service' | 'data_ingestion' | 'scale_up_smp';
   cpuSpec: string;
   ramGb: number;
   nvmeTb: number;
@@ -560,6 +704,7 @@ export interface MasterCatalog {
     fxRates: Record<string, number>;
   };
   compute: ComputeCatalogSku[];
+  blades?: ComputeBladeSku[];
   cpuNodes?: CpuNodeCatalogSku[];
   network: {
     switches: NetworkSwitchSku[];
