@@ -43,6 +43,22 @@ export function upgradeAndMergeCatalog(incoming: Partial<MasterCatalog>): Master
     return Array.from(map.values());
   };
 
+  const mergeByBladeSku = <T extends { bladeSkuId: string }>(starterList: T[], customList?: T[]): T[] => {
+    if (!Array.isArray(customList) || customList.length === 0) return starterList;
+    const map = new Map<string, T>();
+    for (let i = 0; i < starterList.length; i++) {
+      map.set(starterList[i].bladeSkuId.toUpperCase(), starterList[i]);
+    }
+    for (let i = 0; i < customList.length; i++) {
+      const item = customList[i];
+      if (!item?.bladeSkuId) continue;
+      const key = item.bladeSkuId.toUpperCase();
+      const existing = map.get(key);
+      map.set(key, existing ? { ...existing, ...item } : item);
+    }
+    return Array.from(map.values());
+  };
+
   return {
     ...base,
     schemaVersion: '3.2.0',
@@ -55,7 +71,7 @@ export function upgradeAndMergeCatalog(incoming: Partial<MasterCatalog>): Master
       },
     },
     compute: mergeBySku(base.compute, incoming.compute),
-    blades: mergeBySku(base.blades || [], incoming.blades),
+    blades: mergeByBladeSku(base.blades || [], incoming.blades),
     cpuNodes: mergeBySku(base.cpuNodes || [], incoming.cpuNodes),
     network: {
       switches: mergeBySku(base.network.switches, incoming.network?.switches),
