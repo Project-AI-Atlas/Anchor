@@ -365,7 +365,7 @@ export default function App() {
 
   // Live Duplex Voice Adapter Setup
   const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
-  const micBarDomRef = useRef<HTMLDivElement | null>(null);
+  const micBarDomRef = useRef<HTMLDivElement>(null);
 
   const liveVoice = useMemo(
     () =>

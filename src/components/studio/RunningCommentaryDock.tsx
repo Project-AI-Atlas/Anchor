@@ -18,7 +18,7 @@ export interface RunningCommentaryDockProps {
   vaultKeyPromptVisible: boolean;
   onDismissVaultPromptAndOpenVault: () => void;
   liveSnap: LiveSessionSnapshot | null;
-  micBarDomRef: React.RefObject<HTMLDivElement | null>;
+  micBarDomRef: React.RefObject<HTMLDivElement>;
   onConnectVoice: (startListening: boolean, allowBrowserFallback?: boolean) => void;
   onPauseOrResumeVoice: () => void;
   onToggleMic: () => void;
