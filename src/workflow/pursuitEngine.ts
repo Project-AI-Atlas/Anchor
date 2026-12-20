@@ -1,0 +1,1225 @@
+import type { DealViewMode } from '../types/anchorProject';
+import type {
+  AgentComponentOutput,
+  AgentRuntimeState,
+  AgentSpecDefinition,
+  ImpactBlastRadiusReport,
+  PursuitBranchPayload,
+  PursuitCheckpointDiff,
+  PursuitCheckpointSnapshot,
+  PursuitWorkspaceState,
+  SpecialistAgentId,
+  StagedChangeProposal,
+  UpstreamHandoffDigest,
+} from './pursuitTypes';
+
+export const AGENT_DAG_SPECS: AgentSpecDefinition[] = [
+  {
+    agentId: 'role_12_research',
+    roleLabel: 'Role 12 · Research & Domain Analyst',
+    shortTitle: 'Domain & Benchmark Research',
+    wbsCode: 'WBS-1.1',
+    wave: 'wave_a',
+    waveLabel: 'Wave A · Immediate Intake',
+    dependsOn: [],
+    responsibilitySummary: 'Gathers regional policy, sector benchmarks, environmental norms, and reference deployments.',
+    phaseBTargetBrief: 'Live search-grounded citations, regional policy checks, and comparable benchmark tables.',
+  },
+  {
+    agentId: 'role_4_workload',
+    roleLabel: 'Role 4 · Workload & Model Physics Lead',
+    shortTitle: 'Workload, Model & Latency Physics',
+    wbsCode: 'WBS-1.2',
+    wave: 'wave_a',
+    waveLabel: 'Wave A · Immediate Intake',
+    dependsOn: [],
+    responsibilitySummary: 'Models classical ML, SLM, 2x2 LLM/MoE, Agentic multi-step, or aaS workload demand & latency physics.',
+    phaseBTargetBrief: 'Per-workload & 2x2 quadrant calculator (sub-ms jitter, token physics, agentic KV dwell, aaS split).',
+  },
+  {
+    agentId: 'role_3_sovereignty',
+    roleLabel: 'Role 3 · Sovereignty & Security Architect',
+    shortTitle: 'Sovereignty, Enclaves & DVA',
+    wbsCode: 'WBS-1.3',
+    wave: 'wave_a',
+    waveLabel: 'Wave A · Immediate Intake',
+    dependsOn: [],
+    responsibilitySummary: 'Defines security enclaves, air-gap/KMS posture, tamper protection, and domestic value addition (DVA) rules.',
+    phaseBTargetBrief: 'Security zone matrix, KMS/HSM air-gap controls, and line-by-line DVA % compliance.',
+  },
+  {
+    agentId: 'role_6a_compute',
+    roleLabel: 'Role 6a · Core Compute Architect',
+    shortTitle: 'Core Compute & Accelerators',
+    wbsCode: 'WBS-2.1',
+    wave: 'wave_b1',
+    waveLabel: 'Wave B1 · Compute & Storage Core',
+    dependsOn: ['role_4_workload', 'role_3_sovereignty'],
+    responsibilitySummary: 'Selects CPU/SIMD, PCIe, FPGA/SoM, HBM blades, 265 kW racks, and coherent SMP nodes + U-elevations.',
+    phaseBTargetBrief: 'Multi-pool hardware sizer, die/HBM/NVLink internals, rack U-elevation map, kW & point-load kg.',
+  },
+  {
+    agentId: 'role_5_runtime_storage',
+    roleLabel: 'Role 5 · Runtime & Tiered Storage Lead',
+    shortTitle: 'Runtime Stack & Tiered Storage',
+    wbsCode: 'WBS-2.2',
+    wave: 'wave_b1',
+    waveLabel: 'Wave B1 · Compute & Storage Core',
+    dependsOn: ['role_4_workload', 'role_3_sovereignty'],
+    responsibilitySummary: 'Sizes inference/ML runtime stack, ring buffers, G2/G3.5 warm KV-cache offload, and G4 parallel storage.',
+    phaseBTargetBrief: '6-rung runtime optimization ladder, NVMe endurance (DWPD), KV offload math, and RDMA port injection.',
+  },
+  {
+    agentId: 'role_6b_network',
+    roleLabel: 'Role 6b · Network & Interconnect Architect',
+    shortTitle: 'Fabric, Edge I/O & Backhaul',
+    wbsCode: 'WBS-2.3',
+    wave: 'wave_b2',
+    waveLabel: 'Wave B2 · Interconnect & Fabric',
+    dependsOn: ['role_6a_compute', 'role_5_runtime_storage'],
+    responsibilitySummary: 'Engineers 4-plane datacenter fabric (East-West, Storage, North-South, OOB) or deterministic edge I/O + WAN.',
+    phaseBTargetBrief: 'Bisectional BW, hop/AllReduce latency (us), PFC/ECN/SHARP congestion control, copper vs fiber BOM.',
+  },
+  {
+    agentId: 'role_7_mdc',
+    roleLabel: 'Role 7 · MDC, Shelter, Thermal & MEP Lead',
+    shortTitle: 'MDC, Shelter, Thermal & Civil',
+    wbsCode: 'WBS-3.1',
+    wave: 'wave_c',
+    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    dependsOn: ['role_6a_compute', 'role_5_runtime_storage', 'role_6b_network'],
+    responsibilitySummary: 'Designs 13.5m/40ft/rugged mobile containers or BnM halls, ASHRAE thermal/hydronics, UPS/power, and civil plinths.',
+    phaseBTargetBrief: 'Three.js 3D cutaway, ASHRAE psychrometrics, hydronic dP/LPM loop, electrical SLD, civil & full MEP BOM.',
+  },
+  {
+    agentId: 'role_8_cloud_fleet',
+    roleLabel: 'Role 8 · Cloud, HA/DR, MMR & Fleet Lead',
+    shortTitle: 'Control Plane, MMR & Fleet GitOps',
+    wbsCode: 'WBS-3.2',
+    wave: 'wave_c',
+    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    dependsOn: ['role_6a_compute', 'role_6b_network', 'role_3_sovereignty'],
+    responsibilitySummary: 'Architects Kubernetes/Slurm/edge GitOps control plane, multi-tenant isolation, HA/DR, and Telecom MMR.',
+    phaseBTargetBrief: 'Tenant VRF/PKey isolation, store-and-forward edge GitOps sync, carrier MMR demarcation & firewall BOM.',
+  },
+  {
+    agentId: 'role_9_benchmark',
+    roleLabel: 'Role 9 · Performance & FAT/SAT Lead',
+    shortTitle: 'SLAs, Burn-In & FAT/SAT Gates',
+    wbsCode: 'WBS-3.3',
+    wave: 'wave_c',
+    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    dependsOn: ['role_4_workload', 'role_6a_compute', 'role_6b_network'],
+    responsibilitySummary: 'Establishes contractual latency/goodput floors, factory & site acceptance test protocols, and telemetry.',
+    phaseBTargetBrief: 'Contractual FAT/SAT test matrix, LINPACK/MLPerf/p99 jitter thresholds, and acceptance milestone gates.',
+  },
+  {
+    agentId: 'role_2_ops',
+    roleLabel: 'Role 2 · Operating Model & Rollout Lead',
+    shortTitle: 'Rollout, Staffing & Sustainment',
+    wbsCode: 'WBS-3.4',
+    wave: 'wave_c',
+    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    dependsOn: ['role_12_research', 'role_6a_compute', 'role_3_sovereignty'],
+    responsibilitySummary: 'Plans factory-to-field deployment schedule, L1/L2/L3 resident or depot spares model, and governance.',
+    phaseBTargetBrief: 'Critical-path rollout schedule, regional depot spares stocking, and multi-year sustainment staffing.',
+  },
+  {
+    agentId: 'role_10_finance',
+    roleLabel: 'Role 10 · Commercial, Cash-Flow & Risk Lead',
+    shortTitle: 'Commercials, MCR & Risk Posture',
+    wbsCode: 'WBS-4.1',
+    wave: 'wave_d',
+    waveLabel: 'Wave D · Consolidated Commercials',
+    dependsOn: [
+      'role_6a_compute',
+      'role_5_runtime_storage',
+      'role_6b_network',
+      'role_7_mdc',
+      'role_8_cloud_fleet',
+      'role_9_benchmark',
+      'role_2_ops',
+    ],
+    responsibilitySummary: 'Consolidates full hardware/MEP/services BOM, multi-currency pricing, cash-flow/MCR, BGs, IFRS 15, and EMV risk.',
+    phaseBTargetBrief: '3-currency BOM roll-up, 0-84M MCR cash trough, EMD/ABG/PBG/WBG lifecycle, IFRS 15, and EMV risk %.',
+  },
+];
+
+export function getAgentSpec(agentId: SpecialistAgentId): AgentSpecDefinition {
+  const found = AGENT_DAG_SPECS.find((s) => s.agentId === agentId);
+  if (!found) {
+    throw new Error(`Unknown specialist agentId: ${agentId}`);
+  }
+  return found;
+}
+
+function deepClone<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
+
+function bumpMinorVersionTag(vTag: string): string {
+  const m = vTag.match(/^(.*v)(\d+)\.(\d+)(.*)$/i);
+  if (!m) return `${vTag}.1`;
+  return `${m[1]}${m[2]}.${Number(m[3]) + 1}${m[4]}`;
+}
+
+export function createEmptyAgentRuntimeMap(): Record<SpecialistAgentId, AgentRuntimeState> {
+  const map = {} as Record<SpecialistAgentId, AgentRuntimeState>;
+  for (let i = 0; i < AGENT_DAG_SPECS.length; i++) {
+    const spec = AGENT_DAG_SPECS[i];
+    map[spec.agentId] = {
+      agentId: spec.agentId,
+      status: 'listening',
+      staleReason: null,
+      conflictDetail: null,
+      memory: {
+        agentId: spec.agentId,
+        wbsCode: spec.wbsCode,
+        componentName: spec.shortTitle,
+        dependsOn: [...spec.dependsOn],
+        assignedReqIds: [],
+        injectedRequirements: [],
+        upstreamInputsReceived: [],
+        reworkDirective: null,
+        lastInjectedAt: null,
+      },
+      output: null,
+    };
+  }
+  return map;
+}
+
+export function getTransitiveDependentAgents(
+  seedAgents: SpecialistAgentId[]
+): SpecialistAgentId[] {
+  const impacted = new Set<SpecialistAgentId>(seedAgents);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < AGENT_DAG_SPECS.length; i++) {
+      const spec = AGENT_DAG_SPECS[i];
+      if (impacted.has(spec.agentId)) continue;
+      if (spec.dependsOn.some((dep) => impacted.has(dep))) {
+        impacted.add(spec.agentId);
+        changed = true;
+      }
+    }
+  }
+  return AGENT_DAG_SPECS.filter((s) => impacted.has(s.agentId)).map((s) => s.agentId);
+}
+
+export function syncRequirementsIntoAgentMemory(
+  branch: PursuitBranchPayload
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+
+  for (let i = 0; i < AGENT_DAG_SPECS.length; i++) {
+    const spec = AGENT_DAG_SPECS[i];
+    const matchingReqs = next.requirements.filter((r) =>
+      r.assignedAgentIds.includes(spec.agentId)
+    );
+    const agentState = next.agents[spec.agentId];
+    agentState.memory = {
+      ...agentState.memory,
+      wbsCode: spec.wbsCode,
+      componentName: spec.shortTitle,
+      dependsOn: [...spec.dependsOn],
+      assignedReqIds: matchingReqs.map((r) => r.reqId),
+      injectedRequirements: matchingReqs.map((r) => ({
+        reqId: r.reqId,
+        version: r.version,
+        title: r.title,
+        targetMetric: r.targetMetric,
+        statement: r.statement,
+        provenance: r.provenance,
+      })),
+      lastInjectedAt: now,
+    };
+  }
+  return next;
+}
+
+export function freezeRequirementsAndInjectMemory(
+  branch: PursuitBranchPayload,
+  allowProvisionalAssumptions = true
+): PursuitBranchPayload {
+  let next = deepClone(branch);
+  const now = new Date().toISOString();
+
+  let assumedCount = 0;
+  next.requirements = next.requirements.map((r) => {
+    if (r.provenance === 'open_clarification') {
+      if (allowProvisionalAssumptions) {
+        assumedCount++;
+        return {
+          ...r,
+          provenance: 'provisional_assumed',
+          updatedAt: now,
+          lastChangeNote: 'Marked Provisional Assumption to unblock Wave A design pass',
+        };
+      }
+    }
+    return r;
+  });
+
+  next.provisionalMomentumMode = assumedCount > 0;
+  next.stageStatus = 'req_frozen';
+  next = syncRequirementsIntoAgentMemory(next);
+
+  for (let i = 0; i < AGENT_DAG_SPECS.length; i++) {
+    const spec = AGENT_DAG_SPECS[i];
+    const st = next.agents[spec.agentId];
+    if (spec.dependsOn.length === 0) {
+      st.status = assumedCount > 0 ? 'assumed' : 'running';
+    } else {
+      st.status = 'waiting_prereq';
+    }
+    st.staleReason = null;
+    st.conflictDetail = null;
+  }
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-freeze`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'agent_handoff',
+    fromActor: 'Principal System Architect',
+    toActor: 'All 11 Specialist Agents (Scoped Memory)',
+    message:
+      assumedCount > 0
+        ? `Decomposed Strategy (${next.strategy.versionTag}) into ${next.requirements.length} itemized requirements (${assumedCount} flagged PROVISIONAL ASSUMED) and injected WBS memory packets. Wave A (Research, Workload Physics, Sovereignty) is unblocked immediately; Waves B1, B2, C, and D are holding on upstream prerequisites.`
+        : `Requirements frozen (${next.reqSetVersionTag} · ${next.requirements.length} confirmed items). Injected Functional/Technical WBS into each specialist agent's memory. Wave A is starting now; downstream waves are gated on prerequisites.`,
+    relatedReqIds: next.requirements.map((r) => r.reqId),
+  });
+
+  next.changeLog.unshift({
+    id: `cl-${Date.now()}-freeze`,
+    versionTag: next.pursuitVersionTag,
+    timestamp: now,
+    layer: 'lifecycle',
+    summary: `Requirements locked (${next.reqSetVersionTag}) & WBS memory injected across 11 specialist tracks.`,
+    impactedAgents: AGENT_DAG_SPECS.map((s) => s.agentId),
+    author: 'Principal System Architect',
+  });
+
+  return next;
+}
+
+function buildPhaseAPlaceholderOutput(
+  spec: AgentSpecDefinition,
+  branch: PursuitBranchPayload,
+  upstreamDigests: UpstreamHandoffDigest[],
+  outputVersionNum: number
+): AgentComponentOutput {
+  const now = new Date().toISOString();
+  const strat = branch.strategy;
+  const mem = branch.agents[spec.agentId].memory;
+  const isMobileEdge =
+    strat.spatialTopology === 'mobile_relocatable_fleet' ||
+    strat.spatialTopology === 'distributed_fixed_containers' ||
+    strat.workloadRegime === 'classical_ml_realtime';
+  const isAif =
+    strat.workloadRegime === 'multi_tenant_aas' ||
+    strat.sizingDirection === 'top_down_envelope';
+
+  const reqVerMap: Record<string, number> = {};
+  mem.injectedRequirements.forEach((r) => {
+    reqVerMap[r.reqId] = r.version;
+  });
+
+  const upVerMap: Record<string, string> = {};
+  upstreamDigests.forEach((u) => {
+    upVerMap[u.fromAgentId] = u.fromOutputVersion;
+  });
+
+  const outVer = `OUT-v1.${outputVersionNum}`;
+  const reqSummaryMetric =
+    mem.injectedRequirements[0]?.targetMetric || strat.deploymentFootprintLabel;
+
+  const regimeFocus = isMobileEdge
+    ? 'Deterministic Sub-ms Classical ML / Rugged Fleet Pod Lens'
+    : isAif
+      ? 'Multi-Tenant aaS Pod & MW Envelope Yield Lens'
+      : 'Sovereign Use-Case & 2x2 Model Matrix Lens';
+
+  const downstreamDependents = AGENT_DAG_SPECS.filter((s) =>
+    s.dependsOn.includes(spec.agentId)
+  ).map((s) => s.shortTitle);
+
+  const hasAssumed = mem.injectedRequirements.some(
+    (r) => r.provenance === 'provisional_assumed' || r.provenance === 'open_clarification'
+  );
+
+  return {
+    agentId: spec.agentId,
+    outputVersionTag: outVer,
+    basedOnStrategyVersion: strat.versionTag,
+    basedOnReqSetVersion: branch.reqSetVersionTag,
+    basedOnReqVersions: reqVerMap,
+    basedOnUpstreamVersions: upVerMap,
+    publishedAt: now,
+    macro: {
+      headline: `[Phase A Stub] ${spec.shortTitle} — ${regimeFocus}`,
+      kpis: [
+        {
+          label: 'ANCHOR TARGET',
+          value: reqSummaryMetric,
+          tag: hasAssumed ? 'ASSUMED' : 'CONFIRMED',
+        },
+        {
+          label: 'UPSTREAM INPUTS',
+          value: `${upstreamDigests.length} Prereq(s) · ${mem.injectedRequirements.length} REQ(s)`,
+          tag: 'CONFIRMED',
+        },
+        {
+          label: 'PHASE-B ENGINE SLOT',
+          value: 'Lorem Ipsum Metric · Pending Domain Math',
+          tag: 'LOREM_STUB',
+        },
+      ],
+      primaryTradeOffPlaceholder: `Lorem ipsum trade-off placeholder for ${spec.shortTitle}: balances ${reqSummaryMetric} against ${strat.contractDurationLabel} lifecycle envelope.`,
+      openCustomerInput: hasAssumed
+        ? `Confirm provisional assumption on ${mem.injectedRequirements.find((r) => r.provenance !== 'confirmed_user')?.reqId || 'active constraint'} before final freeze.`
+        : 'All assigned requirements confirmed for current pursuit version.',
+      downstreamInterfaceSummary:
+        downstreamDependents.length > 0
+          ? `Publishes ${spec.wbsCode} interface packet (${outVer}) -> unlocks ${downstreamDependents.join(', ')}.`
+          : `Publishes consolidated ${spec.wbsCode} package (${outVer}) -> Principal System Architect & CoS Dossier.`,
+    },
+    deepDive: {
+      architectureVisualSlotTitle: `${spec.wbsCode} Visual Blueprint Slot (${regimeFocus})`,
+      architectureLoremPlaceholder: [
+        `PHASE A PLACEHOLDER — VISUAL & TOPOLOGY CANVAS FOR ${spec.roleLabel.toUpperCase()}`,
+        `Lorem ipsum dolor sit amet, consectetur adipiscing elit. In Phase B, this canvas renders: ${spec.phaseBTargetBrief}`,
+        `Active Pursuit Regime: ${strat.pursuitArchetypeLabel} | Topology: ${strat.spatialTopology.replace(/_/g, ' ')} | Horizon: ${strat.contractDurationLabel}.`,
+        mem.reworkDirective
+          ? `APPLIED PRINCIPAL ARCHITECT REWORK DIRECTIVE: "${mem.reworkDirective}"`
+          : 'Coherence Status: Aligned with upstream interface contracts.',
+      ].join('\n\n'),
+      inputProcessOutputContract: {
+        inputsConsumed: [
+          ...mem.injectedRequirements.map((r) => `${r.reqId} (v${r.version}): ${r.title} [${r.targetMetric}]`),
+          ...upstreamDigests.map((u) => `Upstream ${u.fromRoleLabel} (${u.fromOutputVersion}): ${u.interfaceContractNote}`),
+        ],
+        processEnginePhaseB: spec.phaseBTargetBrief,
+        outputsEmitted: [
+          `${spec.wbsCode} Macro Summary Card & Provenance Stamp (${outVer})`,
+          downstreamDependents.length > 0
+            ? `Downstream handoff contract to: ${downstreamDependents.join(', ')}`
+            : 'Final BOM & risk roll-up to Principal System Architect',
+        ],
+      },
+      calculationsLoremPlaceholder: [
+        `// Phase A Structured Calculation Stub (${spec.wbsCode} · ${outVer})`,
+        `// Replace with verified deterministic domain physics in Phase B`,
+        `Input_Anchor = "${reqSummaryMetric}"`,
+        `Regime_Mode  = "${strat.workloadRegime}"`,
+        `Lorem_Result = f(Injected_Reqs[${mem.injectedRequirements.length}], Upstream_Packets[${upstreamDigests.length}]) -> [PLACEHOLDER_VERIFIED]`,
+      ].join('\n'),
+      tradeOffsPlaceholder: [
+        {
+          decisionArea: `${spec.shortTitle} Primary Architecture Choice`,
+          chosenStub: `Baseline Option (${regimeFocus})`,
+          alternativeStub: 'Alternative Option B (Lorem Ipsum Stub)',
+          rationalePlaceholder: 'Lorem ipsum rationale: selected to satisfy injected requirement bounds without violating downstream constraints.',
+        },
+        {
+          decisionArea: `${strat.contractDurationLabel} Sustainment Posture`,
+          chosenStub: 'Modular In-Service Upgradeable Path',
+          alternativeStub: 'Day-1 Static Fixed Allocation',
+          rationalePlaceholder: 'Lorem ipsum sustainment note: preserves headroom across contract duration.',
+        },
+      ],
+      bomStubs: [
+        {
+          slotCode: `${spec.wbsCode}-SKU-01`,
+          subsystem: `${spec.shortTitle} Primary Subsystem`,
+          placeholderSpec: `Lorem Ipsum Hardware/Software Spec (${regimeFocus})`,
+          qtyPlaceholder: isMobileEdge ? 'N × Fleet Units (Stub)' : 'Cluster Qty (Stub)',
+          sourcingTier: 'Catalog Tier-1',
+          phaseBModelingNote: spec.phaseBTargetBrief,
+        },
+        {
+          slotCode: `${spec.wbsCode}-SVC-02`,
+          subsystem: `${spec.shortTitle} Integration & Sustainment`,
+          placeholderSpec: `Turnkey Engineering & ${strat.contractDurationLabel} Support Stub`,
+          qtyPlaceholder: '1 Lot (Stub)',
+          sourcingTier: 'Advisory Tier-2',
+          phaseBModelingNote: 'Itemized in Phase B specialist BOM engine.',
+        },
+      ],
+    },
+  };
+}
+
+function isAgentSatisfiedForDownstream(st: AgentRuntimeState): boolean {
+  return (st.status === 'published' || st.status === 'finalized') && st.output !== null;
+}
+
+export function stepNextAgentWave(branch: PursuitBranchPayload): {
+  nextBranch: PursuitBranchPayload;
+  executedAgents: SpecialistAgentId[];
+} {
+  let next = deepClone(branch);
+  if (next.stageStatus === 'discovery' || next.stageStatus === 'clarifying') {
+    next = freezeRequirementsAndInjectMemory(next, true);
+  }
+  next = syncRequirementsIntoAgentMemory(next);
+
+  const readySpecs = AGENT_DAG_SPECS.filter((spec) => {
+    const st = next.agents[spec.agentId];
+    const needsRun =
+      st.status === 'running' ||
+      st.status === 'assumed' ||
+      st.status === 'waiting_prereq' ||
+      st.status === 'out_of_sync' ||
+      st.status === 'rework_requested';
+    if (!needsRun) return false;
+    return spec.dependsOn.every((depId) => isAgentSatisfiedForDownstream(next.agents[depId]));
+  });
+
+  if (readySpecs.length === 0) {
+    return { nextBranch: next, executedAgents: [] };
+  }
+
+  const targetWave = readySpecs[0].wave;
+  const waveBatch = readySpecs.filter((s) => s.wave === targetWave);
+  const now = new Date().toISOString();
+  const executed: SpecialistAgentId[] = [];
+
+  for (let i = 0; i < waveBatch.length; i++) {
+    const spec = waveBatch[i];
+    const st = next.agents[spec.agentId];
+    const rememberedDirective = st.memory.reworkDirective;
+
+    const upstreamDigests: UpstreamHandoffDigest[] = spec.dependsOn.map((depId) => {
+      const depSpec = getAgentSpec(depId);
+      const depOut = next.agents[depId].output!;
+      return {
+        fromAgentId: depId,
+        fromRoleLabel: depSpec.roleLabel,
+        fromOutputVersion: depOut.outputVersionTag,
+        interfaceContractNote: depOut.macro.downstreamInterfaceSummary,
+      };
+    });
+
+    st.memory.upstreamInputsReceived = upstreamDigests;
+    const prevVerNum = st.output
+      ? Number(st.output.outputVersionTag.split('.').pop() || '0') + 1
+      : 0;
+    st.memory.reworkDirective = rememberedDirective;
+    st.output = buildPhaseAPlaceholderOutput(spec, next, upstreamDigests, prevVerNum);
+    st.status = 'published';
+    st.staleReason = null;
+    st.conflictDetail = null;
+    st.memory.reworkDirective = null;
+    executed.push(spec.agentId);
+  }
+
+  const allPublished = AGENT_DAG_SPECS.every((s) =>
+    isAgentSatisfiedForDownstream(next.agents[s.agentId])
+  );
+  const anyConflict = AGENT_DAG_SPECS.some((s) => next.agents[s.agentId].status === 'conflict');
+
+  next.stageStatus = anyConflict
+    ? 'rework_in_progress'
+    : allPublished
+      ? 'principal_review'
+      : 'agents_running';
+
+  const waveTitle = waveBatch[0].waveLabel;
+  const downstreamWaiting = AGENT_DAG_SPECS.filter(
+    (s) => !isAgentSatisfiedForDownstream(next.agents[s.agentId])
+  ).map((s) => s.shortTitle);
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-${targetWave}`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'agent_handoff',
+    fromActor: `${waveTitle} (${waveBatch.map((w) => w.shortTitle).join(' + ')})`,
+    toActor:
+      downstreamWaiting.length > 0
+        ? `Downstream Prerequisite Queue (${downstreamWaiting.slice(0, 4).join(', ')})`
+        : 'Principal System Architect (Deal Design Document Complete)',
+    message:
+      downstreamWaiting.length > 0
+        ? `Completed ${waveBatch.length} track(s) and updated Deal Design Document (${next.pursuitVersionTag}). Published interface outputs to unblock downstream dependent agents.`
+        : `All 11 specialist tracks have published outputs to the Deal Design Document (${next.pursuitVersionTag}). Ready for Principal System Architect coherence alignment & sign-off.`,
+  });
+
+  if (allPublished && !anyConflict) {
+    next = runPrincipalCoherenceAudit(next);
+  }
+
+  return { nextBranch: next, executedAgents: executed };
+}
+
+export function runAllPendingAgentWaves(branch: PursuitBranchPayload): PursuitBranchPayload {
+  let cur = deepClone(branch);
+  for (let guard = 0; guard < 8; guard++) {
+    const res = stepNextAgentWave(cur);
+    cur = res.nextBranch;
+    if (res.executedAgents.length === 0) break;
+  }
+  return cur;
+}
+
+export function runPrincipalCoherenceAudit(
+  branch: PursuitBranchPayload
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const notes: string[] = [];
+  const openDeps: string[] = [];
+
+  next.requirements.forEach((r) => {
+    if (r.provenance === 'open_clarification' || r.provenance === 'provisional_assumed') {
+      openDeps.push(`${r.reqId} (${r.title}): ${r.targetMetric} — currently ${r.provenance.replace(/_/g, ' ')}.`);
+    }
+    if (r.provenance === 'deviation_flagged') {
+      notes.push(`UPWARD REQUIREMENT DEVIATION on ${r.reqId}: ${r.lastChangeNote || r.statement}`);
+    }
+  });
+
+  const unpublished = AGENT_DAG_SPECS.filter(
+    (s) => !isAgentSatisfiedForDownstream(next.agents[s.agentId])
+  );
+  const conflicts = AGENT_DAG_SPECS.filter(
+    (s) => next.agents[s.agentId].status === 'conflict'
+  );
+
+  if (conflicts.length > 0 || next.requirements.some((r) => r.provenance === 'deviation_flagged')) {
+    next.designDocument.principalCoherenceStatus = 'conflict_blocked';
+    notes.push(
+      `Principal Architect Block: ${conflicts.length} track conflict(s) / requirement deviation(s) must be resolved or forked before Proposal Finalization.`
+    );
+  } else if (unpublished.length > 0) {
+    next.designDocument.principalCoherenceStatus = 'rework_required';
+    notes.push(
+      `${unpublished.length} specialist track(s) pending execution or re-sync (${unpublished.map((u) => u.wbsCode).join(', ')}).`
+    );
+  } else {
+    next.designDocument.principalCoherenceStatus = 'coherent_ready';
+    notes.push(
+      `All 11 WBS components verified coherent against ${next.reqSetVersionTag} (${next.strategy.versionTag}).`
+    );
+    if (openDeps.length > 0) {
+      notes.push(
+        `${openDeps.length} provisional assumption(s) tracked transparently for customer confirmation.`
+      );
+    }
+  }
+
+  next.designDocument.documentVersionTag = `DDD-${next.pursuitVersionTag}`;
+  next.designDocument.principalAuditNotes = notes;
+  next.designDocument.openCustomerDependencies = openDeps;
+  return next;
+}
+
+export function issuePrincipalReworkDirective(
+  branch: PursuitBranchPayload,
+  targetAgentId: SpecialistAgentId,
+  directiveText: string
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const targetSpec = getAgentSpec(targetAgentId);
+  const chain = getTransitiveDependentAgents([targetAgentId]);
+
+  chain.forEach((aid) => {
+    const st = next.agents[aid];
+    if (aid === targetAgentId) {
+      st.status = 'rework_requested';
+      st.memory.reworkDirective = directiveText;
+      st.staleReason = `Principal Architect Rework: ${directiveText}`;
+      st.conflictDetail = null;
+    } else if (st.output !== null) {
+      st.status = 'out_of_sync';
+      st.staleReason = `Waiting for reworked upstream ${targetSpec.wbsCode} (${targetSpec.shortTitle})`;
+    }
+  });
+
+  // Clear deviation flag on assigned reqs if rework resolves it
+  next.requirements = next.requirements.map((r) =>
+    r.assignedAgentIds.includes(targetAgentId) && r.provenance === 'deviation_flagged'
+      ? { ...r, provenance: 'confirmed_user', lastChangeNote: `Rework ordered: ${directiveText}` }
+      : r
+  );
+
+  next.stageStatus = 'rework_in_progress';
+  next.designDocument.principalCoherenceStatus = 'rework_required';
+  next.designDocument.cosCompiledMarkdown = null;
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-rework`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'principal_impact',
+    fromActor: 'Principal System Architect',
+    toActor: `${targetSpec.roleLabel} (+ ${chain.length - 1} downstream dependents)`,
+    message: `Issued Rework Directive on ${targetSpec.wbsCode}: "${directiveText}". Downstream tracks (${chain
+      .filter((c) => c !== targetAgentId)
+      .map((c) => getAgentSpec(c).wbsCode)
+      .join(', ') || 'none'}) shifted to OUT_OF_SYNC until ${targetSpec.wbsCode} re-publishes.`,
+  });
+
+  return next;
+}
+
+export function previewMidPursuitChange(
+  branch: PursuitBranchPayload,
+  proposal: StagedChangeProposal
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const candidateVer = bumpMinorVersionTag(next.pursuitVersionTag);
+
+  let seedAgents: SpecialistAgentId[] = [];
+  let affectedReqIds: string[] = [];
+  const upwardConflicts: string[] = [];
+
+  if (proposal.layer === 'strategy') {
+    affectedReqIds = next.requirements.slice(0, 3).map((r) => r.reqId);
+    seedAgents = ['role_12_research', 'role_4_workload', 'role_3_sovereignty'];
+  } else if (proposal.layer === 'requirement') {
+    const req =
+      next.requirements.find((r) => r.reqId === proposal.targetReqId) ||
+      next.requirements[0];
+    if (req) {
+      affectedReqIds = [req.reqId];
+      seedAgents = [...req.assignedAgentIds];
+    }
+  } else if (proposal.layer === 'design') {
+    const dAgent = proposal.designAgentId || 'role_7_mdc';
+    seedAgents = [dAgent];
+    const assigned = next.agents[dAgent].memory.assignedReqIds;
+    if (proposal.createsUpwardDeviation) {
+      const breachedReq = proposal.targetReqId || assigned[0] || 'REQ-001';
+      affectedReqIds = [breachedReq];
+      upwardConflicts.push(
+        proposal.upwardDeviationReason ||
+          `Proposed ${getAgentSpec(dAgent).shortTitle} design change deviates upward from ${breachedReq}.`
+      );
+    }
+  }
+
+  const invalidatedAgentsInOrder = getTransitiveDependentAgents(seedAgents);
+  const untouchedAgents = AGENT_DAG_SPECS.map((s) => s.agentId).filter(
+    (id) => !invalidatedAgentsInOrder.includes(id)
+  );
+
+  const recommendedAction: ImpactBlastRadiusReport['recommendedAction'] =
+    upwardConflicts.length > 0
+      ? 'fork_option_branch'
+      : 'commit_and_resync';
+
+  const principalAssessment =
+    upwardConflicts.length > 0
+      ? `Upward Deviation Alert: ${upwardConflicts[0]} Recommend forking as an Alternate Bid Option (Alt-B) or revising the upstream requirement explicitly before re-running ${invalidatedAgentsInOrder.length} impacted tracks.`
+      : `Selective Blast-Radius Analysis (${proposal.layer.toUpperCase()} change): ${untouchedAgents.length} specialist track(s) remain VALID and untouched; ${invalidatedAgentsInOrder.length} track(s) transition to OUT_OF_SYNC in DAG sequence (${invalidatedAgentsInOrder.map((a) => getAgentSpec(a).wbsCode).join(' -> ')}).`;
+
+  next.stagedImpactReport = {
+    id: `imp-${Date.now()}`,
+    createdAt: now,
+    proposal,
+    basePursuitVersion: next.pursuitVersionTag,
+    candidatePursuitVersion: candidateVer,
+    affectedReqIds,
+    upwardConflicts,
+    invalidatedAgentsInOrder,
+    untouchedAgents,
+    principalAssessment,
+    recommendedAction,
+  };
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-impact-preview`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'principal_impact',
+    fromActor: 'Principal System Architect',
+    toActor: 'User (Pre-Commit Impact Preview)',
+    message: `Staged ${proposal.layer.toUpperCase()} change "${proposal.title}" (${next.pursuitVersionTag} -> ${candidateVer}). ${principalAssessment}`,
+    relatedReqIds: affectedReqIds,
+  });
+
+  return next;
+}
+
+export function applyStagedChangeToBranch(
+  branch: PursuitBranchPayload,
+  allowDeviationConflict = false
+): PursuitBranchPayload {
+  let next = deepClone(branch);
+  const report = next.stagedImpactReport;
+  if (!report) return next;
+
+  const now = new Date().toISOString();
+  const { proposal } = report;
+  next.pursuitVersionTag = report.candidatePursuitVersion;
+
+  if (proposal.layer === 'strategy') {
+    next.strategy = {
+      ...next.strategy,
+      ...(proposal.strategyPatch || {}),
+      versionTag: bumpMinorVersionTag(next.strategy.versionTag),
+    };
+    if (proposal.newStatement) {
+      next.strategy.narrativeVision = proposal.newStatement;
+    }
+    next.reqSetVersionTag = bumpMinorVersionTag(next.reqSetVersionTag);
+  } else if (proposal.layer === 'requirement') {
+    next.reqSetVersionTag = bumpMinorVersionTag(next.reqSetVersionTag);
+    const idx = next.requirements.findIndex((r) => r.reqId === proposal.targetReqId);
+    if (idx >= 0) {
+      next.requirements[idx] = {
+        ...next.requirements[idx],
+        targetMetric: proposal.newMetricOrValue || next.requirements[idx].targetMetric,
+        statement: proposal.newStatement || next.requirements[idx].statement,
+        provenance: 'confirmed_user',
+        version: next.requirements[idx].version + 1,
+        updatedAt: now,
+        lastChangeNote: `${proposal.title}: ${proposal.description}`,
+      };
+    } else {
+      const newId = `REQ-00${next.requirements.length + 1}`;
+      next.requirements.push({
+        reqId: newId,
+        category: 'workload_latency',
+        title: proposal.title,
+        statement: proposal.newStatement || proposal.description,
+        targetMetric: proposal.newMetricOrValue || 'Updated Target',
+        provenance: 'confirmed_user',
+        assignedAgentIds: ['role_4_workload', 'role_6a_compute'],
+        version: 1,
+        updatedAt: now,
+        lastChangeNote: 'Added mid-pursuit',
+      });
+    }
+  } else if (proposal.layer === 'design') {
+    const dAgent = proposal.designAgentId || 'role_7_mdc';
+    next.agents[dAgent].memory.reworkDirective = `${proposal.title}: ${proposal.description}`;
+    if (proposal.createsUpwardDeviation && allowDeviationConflict) {
+      const rIdx = next.requirements.findIndex((r) => r.reqId === proposal.targetReqId);
+      if (rIdx >= 0) {
+        next.requirements[rIdx].provenance = 'deviation_flagged';
+        next.requirements[rIdx].lastChangeNote =
+          proposal.upwardDeviationReason || proposal.description;
+      }
+    }
+  }
+
+  next = syncRequirementsIntoAgentMemory(next);
+
+  report.invalidatedAgentsInOrder.forEach((aid, idx) => {
+    const st = next.agents[aid];
+    if (
+      proposal.layer === 'design' &&
+      proposal.createsUpwardDeviation &&
+      allowDeviationConflict &&
+      idx === 0
+    ) {
+      st.status = 'conflict';
+      st.conflictDetail =
+        proposal.upwardDeviationReason || 'Upward requirement deviation flagged by Principal Architect.';
+    } else {
+      st.status = 'out_of_sync';
+      st.staleReason = `Invalidated by ${next.pursuitVersionTag} (${proposal.title})`;
+    }
+  });
+
+  next.stageStatus =
+    proposal.createsUpwardDeviation && allowDeviationConflict
+      ? 'rework_in_progress'
+      : 'agents_running';
+  next.designDocument.principalCoherenceStatus =
+    proposal.createsUpwardDeviation && allowDeviationConflict
+      ? 'conflict_blocked'
+      : 'rework_required';
+  next.designDocument.cosCompiledMarkdown = null;
+  next.stagedImpactReport = null;
+
+  next.changeLog.unshift({
+    id: `cl-${Date.now()}`,
+    versionTag: next.pursuitVersionTag,
+    timestamp: now,
+    layer: proposal.layer,
+    summary: `${proposal.title} — ${report.invalidatedAgentsInOrder.length} track(s) invalidated, ${report.untouchedAgents.length} preserved.`,
+    impactedAgents: report.invalidatedAgentsInOrder,
+    author: 'Pursuit Team / Principal Architect',
+  });
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-commit`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'agent_handoff',
+    fromActor: 'Principal System Architect',
+    toActor: report.invalidatedAgentsInOrder.map((a) => getAgentSpec(a).wbsCode).join(', '),
+    message: `Committed ${next.pursuitVersionTag} (${proposal.title}). Preserved ${report.untouchedAgents.length} valid component(s); queued ${report.invalidatedAgentsInOrder.length} impacted component(s) for prerequisite-ordered re-sync.`,
+    relatedReqIds: report.affectedReqIds,
+  });
+
+  return next;
+}
+
+export function finalizeProposalWithCoS(
+  branch: PursuitBranchPayload,
+  viewMode: DealViewMode
+): PursuitBranchPayload {
+  const next = runPrincipalCoherenceAudit(branch);
+  const now = new Date().toISOString();
+
+  const hasBlockers =
+    next.designDocument.principalCoherenceStatus === 'conflict_blocked' ||
+    AGENT_DAG_SPECS.some((s) => !isAgentSatisfiedForDownstream(next.agents[s.agentId]));
+
+  if (!hasBlockers) {
+    AGENT_DAG_SPECS.forEach((s) => {
+      next.agents[s.agentId].status = 'finalized';
+    });
+    next.stageStatus = 'proposal_finalized';
+    next.designDocument.principalCoherenceStatus = 'signed_off';
+    next.designDocument.finalizedAt = now;
+  }
+
+  const lines: string[] = [
+    `# ${next.strategy.clientName} — ${next.strategy.mandateTitle}`,
+    `**Pursuit Version:** ${next.pursuitVersionTag} (${next.branchLabel}) | **Requirement Baseline:** ${next.reqSetVersionTag} | **Governance View:** ${viewMode.toUpperCase()}`,
+    `**Archetype:** ${next.strategy.pursuitArchetypeLabel} | **Topology:** ${next.strategy.spatialTopology.replace(/_/g, ' ')} | **Duration:** ${next.strategy.contractDurationLabel}`,
+    `**Lifecycle Status:** ${next.stageStatus.toUpperCase()}`,
+    '',
+    '## 1. Executive Vision & Strategic Framing',
+    next.strategy.narrativeVision,
+    '',
+    '## 2. Itemized Requirements Register & Provenance',
+    ...next.requirements.map(
+      (r) =>
+        `- **${r.reqId} (v${r.version} · ${r.provenance.toUpperCase()}):** *${r.title}* — ${r.statement} (**Target:** \`${r.targetMetric}\`)`
+    ),
+    '',
+    '## 3. Functional & Technical Component Architecture (Phase A Contract Structure)',
+  ];
+
+  AGENT_DAG_SPECS.forEach((spec) => {
+    const st = next.agents[spec.agentId];
+    if (viewMode === 'external' && spec.agentId === 'role_10_finance') {
+      lines.push(
+        `### ${spec.wbsCode} — ${spec.shortTitle} [EXTERNAL CLIENT-SAFE MASK]`,
+        `- **Status:** ${st.status.toUpperCase()} (${st.output?.outputVersionTag || 'Pending'})`,
+        '- *Internal margin, working-capital MCR trough, and contingency buffers withheld in External View.*',
+        ''
+      );
+      return;
+    }
+    lines.push(
+      `### ${spec.wbsCode} — ${spec.shortTitle} (${spec.roleLabel})`,
+      `- **Status:** ${st.status.toUpperCase()} | **Output Version:** ${st.output?.outputVersionTag || 'Pending'}`,
+      `- **Headline:** ${st.output?.macro.headline || 'Awaiting prerequisite completion'}`,
+      `- **Key Metrics:** ${st.output ? st.output.macro.kpis.map((k) => `${k.label}: ${k.value} [${k.tag}]`).join(' · ') : 'Pending'}`,
+      `- **Trade-Off Note:** ${st.output?.macro.primaryTradeOffPlaceholder || 'Pending'}`,
+      ''
+    );
+  });
+
+  lines.push(
+    '## 4. Principal System Architect Coherence & Open Customer Dependencies',
+    ...next.designDocument.principalAuditNotes.map((n) => `- ${n}`),
+    ...(next.designDocument.openCustomerDependencies.length > 0
+      ? [
+          '',
+          '### Open Customer Clarifications / Dependencies',
+          ...next.designDocument.openCustomerDependencies.map((d) => `- ${d}`),
+        ]
+      : []),
+    '',
+    '## 5. Pre-Proposal Pursuit Version & Change Log',
+    ...next.changeLog.map(
+      (c) => `- **${c.versionTag}** (${c.layer.toUpperCase()} · ${c.timestamp.slice(0, 16).replace('T', ' ')}): ${c.summary}`
+    )
+  );
+
+  next.designDocument.cosCompiledMarkdown = lines.join('\n');
+  next.designDocument.cosCompiledForView = viewMode;
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-cos`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'cos_milestone',
+    fromActor: 'Role 11 · Chief of Staff (CoS)',
+    toActor: 'User (Export Dossier Ready)',
+    message: hasBlockers
+      ? `Compiled interim Draft Design Document (${next.pursuitVersionTag}, ${viewMode.toUpperCase()} view). Note: resolve remaining open conflicts/unpublished tracks before stamping PROPOSAL_FINALIZED.`
+      : `Principal System Architect signed off all 11 WBS tracks. Compiled finalized Proposal Dossier (${next.pursuitVersionTag}, ${viewMode.toUpperCase()} view) ready for download.`,
+  });
+
+  return next;
+}
+
+export function processUnstructuredCommentaryTurn(
+  branch: PursuitBranchPayload,
+  userUtterance: string
+): PursuitBranchPayload {
+  let next = deepClone(branch);
+  const clean = userUtterance.trim();
+  if (!clean) return next;
+  const low = clean.toLowerCase();
+  const now = new Date().toISOString();
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-user`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'user_turn',
+    fromActor: 'User',
+    message: clean,
+  });
+
+  const isPostFreeze =
+    next.stageStatus !== 'discovery' && next.stageStatus !== 'clarifying';
+
+  if (
+    isPostFreeze &&
+    (low.includes('change') ||
+      low.includes('corrigendum') ||
+      low.includes('increase') ||
+      low.includes('reduce') ||
+      low.includes('cap') ||
+      low.includes('shift') ||
+      low.includes('instead') ||
+      low.includes('containers') ||
+      low.includes('mw') ||
+      low.includes('ms'))
+  ) {
+    const isStrategyShift =
+      low.includes('strategy') ||
+      low.includes('aas') ||
+      low.includes('hybrid') ||
+      low.includes('mobile') ||
+      low.includes('distributed');
+    const targetReq = next.requirements[0];
+    return previewMidPursuitChange(next, {
+      layer: isStrategyShift ? 'strategy' : 'requirement',
+      title: isStrategyShift ? 'Mid-Pursuit Strategy Update' : `Mid-Pursuit Update (${targetReq?.reqId || 'REQ-001'})`,
+      description: clean,
+      targetReqId: targetReq?.reqId,
+      newStatement: clean,
+      newMetricOrValue: clean.slice(0, 42),
+    });
+  }
+
+  const extractedIds: string[] = [];
+
+  if (
+    low.includes('classical ml') ||
+    low.includes('sub-ms') ||
+    low.includes('real-time') ||
+    low.includes('1.5 ms') ||
+    low.includes('2 ms') ||
+    low.includes('moving') ||
+    low.includes('mobile')
+  ) {
+    next.strategy.workloadRegime = 'classical_ml_realtime';
+    next.strategy.pursuitArchetypeLabel = 'Distributed / Mobile Real-Time Classical-ML System';
+    if (low.includes('container') || low.includes('mobile') || low.includes('moving') || low.includes('country')) {
+      next.strategy.spatialTopology = 'mobile_relocatable_fleet';
+      next.strategy.sizingDirection = 'fleet_unit_x_sites';
+    }
+  } else if (low.includes('ai factory') || low.includes('aas') || low.includes('maas') || low.includes('gpuaas')) {
+    next.strategy.workloadRegime = 'multi_tenant_aas';
+    next.strategy.pursuitArchetypeLabel = 'Commercial Multi-Tenant AI Factory';
+    next.strategy.sizingDirection = 'top_down_envelope';
+  } else if (low.includes('agentic') || low.includes('multi-step')) {
+    next.strategy.workloadRegime = 'agentic_multistep';
+  }
+
+  const durMatch = clean.match(/(\d+)\s*[- ]?\s*year/i);
+  if (durMatch) {
+    next.strategy.contractDurationLabel = `${durMatch[1]}-Year Program Horizon`;
+  }
+
+  const openClarifyIdx = next.requirements.findIndex(
+    (r) => r.provenance === 'open_clarification'
+  );
+  if (openClarifyIdx >= 0 && clean.length >= 6) {
+    const item = next.requirements[openClarifyIdx];
+    next.requirements[openClarifyIdx] = {
+      ...item,
+      statement: `${item.statement} (Confirmed: ${clean})`,
+      provenance: 'confirmed_user',
+      version: item.version + 1,
+      updatedAt: now,
+      lastChangeNote: 'Confirmed via Running Commentary',
+    };
+    extractedIds.push(item.reqId);
+  } else {
+    const newReqId = `REQ-00${next.requirements.length + 1}`;
+    const isEnv =
+      low.includes('container') ||
+      low.includes('cooling') ||
+      low.includes('power') ||
+      low.includes('mw') ||
+      low.includes('rugged');
+    next.requirements.push({
+      reqId: newReqId,
+      category: isEnv ? 'environment_site' : 'workload_latency',
+      title: isEnv ? 'Captured Facility / Fleet Constraint' : 'Captured Workload & SLA Requirement',
+      statement: clean,
+      targetMetric: clean.slice(0, 38),
+      provenance: 'confirmed_user',
+      assignedAgentIds: isEnv
+        ? ['role_7_mdc', 'role_6a_compute', 'role_2_ops']
+        : ['role_4_workload', 'role_6a_compute', 'role_5_runtime_storage', 'role_6b_network'],
+      version: 1,
+      updatedAt: now,
+    });
+    extractedIds.push(newReqId);
+  }
+
+  next.stageStatus = 'clarifying';
+  next = syncRequirementsIntoAgentMemory(next);
+
+  const remainingOpen = next.requirements.filter(
+    (r) => r.provenance === 'open_clarification'
+  );
+
+  const consultativeReply =
+    remainingOpen.length > 0
+      ? `Captured into ${extractedIds.join(', ')} under [${next.strategy.pursuitArchetypeLabel}]. Before we freeze requirements and wake Wave A specialists, one high-leverage question on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement} (Or click "Freeze w/ Provisional Assumptions" to start design immediately.)`
+      : `Captured into ${extractedIds.join(', ')}. All current high-leverage swing questions are clarified for [${next.strategy.pursuitArchetypeLabel} · ${next.strategy.contractDurationLabel}]. Ready to Freeze Requirements and trigger the Wave A -> D agent DAG whenever you say go.`;
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-reply`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'agent_consultative',
+    fromActor: 'Role 1 · Vision Partner & Principal Architect',
+    toActor: 'User',
+    message: consultativeReply,
+    relatedReqIds: extractedIds,
+    quickReplies:
+      remainingOpen.length > 0
+        ? [
+            'Local edge loop inside each container; intermittent 5G/SATCOM sync',
+            '5-Year turnkey sustainment with regional depot spares',
+          ]
+        : undefined,
+  });
+
+  return next;
+}
+
+export function createCheckpointSnapshot(
+  branch: PursuitBranchPayload,
+  label: string
+): PursuitCheckpointSnapshot {
+  return {
+    checkpointId: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    label,
+    pursuitVersionTag: branch.pursuitVersionTag,
+    branchId: branch.branchId,
+    createdAt: new Date().toISOString(),
+    payloadSnapshot: deepClone(branch),
+  };
+}
+
+export function diffPursuitCheckpoints(
+  left: PursuitCheckpointSnapshot,
+  right: PursuitCheckpointSnapshot
+): PursuitCheckpointDiff {
+  const a = left.payloadSnapshot;
+  const b = right.payloadSnapshot;
+
+  const strategyChanges: string[] = [];
+  if (a.strategy.pursuitArchetypeLabel !== b.strategy.pursuitArchetypeLabel) {
+    strategyChanges.push(`Archetype: "${a.strategy.pursuitArchetypeLabel}" -> "${b.strategy.pursuitArchetypeLabel}"`);
+  }
+  if (a.strategy.workloadRegime !== b.strategy.workloadRegime) {
+    strategyChanges.push(`Workload Regime: ${a.strategy.workloadRegime} -> ${b.strategy.workloadRegime}`);
+  }
+  if (a.strategy.spatialTopology !== b.strategy.spatialTopology) {
+    strategyChanges.push(`Topology: ${a.strategy.spatialTopology} -> ${b.strategy.spatialTopology}`);
+  }
+  if (a.strategy.contractDurationLabel !== b.strategy.contractDurationLabel) {
+    strategyChanges.push(`Duration: ${a.strategy.contractDurationLabel} -> ${b.strategy.contractDurationLabel}`);
+  }
+
+  const requirementChanges: PursuitCheckpointDiff['requirementChanges'] = [];
+  const leftReqMap = new Map(a.requirements.map((r) => [r.reqId, r]));
+  b.requirements.forEach((r) => {
+    const prev = leftReqMap.get(r.reqId);
+    if (!prev) {
+      requirementChanges.push({
+        reqId: r.reqId,
+        changeType: 'added',
+        detail: `Added: ${r.title} (${r.targetMetric})`,
+      });
+    } else if (
+      prev.version !== r.version ||
+      prev.targetMetric !== r.targetMetric ||
+      prev.provenance !== r.provenance
+    ) {
+      requirementChanges.push({
+        reqId: r.reqId,
+        changeType: 'modified',
+        detail: `${prev.targetMetric} [${prev.provenance}] -> ${r.targetMetric} [${r.provenance}] (v${prev.version}->v${r.version})`,
+      });
+    } else {
+      requirementChanges.push({
+        reqId: r.reqId,
+        changeType: 'unchanged',
+        detail: `${r.title} (${r.targetMetric})`,
+      });
+    }
+  });
+
+  const componentChanges: PursuitCheckpointDiff['componentChanges'] = AGENT_DAG_SPECS.map((spec) => {
+    const stA = a.agents[spec.agentId];
+    const stB = b.agents[spec.agentId];
+    return {
+      agentId: spec.agentId,
+      roleLabel: spec.shortTitle,
+      leftStatus: stA.status,
+      rightStatus: stB.status,
+      versionDelta: `${stA.output?.outputVersionTag || 'none'} -> ${stB.output?.outputVersionTag || 'none'}`,
+    };
+  });
+
+  return {
+    leftLabel: `${left.label} (${left.pursuitVersionTag})`,
+    rightLabel: `${right.label} (${right.pursuitVersionTag})`,
+    strategyChanges,
+    requirementChanges,
+    componentChanges,
+  };
+}
+
+export function forkBranchWithStagedChange(
+  workspace: PursuitWorkspaceState,
+  customBranchLabel?: string
+): PursuitWorkspaceState {
+  const nextWs = deepClone(workspace);
+  const active =
+    nextWs.branches.find((b) => b.branchId === nextWs.activeBranchId) || nextWs.branches[0];
+  const altIndex = nextWs.branches.length;
+  const newBranchId = `branch-alt-${altIndex}-${Date.now().toString(36).slice(-3)}`;
+  const forked = deepClone(active);
+  forked.branchId = newBranchId;
+  forked.branchLabel = customBranchLabel || `Option ${String.fromCharCode(65 + altIndex)} (Fork)`;
+  forked.pursuitVersionTag = `${active.pursuitVersionTag}-Alt${String.fromCharCode(65 + altIndex)}`;
+
+  const applied = forked.stagedImpactReport
+    ? applyStagedChangeToBranch(forked, true)
+    : forked;
+
+  active.stagedImpactReport = null;
+
+  nextWs.branches.push(applied);
+  nextWs.activeBranchId = applied.branchId;
+  nextWs.checkpoints.unshift(
+    createCheckpointSnapshot(applied, `Forked ${applied.branchLabel}`)
+  );
+  return nextWs;
+}

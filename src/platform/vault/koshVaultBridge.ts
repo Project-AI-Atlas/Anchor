@@ -1126,6 +1126,13 @@ export class KoshVaultBridge implements VaultBridgeLike {
     const labs = await this.unlockFromEncryptedEnvelope(text, passphrase, fileName);
     this.vaultSource = 'google_drive';
     this.activeDriveVaultFileId = fileId;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(LOCAL_ENCRYPTED_VAULT_KEY, text);
+      } catch {
+        // ignore storage quota limits
+      }
+    }
     return labs;
   }
 

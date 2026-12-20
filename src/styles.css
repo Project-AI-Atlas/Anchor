@@ -786,3 +786,123 @@ body {
   border-top: 1px dashed var(--anvaya-border);
   font-size: 11.5px;
 }
+
+
+/* =========================================================================
+   Phase A — Isolated Non-Wrapping Top Shell, Running Commentary & Wave DAG
+   ========================================================================= */
+.top-shell-bar {
+  background: var(--rail-bg);
+  color: var(--rail-ink);
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.top-shell-zone {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.popover-item-btn {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--anvaya-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-family: inherit;
+}
+
+.popover-item-btn:hover {
+  background: var(--anvaya-surface-muted);
+}
+
+.commentary-feed-scroll {
+  flex: 1;
+  min-height: 220px;
+  max-height: calc(100dvh - 370px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.pursuit-workspace {
+  background: var(--anvaya-surface);
+  border: 1px solid var(--anvaya-border);
+  border-radius: 12px;
+  padding: 14px;
+  min-height: calc(100dvh - 96px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pursuit-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--anvaya-border);
+}
+
+.wave-band {
+  background: var(--anvaya-surface-muted);
+  border: 1px solid var(--anvaya-border);
+  border-radius: 11px;
+  padding: 11px 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.agent-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 10px;
+}
+
+.agent-macro-card {
+  background: var(--anvaya-bg);
+  border: 1.5px solid var(--anvaya-border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 130ms ease, box-shadow 130ms ease, transform 120ms ease;
+}
+
+.agent-macro-card:hover {
+  border-color: var(--anvaya-accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.07);
+  transform: translateY(-1px);
+}
+
+.deep-dive-shell {
+  display: grid;
+  gap: 12px;
+}
