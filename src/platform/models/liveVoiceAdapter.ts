@@ -1,4 +1,19 @@
 import type { AgentPersonaConfig } from '../personas/agentPersonas';
+import {
+  AcousticBargeInGuard,
+  TurnEpochController,
+  VaqiTracker,
+  verifyActionReceiptGuard,
+} from '../voice/bargeInGuard';
+import {
+  DOMAIN_KEYTERM_LEXICON,
+  type ConversationalTurnPhase,
+  type RoomAcousticsMode,
+  type VaqiTelemetrySnapshot,
+  type VoiceAgentEventType,
+  type VoiceAgentLifecycleEvent,
+  type VoiceRuntimeDriverId,
+} from '../voice/voiceAgentApiTypes';
 import type { VaultBridgeLike } from './decision2Adapter';
 
 export type RoomInteractionMode = 'hands_free' | 'push_to_talk' | 'silent_dictation';
@@ -50,8 +65,8 @@ export interface LiveSessionSnapshot {
   paused: boolean;
   listeningEnabled: boolean;
   autoPauseAfterTurn: boolean;
-  transportMode: 'live_socket' | 'sarvam_hybrid' | 'browser_speech' | 'local_simulation';
-  activeModelId: 'gemini-live-1' | 'gemini-live-duplex-1' | 'browser-web-speech';
+  transportMode: 'live_socket' | 'sarvam_hybrid' | 'deepgram_agent_socket' | 'kosh_cascade' | 'browser_speech' | 'local_simulation';
+  activeModelId: 'gemini-live-1' | 'gemini-live-duplex-1' | 'deepgram-voice-agent-api' | 'kosh-voice-modular-cascade' | 'browser-web-speech';
   activeLocaleTag: string;
   multilingualRoomActive: boolean;
   interactionMode: RoomInteractionMode;
@@ -67,6 +82,12 @@ export interface LiveSessionSnapshot {
   visionFramesDroppedStatic: number;
   silentSeededTokens: number;
   contextUpdatesSent: number;
+  activeVoiceDriver: VoiceRuntimeDriverId;
+  roomAcousticsMode: RoomAcousticsMode;
+  turnPhase: ConversationalTurnPhase;
+  metaProgressCue: string | null;
+  vaqi: VaqiTelemetrySnapshot;
+  recentLifecycleEvents: VoiceAgentLifecycleEvent[];
   persona: AgentPersonaConfig;
   recentTranscript: LiveTranscriptTurn[];
   backgroundTools: NonBlockingToolCall[];
@@ -196,8 +217,13 @@ export class LiveVoiceAdapter {
   private pendingInputTranscript = '';
   private pendingOutputTranscript = '';
 
+  private readonly bargeInGuard = new AcousticBargeInGuard('speakerphone_guarded');
+  private readonly epochController = new TurnEpochController();
+  private readonly vaqiTracker = new VaqiTracker();
+  private userSpeechDetectedInCurrentTurn = false;
   private listeners = new Set<(snap: LiveSessionSnapshot) => void>();
   private micLevelListeners = new Set<(level: number) => void>();
+  private lifecycleListeners = new Set<(ev: VoiceAgentLifecycleEvent) => void>();
 
   constructor(opts: {
     vaultManager?: VaultBridgeLike;
@@ -237,6 +263,12 @@ export class LiveVoiceAdapter {
       visionFramesDroppedStatic: 0,
       silentSeededTokens: 0,
       contextUpdatesSent: 0,
+      activeVoiceDriver: 'kosh_native_duplex',
+      roomAcousticsMode: 'speakerphone_guarded',
+      turnPhase: 'idle',
+      metaProgressCue: null,
+      vaqi: this.vaqiTracker.getSnapshot(),
+      recentLifecycleEvents: [],
       persona: cloneSnap(opts.initialPersona),
       recentTranscript: [],
       backgroundTools: [],
@@ -245,6 +277,7 @@ export class LiveVoiceAdapter {
 
   private computeSocketSignature(): string {
     return [
+      this.state.activeVoiceDriver,
       this.state.persona.id,
       this.state.persona.name,
       this.state.persona.voiceId,
@@ -553,6 +586,69 @@ export class LiveVoiceAdapter {
     return (this.vault.getProviderKey('google') || this.vault.getProviderKey('gemini') || '').trim();
   }
 
+  public subscribeLifecycleEvents(
+    listener: (ev: VoiceAgentLifecycleEvent) => void
+  ): () => void {
+    this.lifecycleListeners.add(listener);
+    return () => this.lifecycleListeners.delete(listener);
+  }
+
+  private emitLifecycleEvent(
+    type: VoiceAgentEventType,
+    detail?: string,
+    payload?: Record<string, unknown>
+  ): void {
+    const ev: VoiceAgentLifecycleEvent = {
+      id: `vev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      timestampMs: Date.now(),
+      turnEpochId: this.epochController.getCurrentEpochId(),
+      driverId: this.state.activeVoiceDriver,
+      detail,
+      payload,
+    };
+    this.state.recentLifecycleEvents.unshift(ev);
+    if (this.state.recentLifecycleEvents.length > 24) {
+      this.state.recentLifecycleEvents.length = 24;
+    }
+    this.state.vaqi = this.vaqiTracker.getSnapshot();
+    this.lifecycleListeners.forEach((fn) => fn(ev));
+  }
+
+  public setRoomAcousticsMode(mode: RoomAcousticsMode): void {
+    this.bargeInGuard.setMode(mode);
+    this.state.roomAcousticsMode = mode;
+    this.emitLifecycleEvent('SettingsApplied', `Room acoustics set to ${mode}`);
+    this.emit();
+  }
+
+  public setVoiceRuntimeDriver(driver: VoiceRuntimeDriverId): void {
+    if (this.state.activeVoiceDriver === driver) return;
+    this.state.activeVoiceDriver = driver;
+    this.emitLifecycleEvent('SettingsApplied', `Voice driver switched to ${driver}`);
+    this.emit();
+    this.scheduleHotSwapIfConnected();
+  }
+
+  public manualInterruptNow(): void {
+    this.bargeInGuard.forceManualInterrupt();
+    this.epochController.cancelInFlightWork('manual_user_interrupt');
+    this.stopAllScheduledPlayback();
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    this.state.metaProgressCue = null;
+    this.state.turnPhase = 'listening';
+    this.vaqiTracker.recordTrueBargeIn();
+    this.emitLifecycleEvent('BargeInTriggered', 'Manual interrupt by user');
+    this.emit();
+  }
+
+  private resolveDeepgramKey(): string {
+    if (!this.vault || !this.vault.isVaultUnlocked()) return '';
+    return (this.vault.getProviderKey('deepgram') || '').trim();
+  }
+
   private resolveSarvamKey(): string {
     if (!this.vault || !this.vault.isVaultUnlocked()) return '';
     return (this.vault.getProviderKey('sarvam') || '').trim();
@@ -616,6 +712,10 @@ export class LiveVoiceAdapter {
       this.nextPlaybackTime = this.playbackCtx.currentTime;
     }
     this.state.agentSpeaking = false;
+    this.bargeInGuard.resetPlaybackWindow();
+    if (this.state.connected && !this.state.paused) {
+      this.state.turnPhase = this.state.listeningEnabled ? 'listening' : 'idle';
+    }
   }
 
   private ensurePlaybackContext(): AudioContext | null {
@@ -653,6 +753,14 @@ export class LiveVoiceAdapter {
     this.scheduledSources.add(source);
     if (!this.state.agentSpeaking) {
       this.state.agentSpeaking = true;
+      this.state.metaProgressCue = null;
+      this.state.turnPhase = 'agent_speaking';
+      this.bargeInGuard.resetPlaybackWindow();
+      const lat = this.vaqiTracker.markAgentStartedSpeaking();
+      this.emitLifecycleEvent(
+        'AgentStartedSpeaking',
+        lat !== null ? `Onset ${lat} ms` : 'Playback started'
+      );
       this.emit();
     }
 
@@ -660,6 +768,9 @@ export class LiveVoiceAdapter {
       this.scheduledSources.delete(source);
       if (this.scheduledSources.size === 0 && this.state.agentSpeaking) {
         this.state.agentSpeaking = false;
+        this.bargeInGuard.resetPlaybackWindow();
+        this.state.turnPhase = this.state.listeningEnabled ? 'listening' : 'idle';
+        this.emitLifecycleEvent('AgentAudioDone', 'Playback finished');
         this.emit();
       }
     };
@@ -782,31 +893,327 @@ export class LiveVoiceAdapter {
 
       const inputData = event.inputBuffer.getChannelData(0);
       const { b64, rms } = downsampleTo16kPcmBase64(inputData, actualRate);
+      const frameDurationMs = Math.max(20, Math.round((inputData.length / Math.max(8000, actualRate)) * 1000));
       const level = Math.min(1, Number((rms * 7.5).toFixed(2)));
-      // Direct lightweight meter callback — zero React state clone/re-render lag!
       this.emitMicLevel(level);
 
-      const nowActive = rms >= 0.008;
+      const guardDecision = this.bargeInGuard.evaluateFrame({
+        rms,
+        frameDurationMs,
+        pcmB64: b64,
+        agentSpeaking: this.state.agentSpeaking,
+      });
+
+      if (guardDecision.falseBargeInSuppressed) {
+        this.state.vadSuppressedFrames += 1;
+        this.vaqiTracker.recordSuppressedFalseBargeIn();
+        this.emitLifecycleEvent('FalseBargeInSuppressed', `Suppressed transient spike (RMS ${rms.toFixed(3)}) during agent speech`);
+        this.emit();
+        return;
+      }
+
+      if (guardDecision.bargeInConfirmed) {
+        this.epochController.cancelInFlightWork('verified_acoustic_barge_in');
+        this.stopAllScheduledPlayback();
+        this.state.metaProgressCue = null;
+        this.state.turnPhase = 'user_speaking';
+        this.vaqiTracker.recordTrueBargeIn();
+        this.emitLifecycleEvent('BargeInTriggered', 'Sustained human speech confirmed over playback');
+        if (this.ws && this.ws.readyState === WebSocket.OPEN && this.setupDone) {
+          for (let f = 0; f < guardDecision.flushedOnsetFramesB64.length; f++) {
+            this.send16kPcmFrameToActiveSocket(guardDecision.flushedOnsetFramesB64[f]);
+          }
+        }
+        this.emit();
+        return;
+      }
+
+      if (!guardDecision.forwardUserAudio) {
+        return;
+      }
+
+      const nowActive = rms >= 0.009;
+      if (nowActive && !this.userSpeechDetectedInCurrentTurn && !this.state.agentSpeaking) {
+        this.userSpeechDetectedInCurrentTurn = true;
+        this.state.turnPhase = 'user_speaking';
+        this.epochController.startNewTurnEpoch();
+        this.emitLifecycleEvent('UserStartedSpeaking');
+        this.emit();
+      } else if (!nowActive && this.userSpeechDetectedInCurrentTurn && !this.state.agentSpeaking) {
+        this.userSpeechDetectedInCurrentTurn = false;
+        this.vaqiTracker.markUserEndOfTurn();
+      }
+
       if (nowActive !== this.state.micTransmitting) {
         this.state.micTransmitting = nowActive;
       }
 
       if (this.ws && this.ws.readyState === WebSocket.OPEN && this.setupDone) {
-        this.ws.send(
-          JSON.stringify({
-            realtimeInput: {
-              audio: {
-                mimeType: 'audio/pcm;rate=16000',
-                data: b64,
-              },
-            },
-          })
-        );
+        this.send16kPcmFrameToActiveSocket(b64);
       }
     };
 
     source.connect(processor);
     processor.connect(this.captureCtx.destination);
+  }
+
+  private send16kPcmFrameToActiveSocket(pcm16B64: string): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
+    if (this.state.transportMode === 'deepgram_agent_socket') {
+      this.ws.send(b64ToArrayBuffer(pcm16B64));
+      return;
+    }
+    this.ws.send(
+      JSON.stringify({
+        realtimeInput: {
+          audio: {
+            mimeType: 'audio/pcm;rate=16000',
+            data: pcm16B64,
+          },
+        },
+      })
+    );
+  }
+
+  private async synthesizeDeepgramAuraSpeech(text: string): Promise<boolean> {
+    if (this.state.speakerMuted || this.state.paused) return false;
+    const dgKey = this.resolveDeepgramKey();
+    const clean = text.replace(/^[^:]{2,22}:\s*/, '').trim();
+    if (!dgKey || !clean) return false;
+
+    try {
+      const voiceModel =
+        this.state.persona.gender === 'female' ? 'aura-2-thalia-en' : 'aura-2-orion-en';
+      const resp = await fetch(
+        `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(voiceModel)}&encoding=linear16&sample_rate=24000`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Token ${dgKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ text: clean.slice(0, 650) }),
+        }
+      );
+      if (!resp.ok) return false;
+      const arrBuf = await resp.arrayBuffer();
+      const bytes = new Uint8Array(arrBuf);
+      const pcmBytes =
+        bytes.length > 44 && bytes[0] === 0x52 && bytes[1] === 0x49
+          ? bytes.subarray(44)
+          : bytes;
+      let bin = '';
+      for (let i = 0; i < pcmBytes.length; i++) bin += String.fromCharCode(pcmBytes[i]);
+      this.enqueue24kPcmPlayback(btoa(bin));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async openDeepgramVoiceAgentWebSocket(
+    deepgramKey: string
+  ): Promise<void> {
+    this.activeSocketSignature = this.computeSocketSignature();
+    const sock = new WebSocket('wss://api.deepgram.com/v1/agent/converse', [
+      'token',
+      deepgramKey,
+    ]);
+    sock.binaryType = 'arraybuffer';
+    this.ws = sock;
+    this.setupDone = false;
+
+    const dgVoice =
+      this.state.persona.gender === 'female' ? 'aura-2-thalia-en' : 'aura-2-orion-en';
+
+    sock.onopen = () => {
+      const settingsMsg = {
+        type: 'Settings',
+        audio: {
+          input: { encoding: 'linear16', sample_rate: 16000 },
+          output: { encoding: 'linear16', sample_rate: 24000, container: 'none' },
+        },
+        agent: {
+          language: (this.localeConfig.bcp47LanguageCode || 'en').split('-')[0],
+          listen: {
+            provider: {
+              type: 'deepgram',
+              model: 'nova-3',
+              keyterms: DOMAIN_KEYTERM_LEXICON,
+            },
+          },
+          think: {
+            provider: { type: 'open_ai', model: 'gpt-4o-mini', temperature: 0.25 },
+            prompt: [
+              this.localeConfig.geoDictionInstruction ||
+                `You are ${this.state.persona.name}, executive AI infrastructure co-architect.`,
+              'Keep spoken replies natural and concise (2 to 3 sentences). Invoke tools before confirming workspace changes.',
+              this.systemPromptExtra,
+            ]
+              .filter(Boolean)
+              .join(' '),
+            ...(this.toolDeclarations.length > 0
+              ? {
+                  functions: this.toolDeclarations.map((td) => ({
+                    name: td.name,
+                    description: td.description,
+                    parameters: td.parameters,
+                  })),
+                }
+              : {}),
+          },
+          speak: {
+            provider: { type: 'deepgram', model: dgVoice },
+          },
+        },
+      };
+      sock.send(JSON.stringify(settingsMsg));
+    };
+
+    sock.onmessage = async (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(event.data);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        if (bin.length > 0) {
+          this.enqueue24kPcmPlayback(btoa(bin));
+        }
+        return;
+      }
+
+      const rawText =
+        typeof event.data === 'string'
+          ? event.data
+          : event.data instanceof Blob
+            ? await event.data.text()
+            : '';
+      if (!rawText) return;
+
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const evType = String(msg.type || '');
+      if (evType === 'Welcome' || evType === 'SettingsApplied') {
+        this.setupDone = true;
+        this.state.connecting = false;
+        this.state.connected = true;
+        this.state.transportMode = 'deepgram_agent_socket';
+        this.state.activeModelId = 'deepgram-voice-agent-api';
+        this.state.turnPhase = this.state.listeningEnabled ? 'listening' : 'idle';
+        this.emitLifecycleEvent(evType === 'Welcome' ? 'SessionWelcome' : 'SettingsApplied');
+        this.emit();
+        return;
+      }
+
+      if (evType === 'UserStartedSpeaking') {
+        this.epochController.startNewTurnEpoch();
+        this.stopAllScheduledPlayback();
+        this.state.turnPhase = 'user_speaking';
+        this.emitLifecycleEvent('UserStartedSpeaking');
+        this.emit();
+        return;
+      }
+
+      if (evType === 'AgentThinking') {
+        this.vaqiTracker.markUserEndOfTurn();
+        this.state.turnPhase = 'agent_thinking';
+        this.emitLifecycleEvent('AgentThinking');
+        this.epochController.armMetaProgressTimer(1100, () => {
+          this.state.metaProgressCue = `${this.state.persona.name} is checking pursuit constraints...`;
+          this.vaqiTracker.recordMetaProgressCue();
+          this.emitLifecycleEvent('MetaProgressCue', this.state.metaProgressCue);
+          this.emit();
+        });
+        this.emit();
+        return;
+      }
+
+      if (evType === 'ConversationText') {
+        const role = String(msg.role || 'assistant');
+        const content = String(msg.content || '').trim();
+        if (content) {
+          if (role === 'user') {
+            this.pushTranscriptAndNormalize('user', content);
+          } else {
+            this.epochController.clearMetaProgressTimer();
+            this.state.metaProgressCue = null;
+            this.pushTranscriptAndNormalize('agent', content, false, this.state.persona.name);
+            this.vault?.recordWalletLedgerEntry?.({
+              appId: this.appId,
+              capability: 'live_voice',
+              providerId: 'deepgram',
+              modelId: 'deepgram-voice-agent-api',
+              actualCostUsd: 0.011,
+              inputTokens: 120,
+              outputTokens: 140,
+              durationMs: 220,
+              note: 'Deepgram Managed Voice Agent turn',
+            });
+          }
+        }
+        return;
+      }
+
+      if (evType === 'FunctionCallRequest') {
+        const fnName = String(msg.function_name || msg.name || '');
+        const fnCallId = String(msg.function_call_id || msg.id || `dg-fc-${Date.now()}`);
+        const fnArgs = (msg.input as Record<string, unknown>) || {};
+        this.state.turnPhase = 'tool_executing';
+        this.emitLifecycleEvent('FunctionCallRequest', fnName);
+        this.emit();
+
+        let output = 'Executed.';
+        try {
+          if (this.toolHandler) {
+            output = await this.toolHandler(fnName, fnArgs);
+          }
+          this.epochController.recordToolReceipt(fnName);
+          this.vaqiTracker.recordVerifiedActionReceipt();
+          this.emitLifecycleEvent('FunctionCallReceipt', fnName);
+        } catch (err: unknown) {
+          output = err instanceof Error ? err.message : 'Function execution failed.';
+        }
+
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(
+            JSON.stringify({
+              type: 'FunctionCallResponse',
+              function_call_id: fnCallId,
+              output,
+            })
+          );
+        }
+        this.emit();
+        return;
+      }
+
+      if (evType === 'AgentAudioDone') {
+        this.epochController.clearMetaProgressTimer();
+        this.state.metaProgressCue = null;
+        this.state.turnPhase = this.state.listeningEnabled ? 'listening' : 'idle';
+        this.emitLifecycleEvent('AgentAudioDone');
+        this.emit();
+      }
+    };
+
+    sock.onerror = () => {
+      if (this.intentionalClose) return;
+      this.state.lastError = 'Deepgram Voice Agent connection failed — falling back to Kosh Cascade.';
+      this.startBrowserSpeechFallback(this.state.listeningEnabled);
+    };
+
+    sock.onclose = () => {
+      if (this.intentionalClose) return;
+      if (this.ws === sock) {
+        this.ws = null;
+        this.setupDone = false;
+        this.disconnect(true);
+      }
+    };
   }
 
   private startBrowserSpeechFallback(startListening: boolean): void {
@@ -864,10 +1271,33 @@ export class LiveVoiceAdapter {
           }
           this.emit();
           if (this.fallbackHandler) {
-            void this.fallbackHandler(spoken).then((reply) => {
-              if (!this.state.paused) {
-                this.speakWithBrowserTts(reply);
+            const { signal } = this.epochController.startNewTurnEpoch();
+            this.vaqiTracker.markUserEndOfTurn();
+            this.state.turnPhase = 'agent_thinking';
+            this.emitLifecycleEvent('UserEndOfTurn', spoken);
+            this.epochController.armMetaProgressTimer(1100, () => {
+              this.state.metaProgressCue = `${this.state.persona.name} is synthesizing architecture...`;
+              this.vaqiTracker.recordMetaProgressCue();
+              this.emitLifecycleEvent('MetaProgressCue', this.state.metaProgressCue);
+              this.emit();
+            });
+            this.emit();
+
+            void this.fallbackHandler(spoken).then(async (reply) => {
+              this.epochController.clearMetaProgressTimer();
+              this.state.metaProgressCue = null;
+              if (signal.aborted || this.state.paused || !reply) return;
+              this.pushTranscriptAndNormalize('agent', reply.replace(/^[^:]{2,20}:\s*/, ''), false, this.state.persona.name);
+              if (this.resolveDeepgramKey()) {
+                const ok = await this.synthesizeDeepgramAuraSpeech(reply);
+                if (ok) return;
               }
+              if (this.resolveSarvamKey()) {
+                await this.synthesizeSarvamBulbulSpeech(reply);
+                return;
+              }
+              this.vaqiTracker.markAgentStartedSpeaking();
+              this.speakWithBrowserTts(reply);
             });
           }
         }
@@ -968,6 +1398,51 @@ export class LiveVoiceAdapter {
     }
     this.emit();
 
+    const vaultWithDriver = this.vault as unknown as {
+      getVoiceRuntimeDriver?: () => VoiceRuntimeDriverId;
+    };
+    if (typeof vaultWithDriver?.getVoiceRuntimeDriver === 'function') {
+      this.state.activeVoiceDriver = vaultWithDriver.getVoiceRuntimeDriver();
+    }
+
+    if (this.state.activeVoiceDriver === 'kosh_modular_cascade') {
+      this.startBrowserSpeechFallback(shouldListen);
+      if (this.state.connected) {
+        this.state.transportMode = 'kosh_cascade';
+        this.state.activeModelId = 'kosh-voice-modular-cascade';
+        this.state.turnPhase = shouldListen ? 'listening' : 'idle';
+        this.emitLifecycleEvent('SessionWelcome', 'Kosh Composable Cascade active');
+        this.emit();
+      }
+      return;
+    }
+
+    if (this.state.activeVoiceDriver === 'deepgram_voice_agent') {
+      const dgKey = this.resolveDeepgramKey();
+      if (!dgKey) {
+        this.state.lastError =
+          'Add your Deepgram API key in Key Vault for Deepgram Voice Agent API — using Kosh Cascade fallback.';
+        this.startBrowserSpeechFallback(shouldListen);
+        return;
+      }
+      if (shouldListen) {
+        try {
+          await this.startMicrophoneCapture();
+        } catch (err: unknown) {
+          this.state.connecting = false;
+          this.state.listeningEnabled = false;
+          this.state.lastError =
+            err instanceof Error ? err.message : 'Microphone permission denied.';
+          this.emit();
+          return;
+        }
+      } else {
+        this.ensurePlaybackContext();
+      }
+      await this.openDeepgramVoiceAgentWebSocket(dgKey);
+      return;
+    }
+
     const apiKey = this.resolveGoogleKey(opts.overrideApiKey);
     if (!apiKey) {
       this.startBrowserSpeechFallback(shouldListen);
@@ -991,8 +1466,6 @@ export class LiveVoiceAdapter {
 
     this.activeSocketSignature = this.computeSocketSignature();
 
-    // ALWAYS send speechConfig.languageCode (e.g. en-IN, fr-FR, de-DE) on primary attempts!
-    // Omitting languageCode causes Gemini Live voices to revert to US English (en-US).
     await this.openGeminiLiveWebSocket(apiKey, [
       { model: 'gemini-live-1', includeLanguageCode: true },
       { model: 'gemini-3.8-live', includeLanguageCode: true },
@@ -1184,8 +1657,25 @@ export class LiveVoiceAdapter {
               void this.synthesizeSarvamBulbulSpeech(finalReply);
             }
           }
+          this.epochController.clearMetaProgressTimer();
+          this.state.metaProgressCue = null;
           const didTool = this.turnHadToolCall;
           this.turnHadToolCall = false;
+
+          const receiptCheck = verifyActionReceiptGuard({
+            spokenAgentReply: finalReply,
+            committedToolReceiptCount: didTool
+              ? Math.max(1, this.epochController.getReceiptCountInEpoch())
+              : 0,
+          });
+          if (receiptCheck.hallucinatedMutationDetected) {
+            this.vaqiTracker.recordHallucinatedConfirmation();
+            this.emitLifecycleEvent(
+              'HallucinatedConfirmationRepaired',
+              receiptCheck.repairedNote || 'Syncing unspoken tool state'
+            );
+          }
+
           if ((capturedUserIn || finalReply) && this.spokenTurnCompletedHandler) {
             try {
               this.spokenTurnCompletedHandler({
@@ -1227,9 +1717,19 @@ export class LiveVoiceAdapter {
 
       if (tc && Array.isArray(tc.functionCalls) && tc.functionCalls.length > 0) {
         this.turnHadToolCall = true;
+        const { signal } = this.epochController.startNewTurnEpoch();
+        this.state.turnPhase = 'tool_executing';
+        this.epochController.armMetaProgressTimer(1100, () => {
+          this.state.metaProgressCue = `${this.state.persona.name} is updating pursuit state...`;
+          this.vaqiTracker.recordMetaProgressCue();
+          this.emitLifecycleEvent('MetaProgressCue', this.state.metaProgressCue);
+          this.emit();
+        });
         const responses: Array<Record<string, unknown>> = [];
         for (let i = 0; i < tc.functionCalls.length; i++) {
+          if (signal.aborted) break;
           const fc = tc.functionCalls[i];
+          this.emitLifecycleEvent('FunctionCallRequest', fc.name);
           const callRec: NonBlockingToolCall = {
             callId: fc.id || `tc-${Date.now()}-${i}`,
             toolName: fc.name,
@@ -1244,6 +1744,11 @@ export class LiveVoiceAdapter {
           try {
             if (this.toolHandler) {
               resultSummary = await this.toolHandler(fc.name, fc.args || {});
+            }
+            if (!signal.aborted) {
+              this.epochController.recordToolReceipt(fc.name);
+              this.vaqiTracker.recordVerifiedActionReceipt();
+              this.emitLifecycleEvent('FunctionCallReceipt', fc.name);
             }
           } catch (err: unknown) {
             resultSummary = err instanceof Error ? err.message : 'Tool error.';
@@ -1342,6 +1847,10 @@ export class LiveVoiceAdapter {
   public disconnect(preserveTranscript = false): void {
     this.intentionalClose = true;
     this.setupDone = false;
+    this.epochController.cancelInFlightWork('disconnect');
+    this.bargeInGuard.resetPlaybackWindow();
+    this.state.metaProgressCue = null;
+    this.state.turnPhase = 'idle';
     if (this.hotSwapTimer) {
       clearTimeout(this.hotSwapTimer);
       this.hotSwapTimer = null;

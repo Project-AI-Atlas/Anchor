@@ -1,22 +1,21 @@
-# Anchor — Master Architecture Backlog & Phase A -> B Execution Roadmap (Rev 12)
+# Anchor — Master Architecture Backlog & Phase A -> B Execution Roadmap (Rev 12.1)
 
-Last Updated: 2026-12-20 (Rev 12 — Phase A Shipped: Isolated Non-Clipping Shell, 3-Plane Unstructured Commentary -> Emergent Requirements -> 11-Agent Prerequisite DAG, Pre-Proposal Pursuit Versioning, Tri-Layer Blast-Radius Impact Preview, Principal System Architect Rework & CoS Proposal Compiler with Structured Lorem Ipsum Slots)
+Last Updated: 2026-12-20 (Rev 12.1 — Phase A.1 Shipped: Viewport-Locked Workspace, Pinned 7-Stage Lifecycle Stepper, 1-Click Read/Review Mode, Compact 100%-Fit Top Bar, Reusable Kosh Voice Agents API SDK, Two-Stage Speakerphone Barge-In Guard, VAQI Telemetry & Deepgram Coexistence)
 
 ---
 
-## 1. Phase A — Shell & Inter-Agent Pursuit Coordination Spine (COMPLETED)
-- [x] **Isolated, Non-Wrapping Top Shell & Viewport-Clamped Popovers (`TopShellBar` + `ViewportPopover`):**
-  - Single-row top bar that never wraps dropdown triggers off-screen; all menus clamp dynamically inside `[12px, innerWidth - width - 12px]`.
-  - Dedicated right-pinned `Voice & Stream`, `Save / Checkpoint`, `Wallet`, `Key Vault` (with automatic local ciphertext caching across reloads), and `Account / Sign Out` cluster.
-- [x] **Plane 1 — Unstructured Running Commentary & `@Agent -> @Agent` Handoff Stream (`RunningCommentaryDock`):**
-  - Zero rigid intake forms; supports open voice/typed ideation, consultative swing questions, classical ML / mobile container / Sovereign DC / AI Factory `aaS` regime adaptation, and chronological inter-agent handoff commentary.
-- [x] **Plane 2 — Emergent Requirements (`REQ-*`), WBS Memory Injection & 11-Agent Prerequisite DAG (`pursuitEngine.ts`):**
-  - Decomposes strategy into provenance-tagged `REQ-*` items (`CONFIRMED`, `CLARIFY`, `ASSUMED`, `DEVIATION`) and injects scoped memory packets into each specialist agent.
-  - Enforces wave sequencing: **Wave A** (Research, Workload Physics, Sovereignty) starts immediately; **Wave B1** (Compute, Runtime/Storage) waits on Wave A; **Wave B2** (Network/Interconnect) waits on Wave B1; **Wave C** (MDC/Shelter/MEP, Cloud/MMR/Fleet, FAT/SAT, Ops) fans out in parallel; **Wave D** (Commercials/MCR/Risk) consolidates all upstream BOMs.
-- [x] **Plane 3 — Macro DAG Grid + 5-Tab Specialist Deep-Dive Workbenches (Structured Lorem Ipsum Slots):**
-  - Standardized 5 sub-tabs per specialist: *1. Agent Memory & Upstream Handoffs*, *2. Visual & Topology Slot*, *3. Input -> Process -> Output & Math Stub*, *4. Trade-Offs, Rework & Design Change*, and *5. Component BOM Slot*.
-- [x] **Pre-Proposal Pursuit Versioning, Tri-Layer Blast-Radius Analysis & `CoS` Compiler:**
-  - Previews Strategy, Requirement, and Design changes at any point prior to proposal sign-off; preserves untouched valid components, selectively marks downstream tracks `OUT OF SYNC`, flags upward requirement deviations, supports parallel `Option B` branching, checkpoint diff/rollback, Principal Architect rework directives, and view-governed `CoS` proposal compilation.
+## 1. Phase A & A.1 — Shell, Pursuit Coordination Spine & Reusable Voice Agents API (COMPLETED)
+- [x] **Compact 100%-Fit Top Shell & Viewport-Clamped Popovers (`TopShellBar` + `ViewportPopover`):**
+  - All primary controls (`Brand`, `Pursuit`, `Stage/Version`, `External | Internal | Exec`, `◀ Review Mode`, `Save`, `Wallet`, `Vault`, `Account / Sign Out`) fit cleanly inside `100%` screen width without horizontal overflow or dropdown clipping.
+- [x] **1-Click Read / Review Mode & Viewport-Locked Independent Scroll:**
+  - Dedicated `◀ Review Mode` (`Hide Speaker`) and `▶ Show Speaker` toggles on both the top bar, voice dock, and workspace toolbar expand the right workspace to full screen width.
+  - Fixed `100dvh` desktop frame with independent scroll panes + auto-collapsed `REQ-*` summary strip once requirements freeze, keeping the Wave A–D 11-agent DAG visible above the fold.
+- [x] **Pinned 7-Stage Lifecycle Progress Bar & Next-Step CTA:**
+  - Visualizes `1. Intake & Clarify -> 2. Reqs Frozen -> 3. Wave A -> 4. Wave B -> 5. Wave C/D -> 6. Principal Sync -> 7. Proposal Final` with `✓ / ● / ○` completion badges and a single highlighted next-action CTA.
+- [x] **Reusable Kosh `VoiceAgentRuntime` SDK & Deepgram Coexistence (`src/platform/voice/`):**
+  - App-agnostic `VoiceAgentRuntime` contract (`updateSettings`, deterministic turn/tool lifecycle event bus, `AbortController` turn epochs, `>1.1s` meta-progress cues, Action-Receipt hallucination check, and live `VAQI` latency/interruption scoring).
+  - **Two-Stage Speakerphone Barge-In Guard (`AcousticBargeInGuard`):** Prevents speaker bleed, coughs, and room echo from cutting off agent sentences midway (`🛡 Speaker Guard` 260ms sustained-speech debounce, `✋ Tap-to-Interrupt`, and `🎧 Headset Fast` modes).
+  - **3 Coexisting Kosh Voice Drivers + Deepgram Vault Support:** Switch seamlessly in Kosh between **Our Native Duplex API**, **Our Composable Cascade API** (`Flux/Saaras CSR -> Slot-3 LLM -> Aura-2/Bulbul TTS`), and **Deepgram's Managed Voice Agent API** (`/v1/agent/converse`).
 
 ---
 

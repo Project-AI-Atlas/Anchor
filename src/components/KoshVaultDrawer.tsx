@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GLOBAL_PERSONA_REGISTRY } from '../platform/locale/geoVoiceLocale';
+import { KOSH_VOICE_DRIVERS } from '../platform/voice/voiceAgentApiTypes';
 import { SecretPasskeyInput } from '../platform/ui/SecretPasskeyInput';
 import type {
   DiscoveredDriveVault,
@@ -105,6 +106,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
   const [openRouterKey, setOpenRouterKey] = useState<string>(() => vault.getProviderKey('openrouter'));
   const [anthropicKey, setAnthropicKey] = useState<string>(() => vault.getProviderKey('anthropic'));
   const [sarvamKey, setSarvamKey] = useState<string>(() => vault.getProviderKey('sarvam'));
+  const [deepgramKey, setDeepgramKey] = useState<string>(() => vault.getProviderKey('deepgram'));
   const [driveVaults, setDriveVaults] = useState<DiscoveredDriveVault[]>(() =>
     vault.getCachedDriveVaults()
   );
@@ -169,6 +171,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
     setOpenRouterKey(vault.getProviderKey('openrouter'));
     setAnthropicKey(vault.getProviderKey('anthropic'));
     setSarvamKey(vault.getProviderKey('sarvam'));
+    setDeepgramKey(vault.getProviderKey('deepgram'));
     setTick((t) => t + 1);
     onVaultUpdatedRef.current();
   }
@@ -276,6 +279,7 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
         openrouter: openRouterKey,
         anthropic: anthropicKey,
         sarvam: sarvamKey,
+        deepgram: deepgramKey,
       },
     });
     if (!vaultPassphrase.trim()) {
@@ -576,6 +580,20 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
                 }}
               />
 
+              <SecretPasskeyInput
+                secretId={`${appSlug}-provider-deepgram`}
+                label="Deepgram API Key (Flux Turn-Detection CSR, Aura-2 TTS & Deepgram Voice Agent API)"
+                placeholder="dg_..."
+                accountHint={userEmail}
+                value={deepgramKey}
+                onChange={(v) => {
+                  setDeepgramKey(v);
+                  vault.setProviderKey('deepgram', v);
+                  setTick((t) => t + 1);
+                  onVaultUpdatedRef.current();
+                }}
+              />
+
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
                 <button
                   type="button"
@@ -702,6 +720,59 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
 
       {tab === 'routing' && (
         <div className="drawer-scroll-region" style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
+          <div
+            className="card-calm"
+            style={{
+              marginBottom: 0,
+              borderColor: 'var(--anvaya-accent)',
+              display: 'grid',
+              gap: 8,
+            }}
+          >
+            <div>
+              <strong>Voice Agents API Runtime Coexistence (Kosh Unified Contract)</strong>
+              <div className="mono-tag" style={{ fontSize: 10, opacity: 0.82, marginTop: 2 }}>
+                User apps call one Kosh Voice Agent API; switch freely between our own runtime and Deepgram&apos;s managed API
+              </div>
+            </div>
+            <div style={{ display: 'grid', gap: 6 }}>
+              {KOSH_VOICE_DRIVERS.map((drv) => {
+                const isSelected = snap.activeVoiceDriver === drv.id;
+                return (
+                  <button
+                    key={drv.id}
+                    type="button"
+                    onClick={() =>
+                      triggerRoutingChange(() => vault.setVoiceRuntimeDriver(drv.id))
+                    }
+                    style={{
+                      textAlign: 'left',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: `1.5px solid ${isSelected ? 'var(--anvaya-accent)' : 'var(--anvaya-border)'}`,
+                      background: isSelected ? 'rgba(216, 82, 43, 0.08)' : 'var(--anvaya-surface)',
+                      color: 'var(--anvaya-ink)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <strong style={{ fontSize: 12.4 }}>
+                        {isSelected ? '● ' : '○ '}
+                        {drv.title}
+                      </strong>
+                      <span className="mono-tag" style={{ fontSize: 9.5 }}>
+                        {drv.shortLabel}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11.2, opacity: 0.82, marginTop: 3, lineHeight: 1.4 }}>
+                      {drv.architectureNote}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <strong>6+1 Capability Process Router</strong>

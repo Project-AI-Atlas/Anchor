@@ -906,3 +906,213 @@ body {
   display: grid;
   gap: 12px;
 }
+
+
+/* =========================================================================
+   Phase A.1 — Viewport-Locked Workspace, Compact Header & Lifecycle Stepper
+   ========================================================================= */
+@media (min-width: 780px) {
+  .shell-root {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .spatial-grid {
+    flex: 1;
+    min-height: 0;
+    height: calc(100dvh - 46px);
+    overflow: hidden;
+    padding: 10px 12px;
+    gap: 12px;
+    grid-template-columns: minmax(295px, 345px) minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .spatial-grid.dock-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .voice-dock {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    padding: 12px;
+    gap: 9px;
+  }
+
+  .pursuit-workspace {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    padding: 11px 13px;
+    gap: 9px;
+  }
+}
+
+.top-shell-bar {
+  padding: 5px 10px;
+  gap: 6px;
+}
+
+.stage-pill.compact-pill {
+  padding: 4px 8px;
+  font-size: 10.5px;
+}
+
+.segmented-pill-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 248, 243, 0.22);
+  overflow: hidden;
+}
+
+.segmented-pill {
+  font-family: var(--anvaya-font-mono);
+  font-size: 10.2px;
+  padding: 4px 9px;
+  border: none;
+  color: var(--rail-ink);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.segmented-pill.active {
+  background: var(--anvaya-accent);
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.commentary-feed-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pursuit-scroll-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 3px;
+  padding-bottom: 18px;
+}
+
+/* Pinned 7-Stage Lifecycle Progress Bar */
+.lifecycle-stepper-bar {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--anvaya-surface-muted);
+  border: 1px solid var(--anvaya-border);
+  overflow-x: auto;
+}
+
+.lifecycle-steps-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.lifecycle-step-arrow {
+  font-size: 11px;
+  opacity: 0.45;
+  padding: 0 1px;
+}
+
+.lifecycle-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--anvaya-border);
+  background: var(--anvaya-surface);
+  white-space: nowrap;
+}
+
+.lifecycle-step-icon {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--anvaya-font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  background: var(--anvaya-surface-muted);
+  color: var(--anvaya-ink);
+}
+
+.lifecycle-step-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.lifecycle-step-text strong {
+  font-size: 10.8px;
+}
+
+.lifecycle-step-text span {
+  font-family: var(--anvaya-font-mono);
+  font-size: 9px;
+  opacity: 0.72;
+}
+
+.lifecycle-step-chip.state-done {
+  border-color: #86EFAC;
+  background: #F0FDF4;
+}
+
+.lifecycle-step-chip.state-done .lifecycle-step-icon {
+  background: #16A34A;
+  color: #FFFFFF;
+}
+
+.lifecycle-step-chip.state-active {
+  border-color: var(--anvaya-accent);
+  background: rgba(216, 82, 43, 0.08);
+  box-shadow: 0 0 0 1px var(--anvaya-accent);
+}
+
+.lifecycle-step-chip.state-active .lifecycle-step-icon {
+  background: var(--anvaya-accent);
+  color: #FFFFFF;
+}
+
+.lifecycle-step-chip.state-warn {
+  border-color: #EF4444;
+  background: #FEF2F2;
+}
+
+.lifecycle-step-chip.state-warn .lifecycle-step-icon {
+  background: #DC2626;
+  color: #FFFFFF;
+}
+
+/* Compact Bounded Requirements Grid when Expanded */
+.reqs-compact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.req-compact-tile {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--anvaya-surface);
+  border: 1px solid var(--anvaya-border);
+}

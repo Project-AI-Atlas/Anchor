@@ -45,11 +45,12 @@ import {
 } from './platform/locale/geoVoiceLocale';
 import { ScopedMemoryManager, type MemoryEntry } from './platform/memory/scopedMemory';
 import { Decision2Adapter } from './platform/models/decision2Adapter';
-import {
-  LiveVoiceAdapter,
-  type LiveSessionSnapshot,
-  type LiveToolDeclaration,
+import type {
+  LiveSessionSnapshot,
+  LiveToolDeclaration,
 } from './platform/models/liveVoiceAdapter';
+import { VoiceAgentRuntime } from './platform/voice/voiceAgentRuntime';
+import type { RoomAcousticsMode } from './platform/voice/voiceAgentApiTypes';
 import { createPersistenceDriver } from './platform/persistence/persistenceDriver';
 import { KoshVaultBridge } from './platform/vault/koshVaultBridge';
 import type {
@@ -85,6 +86,7 @@ interface SavedShellPreferences {
   dealViewMode: DealViewMode;
   dockCollapsed: boolean;
   liveLlmMode: boolean;
+  roomAcousticsMode?: RoomAcousticsMode;
 }
 
 interface ExternalAppConfig {
@@ -188,6 +190,9 @@ export default function App() {
   const [dealViewMode, setDealViewMode] = useState<DealViewMode>(initialPrefs.dealViewMode);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(initialPrefs.dockCollapsed);
   const [liveLlmMode, setLiveLlmMode] = useState<boolean>(initialPrefs.liveLlmMode);
+  const [roomAcousticsMode, setRoomAcousticsMode] = useState<RoomAcousticsMode>(
+    initialPrefs.roomAcousticsMode || 'speakerphone_guarded'
+  );
   const [logos, setLogos] = useState<Partial<Record<BrandLogoSlot, StoredBrandLogo>>>(() =>
     loadBrandLogos('anchor')
   );
@@ -276,12 +281,13 @@ export default function App() {
         dealViewMode,
         dockCollapsed,
         liveLlmMode,
+        roomAcousticsMode,
       };
       window.localStorage.setItem(SHELL_PREFS_KEY, JSON.stringify(prefs));
     } catch {
       // ignore
     }
-  }, [canvasTheme, dealViewMode, dockCollapsed, liveLlmMode]);
+  }, [canvasTheme, dealViewMode, dockCollapsed, liveLlmMode, roomAcousticsMode]);
 
   useEffect(() => {
     applyMultiCanvasThemeToDom(canvasTheme, dealViewMode === 'external');
@@ -367,18 +373,20 @@ export default function App() {
   const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
   const micBarDomRef = useRef<HTMLDivElement>(null);
 
-  const liveVoice = useMemo(
+  const voiceRuntime = useMemo(
     () =>
-      new LiveVoiceAdapter({
+      new VoiceAgentRuntime({
         vaultManager: vault,
         appId: 'anchor',
         initialPersona: GLOBAL_PERSONA_REGISTRY[0],
         toolDeclarations: PHASE_A_LIVE_TOOLS,
+        initialAcousticsMode: roomAcousticsMode,
         transcriptNormalizer: (raw, spk) =>
           vault.normalizeTranscriptTurnToEnglish(raw, spk),
       }),
     [vault]
   );
+  const liveVoice = useMemo(() => voiceRuntime.getUnderlyingAdapter(), [voiceRuntime]);
 
   useEffect(() => {
     return liveVoice.subscribe((s) => setLiveSnap(s));
@@ -394,8 +402,12 @@ export default function App() {
 
   useEffect(() => {
     if (!isHydrated) return;
-    liveVoice.setPersona(persona);
-  }, [liveVoice, persona, isHydrated]);
+    voiceRuntime.updateSettings({
+      persona,
+      driverId: vaultSnap.activeVoiceDriver,
+      roomAcousticsMode,
+    });
+  }, [voiceRuntime, persona, vaultSnap.activeVoiceDriver, roomAcousticsMode, isHydrated]);
 
   // Keep Voice Agent grounded in the active Phase A Pursuit & Agent Statuses
   const voiceToolHandlerRef = useRef<(name: string, args: Record<string, unknown>) => Promise<string>>(
@@ -655,12 +667,14 @@ export default function App() {
 
   async function handleConnectVoice(startListening: boolean, allowBrowserFallback = false): Promise<void> {
     const snap = vault.getSnapshot();
-    if (!snap.hasGoogleKey && !allowBrowserFallback) {
+    const needsGoogle = snap.activeVoiceDriver === 'kosh_native_duplex' && !snap.hasGoogleKey;
+    const needsDeepgram = snap.activeVoiceDriver === 'deepgram_voice_agent' && !snap.hasDeepgramKey;
+    if ((needsGoogle || needsDeepgram) && !allowBrowserFallback) {
       setVaultKeyPromptVisible(true);
       return;
     }
     setVaultKeyPromptVisible(false);
-    await liveVoice.startInteractiveVoiceSession({ startListening });
+    await voiceRuntime.startSession({ startListening });
   }
 
   function handleVoiceNarrate(textToSpeak: string): void {
@@ -695,6 +709,12 @@ export default function App() {
       name: '3. Decision 2 Triage & 11-Agent Prerequisite DAG',
       ok: triage.answers.length === 1 && AGENT_DAG_SPECS.length === 11,
       detail: `Stage=${activeBranch.stageStatus} | Agents=${AGENT_DAG_SPECS.length}`,
+    });
+    const vSnap = voiceRuntime.getSnapshot();
+    checks.push({
+      name: '4. Kosh Voice Agents API, Barge-In Guard & VAQI Telemetry',
+      ok: voiceRuntime.listAvailableDrivers().length === 3 && vSnap.vaqi.vaqiScore >= 40,
+      detail: `Driver=${vaultSnap.activeVoiceDriver} | Guard=${vSnap.roomAcousticsMode} | VAQI=${vSnap.vaqi.vaqiScore} (L_p50=${vSnap.vaqi.p50TurnLatencyMs ?? 'n/a'}ms, Suppressed=${vSnap.vaqi.suppressedFalseBargeIns})`,
     });
     setGate3Results(checks);
   }
@@ -831,7 +851,20 @@ export default function App() {
             advisorCfg={advisorCfg}
             effectiveBcp47={resolvedAdvisor.effectiveBcp47}
             onOpenAdvisorModal={() => setAdvisorModalOpen(true)}
+            onHideSpeakerForReviewMode={() => setDockCollapsed(true)}
+            activeVoiceDriver={vaultSnap.activeVoiceDriver}
+            onOpenVoiceDriverRouter={() => {
+              setVaultInitialTab('routing');
+              setOpenDrawer('vault');
+            }}
+            roomAcousticsMode={roomAcousticsMode}
+            onChangeRoomAcousticsMode={(m) => {
+              setRoomAcousticsMode(m);
+              voiceRuntime.updateSettings({ roomAcousticsMode: m });
+            }}
+            onManualInterrupt={() => voiceRuntime.interruptNow()}
             vaultHasGoogleKey={vaultSnap.hasGoogleKey}
+            vaultHasDeepgramKey={vaultSnap.hasDeepgramKey}
             hasSavedVaultEnvelope={vaultSnap.hasLocalEncryptedVault}
             vaultKeyPromptVisible={vaultKeyPromptVisible}
             onDismissVaultPromptAndOpenVault={() => {
