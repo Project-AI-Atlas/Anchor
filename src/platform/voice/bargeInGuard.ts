@@ -31,6 +31,10 @@ export class AcousticBargeInGuard {
     return this.mode;
   }
 
+  public isBargeInUnlocked(): boolean {
+    return this.bargeInUnlockedForCurrentPlayback;
+  }
+
   public resetPlaybackWindow(): void {
     this.candidateDurationMs = 0;
     this.candidateFramesB64 = [];
@@ -75,7 +79,7 @@ export class AcousticBargeInGuard {
     }
 
     if (profile.blockMicDuringPlaybackUnlessManual) {
-      const hadNoiseSpike = params.rms >= 0.015;
+      const hadNoiseSpike = params.rms >= 0.018;
       const reportSuppressed = hadNoiseSpike && !this.sawSpikeDuringCandidate;
       this.sawSpikeDuringCandidate = hadNoiseSpike;
       return {
@@ -89,7 +93,7 @@ export class AcousticBargeInGuard {
     if (params.rms >= profile.duringAgentSpeechRmsFloor) {
       this.candidateDurationMs += Math.max(10, params.frameDurationMs);
       this.candidateFramesB64.push(params.pcmB64);
-      if (this.candidateFramesB64.length > 10) {
+      if (this.candidateFramesB64.length > 12) {
         this.candidateFramesB64.shift();
       }
 
@@ -116,10 +120,10 @@ export class AcousticBargeInGuard {
     }
 
     const hadTransientCandidate =
-      this.candidateDurationMs > 0 || (params.rms >= 0.014 && !this.sawSpikeDuringCandidate);
+      this.candidateDurationMs > 0 || (params.rms >= 0.018 && !this.sawSpikeDuringCandidate);
     this.candidateDurationMs = 0;
     this.candidateFramesB64 = [];
-    this.sawSpikeDuringCandidate = params.rms >= 0.014;
+    this.sawSpikeDuringCandidate = params.rms >= 0.018;
 
     return {
       forwardUserAudio: false,
@@ -128,6 +132,22 @@ export class AcousticBargeInGuard {
       falseBargeInSuppressed: hadTransientCandidate,
     };
   }
+}
+
+const zeroPcmCache = new Map<number, string>();
+
+export function makeZero16kPcmBase64(sampleCount: number): string {
+  const safeSamples = Math.max(160, Math.min(4096, Math.round(sampleCount)));
+  const cached = zeroPcmCache.get(safeSamples);
+  if (cached !== undefined) return cached;
+  const byteLen = safeSamples * 2;
+  let bin = '';
+  for (let i = 0; i < byteLen; i++) {
+    bin += '\x00';
+  }
+  const encoded = typeof btoa === 'function' ? btoa(bin) : '';
+  zeroPcmCache.set(safeSamples, encoded);
+  return encoded;
 }
 
 export class TurnEpochController {

@@ -1,0 +1,22 @@
+ANCHOR — BRAND IDENTITY MASTER v2
+
+Core colour allocation
+Trademark arms: Agni Vermilion #D8522B
+Central drop/resonance: Rudraksha Brown #5C4033
+Wordmark: Masi Black #1C1E21
+Primary background: Shweta White #FAF8F3
+
+Supporting palette
+Vibhuti Ash #EFECE4 | Kesari Saffron #E87A36 | Chandan Ochre #C29B38
+
+Files
+01_ANCHOR_master_horizontal.svg/png — primary horizontal lockup
+02_ANCHOR_trademark.svg/png — standalone symbol
+03_ANCHOR_app_icon.svg/png — standard icon
+04_ANCHOR_app_icon_reversed.svg/png — reversed icon
+
+Rules
+Use the horizontal lockup as the primary signature. Use the standalone trademark for favicons, app icons, social avatars and watermarks. Do not stretch, rotate, skew, recolour individual components, alter the central drop/wave motif or redraw the wordmark. Preserve clear space at least equal to the central drop height. Use Shweta White as the primary background.
+
+Technical note
+The SVG artwork is traced from the approved visual concept and uses outlined vector paths, so it does not depend on installed fonts. This is a production-oriented vector master draft; final commercial release should include a designer's optical review and trademark clearance.

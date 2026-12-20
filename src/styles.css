@@ -1116,3 +1116,301 @@ body {
   background: var(--anvaya-surface);
   border: 1px solid var(--anvaya-border);
 }
+
+
+/* =========================================================================
+   Phase A.2 — Official ANCHOR Brand Master v2 Shweta White Header,
+               Split-Seam Speaker Handle & Calm Single-Stage Wave Navigator
+   ========================================================================= */
+.top-shell-bar.theme-light {
+  background: var(--anvaya-bg, #FAF8F3);
+  color: var(--anvaya-ink, #1C1E21);
+  border-bottom: 1px solid var(--anvaya-border, #DFD9CE);
+  padding: 6px 14px;
+}
+
+.top-shell-bar.theme-dark {
+  background: #090B0E;
+  color: #FAF8F3;
+  border-bottom: 1px solid #323949;
+  padding: 6px 14px;
+}
+
+.header-chip {
+  font-family: var(--anvaya-font-body);
+  font-size: 11.5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--anvaya-border);
+  background: var(--anvaya-surface);
+  color: var(--anvaya-ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.header-chip:hover {
+  border-color: var(--anvaya-accent);
+}
+
+.header-chip.chip-ok {
+  border-color: rgba(22, 163, 74, 0.45);
+}
+
+.header-chip.chip-warn {
+  border-color: var(--anvaya-accent);
+  color: var(--anvaya-accent);
+  font-weight: 700;
+}
+
+.header-chip.chip-accent {
+  background: var(--anvaya-accent);
+  border-color: var(--anvaya-accent);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.header-segmented {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--anvaya-surface-muted);
+  border: 1px solid var(--anvaya-border);
+}
+
+.header-seg-btn {
+  font-family: var(--anvaya-font-body);
+  font-size: 11.3px;
+  font-weight: 600;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--anvaya-ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.header-seg-btn.active {
+  background: var(--anvaya-accent);
+  color: #FFFFFF;
+}
+
+.studio-split-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0;
+  padding: 10px 12px;
+  overflow: hidden;
+}
+
+.speaker-pane-wrap {
+  width: 332px;
+  min-width: 300px;
+  max-width: 350px;
+  flex-shrink: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.seam-divider-rail {
+  width: 20px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 25;
+}
+
+.seam-toggle-handle {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  transform: rotate(180deg);
+  padding: 12px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--anvaya-border);
+  background: var(--anvaya-surface);
+  color: var(--anvaya-ink-muted);
+  font-family: var(--anvaya-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+  user-select: none;
+}
+
+.seam-toggle-handle:hover,
+.seam-toggle-handle.collapsed-mode {
+  border-color: var(--anvaya-accent);
+  color: var(--anvaya-accent);
+  background: var(--anvaya-surface);
+}
+
+.workspace-pane-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 779px) {
+  .studio-split-shell {
+    flex-direction: column;
+    overflow-y: auto;
+    height: auto;
+  }
+
+  .speaker-pane-wrap {
+    width: 100%;
+    max-width: none;
+    height: auto;
+  }
+
+  .seam-divider-rail {
+    width: 100%;
+    height: 30px;
+  }
+
+  .seam-toggle-handle {
+    writing-mode: horizontal-tb;
+    transform: none;
+    padding: 4px 12px;
+  }
+}
+
+.stage-navigator-bar {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--anvaya-border);
+  padding-bottom: 8px;
+}
+
+.stage-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.stage-nav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--anvaya-border);
+  background: var(--anvaya-bg);
+  color: var(--anvaya-ink);
+  font-family: var(--anvaya-font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.stage-nav-tab:hover {
+  border-color: var(--anvaya-accent);
+}
+
+.stage-nav-tab.is-current {
+  border-color: var(--anvaya-accent);
+  background: var(--anvaya-surface);
+  box-shadow: 0 0 0 1.5px var(--anvaya-accent);
+}
+
+.stage-nav-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--anvaya-font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  background: var(--anvaya-surface-muted);
+  color: var(--anvaya-ink);
+}
+
+.stage-nav-tab.badge-done .stage-nav-dot {
+  background: #16A34A;
+  color: #FFFFFF;
+}
+
+.stage-nav-tab.badge-warn .stage-nav-dot {
+  background: #DC2626;
+  color: #FFFFFF;
+}
+
+.stage-nav-tab.is-current .stage-nav-dot {
+  background: var(--anvaya-accent);
+  color: #FFFFFF;
+}
+
+.stage-nav-count {
+  font-family: var(--anvaya-font-mono);
+  font-size: 9.5px;
+  opacity: 0.72;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--anvaya-surface-muted);
+}
+
+.stage-context-header {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 4px 2px 8px 2px;
+  border-bottom: 1px dashed var(--anvaya-border);
+}
+
+.stage-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 12px;
+  align-content: start;
+}
+
+.calm-stage-card {
+  background: var(--anvaya-surface);
+  border: 1px solid var(--anvaya-border);
+  border-radius: 11px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.calm-stage-card.clickable-card {
+  cursor: pointer;
+  transition: border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.calm-stage-card.clickable-card:hover {
+  border-color: var(--anvaya-accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.05);
+}
+
+.stage-footer-nav {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--anvaya-border);
+}

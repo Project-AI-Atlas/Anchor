@@ -371,6 +371,8 @@ export default function App() {
 
   // Live Duplex Voice Adapter Setup
   const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
+  const liveSnapRef = useRef<LiveSessionSnapshot | null>(null);
+  liveSnapRef.current = liveSnap;
   const micBarDomRef = useRef<HTMLDivElement>(null);
 
   const voiceRuntime = useMemo(
@@ -466,10 +468,11 @@ export default function App() {
       const clean = text.trim();
       if (!clean) return;
 
+      const curSnap = liveSnapRef.current;
       if (
-        liveSnap?.connected &&
-        !liveSnap.paused &&
-        (liveSnap.transportMode === 'live_socket' || liveSnap.transportMode === 'sarvam_hybrid')
+        curSnap?.connected &&
+        !curSnap.paused &&
+        (curSnap.transportMode === 'live_socket' || curSnap.transportMode === 'sarvam_hybrid')
       ) {
         liveVoice.sendLiveTextTurn(clean);
       }
@@ -523,7 +526,7 @@ export default function App() {
         setBusyTurn(false);
       }
     },
-    [liveLlmMode, liveSnap, liveVoice, memory, mutateActiveBranch, persona.name, refreshMemoryLedgers, vault]
+    [liveLlmMode, liveVoice, memory, mutateActiveBranch, persona.name, refreshMemoryLedgers, vault]
   );
 
   useEffect(() => {
@@ -607,6 +610,9 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleSaveCheckpoint();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        setDockCollapsed((d) => !d);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -668,8 +674,7 @@ export default function App() {
   async function handleConnectVoice(startListening: boolean, allowBrowserFallback = false): Promise<void> {
     const snap = vault.getSnapshot();
     const needsGoogle = snap.activeVoiceDriver === 'kosh_native_duplex' && !snap.hasGoogleKey;
-    const needsDeepgram = snap.activeVoiceDriver === 'deepgram_voice_agent' && !snap.hasDeepgramKey;
-    if ((needsGoogle || needsDeepgram) && !allowBrowserFallback) {
+    if (needsGoogle && !allowBrowserFallback) {
       setVaultKeyPromptVisible(true);
       return;
     }
@@ -678,13 +683,9 @@ export default function App() {
   }
 
   function handleVoiceNarrate(textToSpeak: string): void {
-    if (liveSnap?.connected && !liveSnap.paused) {
-      if (liveSnap.transportMode === 'live_socket' || liveSnap.transportMode === 'sarvam_hybrid') {
-        liveVoice.sendLiveTextTurn(`Please summarize concisely out loud: ${textToSpeak}`);
-        return;
-      }
-    }
-    liveVoice.speakWithBrowserTts(textToSpeak);
+    void voiceRuntime.narrateThroughApi(textToSpeak).then(() => {
+      setVaultTick((t) => t + 1);
+    });
   }
 
   async function runDiagnostics(): Promise<void> {
@@ -713,7 +714,7 @@ export default function App() {
     const vSnap = voiceRuntime.getSnapshot();
     checks.push({
       name: '4. Kosh Voice Agents API, Barge-In Guard & VAQI Telemetry',
-      ok: voiceRuntime.listAvailableDrivers().length === 3 && vSnap.vaqi.vaqiScore >= 40,
+      ok: voiceRuntime.listAvailableDrivers().length >= 2 && vSnap.vaqi.vaqiScore >= 40,
       detail: `Driver=${vaultSnap.activeVoiceDriver} | Guard=${vSnap.roomAcousticsMode} | VAQI=${vSnap.vaqi.vaqiScore} (L_p50=${vSnap.vaqi.p50TurnLatencyMs ?? 'n/a'}ms, Suppressed=${vSnap.vaqi.suppressedFalseBargeIns})`,
     });
     setGate3Results(checks);
@@ -730,9 +731,10 @@ export default function App() {
       <div className="auth-screen">
         <div className="auth-box">
           <BrandMark
-            title="Anchor"
+            title="ANCHOR"
             subtitle="Voice-Led Agentic Infrastructure Studio"
             size="lg"
+            inverted={canvasTheme === 'crucible'}
             logoDataUrl={logos.corporate?.dataUrl}
           />
           <p style={{ color: 'var(--anvaya-ink-muted)', fontSize: 13.5, lineHeight: 1.55, marginTop: 14 }}>
@@ -773,6 +775,7 @@ export default function App() {
       {/* ZONE 1: ISOLATED NON-WRAPPING TOP SHELL BAR (ZERO MENU CLIPPING!) */}
       <TopShellBar
         session={session}
+        canvasTheme={canvasTheme}
         driveConnected={driveConnected}
         logos={logos}
         clientName={activeBranch.strategy.clientName}
@@ -782,8 +785,6 @@ export default function App() {
         stageStatus={activeBranch.stageStatus}
         dealViewMode={dealViewMode}
         onChangeDealViewMode={setDealViewMode}
-        dockCollapsed={dockCollapsed}
-        onToggleDock={() => setDockCollapsed((d) => !d)}
         isDirty={isDirty}
         lastSavedAt={lastSavedAt}
         onSaveCheckpoint={handleSaveCheckpoint}
@@ -842,30 +843,28 @@ export default function App() {
         onSignOut={handleLogout}
       />
 
-      {/* ZONES 2 & 3: LEFT VOICE/RUNNING COMMENTARY DOCK + RIGHT PURSUIT COORDINATION WORKSPACE */}
-      <main className={'spatial-grid ' + (dockCollapsed ? 'dock-collapsed' : '')}>
+      {/* ZONES 2 & 3: SPLIT-SEAM SPEAKER PANE + FOCUSED SINGLE-STAGE WORKSPACE */}
+      <main className="studio-split-shell">
         {!dockCollapsed && (
-          <RunningCommentaryDock
-            persona={persona}
-            activeGeo={activeGeo}
-            advisorCfg={advisorCfg}
-            effectiveBcp47={resolvedAdvisor.effectiveBcp47}
-            onOpenAdvisorModal={() => setAdvisorModalOpen(true)}
-            onHideSpeakerForReviewMode={() => setDockCollapsed(true)}
-            activeVoiceDriver={vaultSnap.activeVoiceDriver}
-            onOpenVoiceDriverRouter={() => {
-              setVaultInitialTab('routing');
-              setOpenDrawer('vault');
-            }}
-            roomAcousticsMode={roomAcousticsMode}
-            onChangeRoomAcousticsMode={(m) => {
-              setRoomAcousticsMode(m);
-              voiceRuntime.updateSettings({ roomAcousticsMode: m });
-            }}
-            onManualInterrupt={() => voiceRuntime.interruptNow()}
-            vaultHasGoogleKey={vaultSnap.hasGoogleKey}
-            vaultHasDeepgramKey={vaultSnap.hasDeepgramKey}
-            hasSavedVaultEnvelope={vaultSnap.hasLocalEncryptedVault}
+          <div className="speaker-pane-wrap">
+            <RunningCommentaryDock
+              persona={persona}
+              activeGeo={activeGeo}
+              advisorCfg={advisorCfg}
+              onOpenAdvisorModal={() => setAdvisorModalOpen(true)}
+              activeVoiceDriver={vaultSnap.activeVoiceDriver}
+              onOpenVoiceDriverRouter={() => {
+                setVaultInitialTab('routing');
+                setOpenDrawer('vault');
+              }}
+              roomAcousticsMode={roomAcousticsMode}
+              onChangeRoomAcousticsMode={(m) => {
+                setRoomAcousticsMode(m);
+                voiceRuntime.updateSettings({ roomAcousticsMode: m });
+              }}
+              onManualInterrupt={() => voiceRuntime.interruptNow()}
+              vaultHasGoogleKey={vaultSnap.hasGoogleKey}
+              hasSavedVaultEnvelope={vaultSnap.hasLocalEncryptedVault}
             vaultKeyPromptVisible={vaultKeyPromptVisible}
             onDismissVaultPromptAndOpenVault={() => {
               setVaultKeyPromptVisible(false);
@@ -886,21 +885,37 @@ export default function App() {
             visibleVoiceTurns={visibleVoiceTurns}
             commentary={activeBranch.commentary}
             busyTurn={busyTurn}
-            onSubmitCommentaryTurn={(txt) => void handleCommentarySubmit(txt)}
-          />
+              onSubmitCommentaryTurn={(txt) => void handleCommentarySubmit(txt)}
+            />
+          </div>
         )}
 
-        <PursuitCoordinationWorkspace
-          branch={activeBranch}
-          branches={workspace.branches}
-          checkpoints={workspace.checkpoints}
-          midPursuitPresets={activeScenarioDef.midPursuitPresets}
-          dealViewMode={dealViewMode}
-          liveLlmMode={liveLlmMode}
-          onToggleLiveLlmMode={setLiveLlmMode}
-          dockCollapsed={dockCollapsed}
-          onToggleDock={() => setDockCollapsed((d) => !d)}
-          onSwitchBranch={(branchId) => {
+        <div className="seam-divider-rail">
+          <button
+            type="button"
+            className={'seam-toggle-handle ' + (dockCollapsed ? 'collapsed-mode' : '')}
+            title={
+              dockCollapsed
+                ? 'Show Speaker & Running Commentary (Cmd/Ctrl + \\)'
+                : 'Hide Speaker for Full-Width Read / Review (Cmd/Ctrl + \\)'
+            }
+            onClick={() => setDockCollapsed((d) => !d)}
+          >
+            {dockCollapsed ? '› Show Speaker' : '‹ Hide Speaker'}
+          </button>
+        </div>
+
+        <div className="workspace-pane-wrap">
+          <PursuitCoordinationWorkspace
+            branch={activeBranch}
+            branches={workspace.branches}
+            checkpoints={workspace.checkpoints}
+            midPursuitPresets={activeScenarioDef.midPursuitPresets}
+            dealViewMode={dealViewMode}
+            liveLlmMode={liveLlmMode}
+            onToggleLiveLlmMode={setLiveLlmMode}
+            agentSpeaking={Boolean(liveSnap?.agentSpeaking)}
+            onSwitchBranch={(branchId) => {
             persistWorkspace({ ...workspaceRef.current, activeBranchId: branchId }, false);
           }}
           onRestoreCheckpoint={(chk: PursuitCheckpointSnapshot) => {
@@ -1005,8 +1020,9 @@ export default function App() {
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1500);
           }}
-          onVoiceNarrate={handleVoiceNarrate}
-        />
+            onVoiceNarrate={handleVoiceNarrate}
+          />
+        </div>
       </main>
 
       {/* ADVISOR & MULTILINGUAL ROOM MODAL */}

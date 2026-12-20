@@ -129,7 +129,7 @@ const LOCAL_STAGE_ROUTING_KEY = 'workspace_kosh_stage_routing_v3';
 const LOCAL_SELECTED_MODELS_KEY = 'workspace_kosh_selected_models_v2';
 const LOCAL_WALLET_STATE_KEY = 'workspace_kosh_wallet_state_v3';
 const LOCAL_TRANSLATION_OVERRIDE_KEY = 'workspace_kosh_translation_override_v1';
-const LOCAL_VOICE_DRIVER_KEY = 'workspace_kosh_voice_driver_v1';
+const LOCAL_VOICE_DRIVER_KEY = 'workspace_kosh_voice_driver_v2';
 const PBKDF2_ITERATIONS = 250000;
 
 const FALLBACK_MODELS: RegistryModelItem[] = [
@@ -241,54 +241,6 @@ const FALLBACK_MODELS: RegistryModelItem[] = [
     enabled: true,
     pricing: { inputPer1MUsd: 0.35, outputPer1MUsd: 1.1, audioPerMinUsd: 0.009 },
   },
-  {
-    id: 'kosh-voice-modular-cascade',
-    label: 'Kosh Voice Agent API · Composable Cascade (Flux/Saaras CSR → Slot-3 LLM → Aura-2/Bulbul TTS)',
-    providerId: 'deepgram',
-    providerName: 'Kosh Voice API',
-    protocol: 'kosh-voice-cascade',
-    baseUrl: 'https://api.deepgram.com/v1',
-    tier: 'medium',
-    capabilities: ['audio', 'tts', 'stt', 'chat'],
-    enabled: true,
-    pricing: { inputPer1MUsd: 0.5, outputPer1MUsd: 2.0, audioPerMinUsd: 0.022 },
-  },
-  {
-    id: 'deepgram-voice-agent-api',
-    label: 'Deepgram Managed Voice Agent API (/v1/agent/converse · Flux + LLM + Aura-2)',
-    providerId: 'deepgram',
-    providerName: 'Deepgram',
-    protocol: 'deepgram',
-    baseUrl: 'https://api.deepgram.com/v1',
-    tier: 'high',
-    capabilities: ['audio', 'tts', 'stt', 'chat'],
-    enabled: true,
-    pricing: { inputPer1MUsd: 0.8, outputPer1MUsd: 3.0, audioPerMinUsd: 0.045 },
-  },
-  {
-    id: 'deepgram-flux-csr',
-    label: 'Deepgram Flux Conversational Turn-Detection STT (/v2/listen)',
-    providerId: 'deepgram',
-    providerName: 'Deepgram',
-    protocol: 'deepgram',
-    baseUrl: 'https://api.deepgram.com/v2',
-    tier: 'low',
-    capabilities: ['audio', 'stt'],
-    enabled: true,
-    pricing: { inputPer1MUsd: 0.2, outputPer1MUsd: 0.4, audioPerMinUsd: 0.0077 },
-  },
-  {
-    id: 'deepgram-aura-2-tts',
-    label: 'Deepgram Aura-2 Enterprise Streaming TTS (/v1/speak)',
-    providerId: 'deepgram',
-    providerName: 'Deepgram',
-    protocol: 'deepgram',
-    baseUrl: 'https://api.deepgram.com/v1',
-    tier: 'low',
-    capabilities: ['audio', 'tts'],
-    enabled: true,
-    pricing: { inputPer1MUsd: 0.3, outputPer1MUsd: 0.6, audioPerMinUsd: 0.015 },
-  },
 ];
 
 function canonicalizeProviderId(rawId: string): string {
@@ -299,7 +251,6 @@ function canonicalizeProviderId(rawId: string): string {
   if (low.indexOf('openrouter') >= 0) return 'openrouter';
   if (low.indexOf('anthropic') >= 0 || low.indexOf('claude') >= 0) return 'anthropic';
   if (low.indexOf('sarvam') >= 0) return 'sarvam';
-  if (low.indexOf('deepgram') >= 0) return 'deepgram';
   if (low.indexOf('openai') >= 0) return 'openai';
   if (low.indexOf('groq') >= 0) return 'groq';
   if (low.indexOf('deepseek') >= 0) return 'deepseek';
@@ -329,18 +280,6 @@ function inferModelPricing(model: Partial<RegistryModelItem>): ModelPricingRate 
   }
   if (id.includes('sarvam') || id.includes('bulbul') || id.includes('saaras')) {
     return { inputPer1MUsd: 0.35, outputPer1MUsd: 1.1, audioPerMinUsd: 0.009 };
-  }
-  if (id.includes('deepgram-voice-agent')) {
-    return { inputPer1MUsd: 0.8, outputPer1MUsd: 3.0, audioPerMinUsd: 0.045 };
-  }
-  if (id.includes('flux')) {
-    return { inputPer1MUsd: 0.2, outputPer1MUsd: 0.4, audioPerMinUsd: 0.0077 };
-  }
-  if (id.includes('aura')) {
-    return { inputPer1MUsd: 0.3, outputPer1MUsd: 0.6, audioPerMinUsd: 0.015 };
-  }
-  if (id.includes('modular-cascade')) {
-    return { inputPer1MUsd: 0.5, outputPer1MUsd: 2.0, audioPerMinUsd: 0.022 };
   }
   if (id.includes('opus')) {
     return { inputPer1MUsd: 15.0, outputPer1MUsd: 75.0, visionPerImageUsd: 0.01 };
@@ -455,11 +394,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
         this.liveTranslationOverride = savedTrans;
       }
       const savedDriver = window.localStorage.getItem(LOCAL_VOICE_DRIVER_KEY);
-      if (
-        savedDriver === 'kosh_native_duplex' ||
-        savedDriver === 'kosh_modular_cascade' ||
-        savedDriver === 'deepgram_voice_agent'
-      ) {
+      if (savedDriver === 'kosh_native_duplex' || savedDriver === 'kosh_modular_cascade') {
         this.activeVoiceDriver = savedDriver;
       }
     } catch {
@@ -610,18 +545,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
 
   public setVoiceRuntimeDriver(driver: VoiceRuntimeDriverId): void {
     this.activeVoiceDriver = driver;
-    if (driver === 'deepgram_voice_agent') {
-      this.processMap.live_voice = 'deepgram-voice-agent-api';
-      this.selectedModelIds.add('deepgram-voice-agent-api');
-    } else if (driver === 'kosh_modular_cascade') {
-      this.processMap.live_voice = 'kosh-voice-modular-cascade';
-      this.selectedModelIds.add('kosh-voice-modular-cascade');
-    } else if (
-      this.processMap.live_voice === 'deepgram-voice-agent-api' ||
-      this.processMap.live_voice === 'kosh-voice-modular-cascade'
-    ) {
-      this.processMap.live_voice = 'gemini-live-1';
-    }
     this.persistRoutingPreferences();
   }
 
@@ -914,7 +837,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
     if (low === 'openrouter') return 'https://openrouter.ai/api/v1';
     if (low === 'anthropic') return 'https://api.anthropic.com/v1';
     if (low === 'sarvam') return 'https://api.sarvam.ai';
-    if (low === 'deepgram') return 'https://api.deepgram.com/v1';
     if (low === 'groq') return 'https://api.groq.com/openai/v1';
     return 'https://api.openai.com/v1';
   }
@@ -924,7 +846,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
     if (low === 'google') return 'google-gemini';
     if (low === 'anthropic') return 'anthropic';
     if (low === 'sarvam') return 'sarvam';
-    if (low === 'deepgram') return 'deepgram';
     return 'openai-compatible';
   }
 
@@ -982,23 +903,9 @@ export class KoshVaultBridge implements VaultBridgeLike {
 
   public isModelRunnable(model: RegistryModelItem): boolean {
     if (!this.unlocked || this.keys.size === 0) return false;
-    if (model.protocol === 'kosh-voice-cascade') {
-      return (
-        Boolean(this.getProviderKey('deepgram')) ||
-        Boolean(this.getProviderKey('sarvam')) ||
-        Boolean(this.getProviderKey('google')) ||
-        Boolean(this.getProviderKey('openrouter'))
-      );
-    }
     const direct = this.getProviderKey(model.providerId);
     if (direct) return true;
-    if (
-      this.getProviderKey('openrouter') &&
-      model.protocol !== 'sarvam' &&
-      model.protocol !== 'deepgram'
-    ) {
-      return true;
-    }
+    if (this.getProviderKey('openrouter') && model.protocol !== 'sarvam') return true;
     return false;
   }
 
@@ -1356,15 +1263,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
 
   public setProcessModel(slot: ProcessSlotId, modelId: string): void {
     this.processMap[slot] = modelId;
-    if (slot === 'live_voice') {
-      if (modelId === 'deepgram-voice-agent-api') {
-        this.activeVoiceDriver = 'deepgram_voice_agent';
-      } else if (modelId === 'kosh-voice-modular-cascade') {
-        this.activeVoiceDriver = 'kosh_modular_cascade';
-      } else {
-        this.activeVoiceDriver = 'kosh_native_duplex';
-      }
-    }
     if (slot === 'speech_stt_tts') {
       this.processMap.tts_briefing = modelId;
     } else if (slot === 'tts_briefing') {
@@ -1712,7 +1610,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
     activeVaultName: string;
     configuredProviders: string[];
     hasGoogleKey: boolean;
-    hasDeepgramKey: boolean;
     hasSarvamKey: boolean;
     activeVoiceDriver: VoiceRuntimeDriverId;
     hasLocalEncryptedVault: boolean;
@@ -1738,7 +1635,6 @@ export class KoshVaultBridge implements VaultBridgeLike {
       activeVaultName: this.activeVaultName,
       configuredProviders: providers,
       hasGoogleKey: this.keys.has('google'),
-      hasDeepgramKey: this.keys.has('deepgram'),
       hasSarvamKey: this.keys.has('sarvam'),
       activeVoiceDriver: this.activeVoiceDriver,
       hasLocalEncryptedVault: this.hasLocalEncryptedVault(),

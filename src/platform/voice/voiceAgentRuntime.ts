@@ -43,14 +43,6 @@ export interface VoiceAgentMidSessionSettings {
   transcriptNormalizer?: TranscriptNormalizerFn;
 }
 
-/**
- * Reusable Kosh / Yantra Voice Agents API Runtime:
- * Gives Anchor and any future B2B/B2C user application one uniform, event-driven Voice Agent SDK
- * while allowing Kosh to switch seamlessly between:
- *  1) Our Native Duplex Driver (`kosh_native_duplex`)
- *  2) Our Composable Cascade Driver (`kosh_modular_cascade`: CSR/STT -> Any Kosh LLM -> Streaming TTS)
- *  3) Deepgram's Managed Voice Agent API (`deepgram_voice_agent`: /v1/agent/converse)
- */
 export class VoiceAgentRuntime {
   private readonly adapter: LiveVoiceAdapter;
 
@@ -135,8 +127,8 @@ export class VoiceAgentRuntime {
     return this.adapter.sendLiveTextTurn(text);
   }
 
-  public narrateText(text: string): void {
-    this.adapter.speakWithBrowserTts(text);
+  public async narrateThroughApi(text: string): Promise<void> {
+    await this.adapter.narrateTextViaApi(text);
   }
 
   public endSession(preserveTranscript = false): void {

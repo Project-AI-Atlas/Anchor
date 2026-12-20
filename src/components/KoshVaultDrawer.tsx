@@ -106,7 +106,6 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
   const [openRouterKey, setOpenRouterKey] = useState<string>(() => vault.getProviderKey('openrouter'));
   const [anthropicKey, setAnthropicKey] = useState<string>(() => vault.getProviderKey('anthropic'));
   const [sarvamKey, setSarvamKey] = useState<string>(() => vault.getProviderKey('sarvam'));
-  const [deepgramKey, setDeepgramKey] = useState<string>(() => vault.getProviderKey('deepgram'));
   const [driveVaults, setDriveVaults] = useState<DiscoveredDriveVault[]>(() =>
     vault.getCachedDriveVaults()
   );
@@ -171,7 +170,6 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
     setOpenRouterKey(vault.getProviderKey('openrouter'));
     setAnthropicKey(vault.getProviderKey('anthropic'));
     setSarvamKey(vault.getProviderKey('sarvam'));
-    setDeepgramKey(vault.getProviderKey('deepgram'));
     setTick((t) => t + 1);
     onVaultUpdatedRef.current();
   }
@@ -279,7 +277,6 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
         openrouter: openRouterKey,
         anthropic: anthropicKey,
         sarvam: sarvamKey,
-        deepgram: deepgramKey,
       },
     });
     if (!vaultPassphrase.trim()) {
@@ -580,20 +577,6 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
                 }}
               />
 
-              <SecretPasskeyInput
-                secretId={`${appSlug}-provider-deepgram`}
-                label="Deepgram API Key (Flux Turn-Detection CSR, Aura-2 TTS & Deepgram Voice Agent API)"
-                placeholder="dg_..."
-                accountHint={userEmail}
-                value={deepgramKey}
-                onChange={(v) => {
-                  setDeepgramKey(v);
-                  vault.setProviderKey('deepgram', v);
-                  setTick((t) => t + 1);
-                  onVaultUpdatedRef.current();
-                }}
-              />
-
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
                 <button
                   type="button"
@@ -730,9 +713,9 @@ export const KoshVaultDrawer: React.FC<KoshVaultDrawerProps> = ({
             }}
           >
             <div>
-              <strong>Voice Agents API Runtime Coexistence (Kosh Unified Contract)</strong>
+              <strong>Kosh Voice Agents API Runtime Mode</strong>
               <div className="mono-tag" style={{ fontSize: 10, opacity: 0.82, marginTop: 2 }}>
-                User apps call one Kosh Voice Agent API; switch freely between our own runtime and Deepgram&apos;s managed API
+                100% Native Kosh SDK; future external speech/LLM providers map automatically via yantra-kosh/catalog.json &amp; process slots
               </div>
             </div>
             <div style={{ display: 'grid', gap: 6 }}>

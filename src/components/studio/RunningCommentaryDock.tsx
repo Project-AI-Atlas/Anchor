@@ -17,16 +17,13 @@ export interface RunningCommentaryDockProps {
   persona: AgentPersonaConfig;
   activeGeo: GeoLocaleProfile;
   advisorCfg: DealAdvisorProfileConfig;
-  effectiveBcp47: string;
   onOpenAdvisorModal: () => void;
-  onHideSpeakerForReviewMode: () => void;
   activeVoiceDriver: VoiceRuntimeDriverId;
   onOpenVoiceDriverRouter: () => void;
   roomAcousticsMode: RoomAcousticsMode;
   onChangeRoomAcousticsMode: (mode: RoomAcousticsMode) => void;
   onManualInterrupt: () => void;
   vaultHasGoogleKey: boolean;
-  vaultHasDeepgramKey: boolean;
   hasSavedVaultEnvelope: boolean;
   vaultKeyPromptVisible: boolean;
   onDismissVaultPromptAndOpenVault: () => void;
@@ -50,27 +47,24 @@ const KIND_BADGE: Record<
   CommentaryEntry['kind'],
   { label: string; color: string; bg: string }
 > = {
-  user_turn: { label: 'USER INPUT', color: '#FAF8F3', bg: '#1C1E21' },
-  agent_consultative: { label: 'CONSULTATIVE DIALOGUE', color: '#1E3A8A', bg: '#DBEAFE' },
-  agent_handoff: { label: 'AGENT -> AGENT HANDOFF', color: '#065F46', bg: '#D1FAE5' },
-  principal_impact: { label: 'PRINCIPAL IMPACT & REWORK', color: '#991B1B', bg: '#FEE2E2' },
-  cos_milestone: { label: 'CHIEF OF STAFF (CoS)', color: '#6B21A8', bg: '#F3E8FF' },
+  user_turn: { label: 'USER', color: '#FAF8F3', bg: '#1C1E21' },
+  agent_consultative: { label: 'ADVISOR', color: '#5C4033', bg: '#EFECE4' },
+  agent_handoff: { label: 'HANDOFF', color: '#065F46', bg: '#D1FAE5' },
+  principal_impact: { label: 'IMPACT', color: '#991B1B', bg: '#FEE2E2' },
+  cos_milestone: { label: 'CoS', color: '#6B21A8', bg: '#F3E8FF' },
 };
 
 export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
   persona,
   activeGeo,
   advisorCfg,
-  effectiveBcp47,
   onOpenAdvisorModal,
-  onHideSpeakerForReviewMode,
   activeVoiceDriver,
   onOpenVoiceDriverRouter,
   roomAcousticsMode,
   onChangeRoomAcousticsMode,
   onManualInterrupt,
   vaultHasGoogleKey,
-  vaultHasDeepgramKey,
   hasSavedVaultEnvelope,
   vaultKeyPromptVisible,
   onDismissVaultPromptAndOpenVault,
@@ -118,46 +112,34 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
 
   const needsVaultWarning =
     vaultKeyPromptVisible &&
-    ((activeVoiceDriver === 'deepgram_voice_agent' && !vaultHasDeepgramKey) ||
-      (activeVoiceDriver === 'kosh_native_duplex' && !vaultHasGoogleKey));
-
-  const vaqi = liveSnap?.vaqi;
+    activeVoiceDriver === 'kosh_native_duplex' &&
+    !vaultHasGoogleKey;
 
   return (
     <aside className="voice-dock">
-      {/* 1. Advisor Header + 1-Tap Hide Speaker (Read / Review Mode) */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexShrink: 0 }}>
         <div style={{ minWidth: 0 }}>
           <h3 className="editorial-title" style={{ fontSize: 19 }}>
-            {persona.name} &amp; Team
+            {persona.name}
           </h3>
-          <div className="mono-tag" style={{ fontSize: 9.8, opacity: 0.8 }}>
-            {activeGeo.shortTag} &middot; {driverMeta.shortLabel}
+          <div className="mono-tag" style={{ fontSize: 9.8, opacity: 0.78 }}>
+            {activeGeo.shortTag} &middot;{' '}
+            {advisorCfg.voiceEngine === 'sarvam_bulbul'
+              ? `Sarvam (${advisorCfg.sarvamSpeaker})`
+              : persona.voiceId}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 7px', fontSize: 10.5 }}
-            title="Configure Regional Persona & Multilingual Room"
-            onClick={onOpenAdvisorModal}
-          >
-            ⚙ Locale
-          </button>
-          <button
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 8px', fontSize: 10.5 }}
-            title="Hide Speaker Dock for Full-Width Read / Review Mode"
-            onClick={onHideSpeakerForReviewMode}
-          >
-            ◀ Review
-          </button>
-        </div>
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '4px 8px', fontSize: 10.8 }}
+          title="Configure Regional Persona & Multilingual Room"
+          onClick={onOpenAdvisorModal}
+        >
+          Persona &amp; Locale ⚙
+        </button>
       </div>
 
-      {/* Inline Vault Unlock Prompt */}
       {needsVaultWarning && (
         <div
           className="card-calm"
@@ -172,8 +154,8 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
           <div style={{ fontSize: 11.8, lineHeight: 1.42 }}>
             <strong>Key Vault is locked in RAM.</strong>{' '}
             {hasSavedVaultEnvelope
-              ? 'Your encrypted .yantra-vault is cached locally — unlock for native streaming audio.'
-              : `Unlock Key Vault to run ${driverMeta.shortLabel}.`}
+              ? 'Unlock your cached .yantra-vault for native API voice.'
+              : 'Unlock Key Vault to connect native Kosh Voice Agents API.'}
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button
@@ -196,7 +178,6 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         </div>
       )}
 
-      {/* 2. Voice Agent API Control Card + Anti-False-Cutoff Room Acoustics Guard */}
       <div
         className={
           'voice-hero-card ' +
@@ -205,26 +186,35 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         style={{ flexShrink: 0 }}
       >
         {!liveSnap?.connected && !liveSnap?.connecting ? (
-          <div style={{ display: 'grid', gap: 6 }}>
-            <div style={{ display: 'flex', gap: 5 }}>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <button
+              type="button"
+              className="shell-btn accent"
+              style={{ flex: 1, padding: '7px 10px', fontSize: 12 }}
+              onClick={() => onConnectVoice(true)}
+            >
+              🎙 Speak with {persona.name}
+            </button>
+            {liveSnap?.agentSpeaking ? (
               <button
                 type="button"
-                className="shell-btn accent"
-                style={{ flex: 1, padding: '7px 10px', fontSize: 12 }}
-                onClick={() => onConnectVoice(true)}
+                className="shell-btn primary"
+                style={{ padding: '7px 9px', fontSize: 11 }}
+                onClick={onManualInterrupt}
               >
-                🎙 Speak with {persona.name}
+                ⏹ Stop Audio
               </button>
+            ) : (
               <button
                 type="button"
                 className="shell-btn"
-                style={{ padding: '7px 8px', fontSize: 11 }}
+                style={{ padding: '7px 9px', fontSize: 11 }}
                 title="Connect voice session with microphone muted"
                 onClick={() => onConnectVoice(false)}
               >
                 Standby
               </button>
-            </div>
+            )}
           </div>
         ) : (
           <div style={{ display: 'grid', gap: 6 }}>
@@ -260,7 +250,7 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
                   type="button"
                   className="shell-btn accent"
                   style={{ padding: '6px 8px', fontSize: 11 }}
-                  title="Immediately interrupt agent speech and take the floor"
+                  title="Interrupt agent speech immediately"
                   onClick={onManualInterrupt}
                 >
                   ✋ Interrupt
@@ -282,7 +272,7 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.8, cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -291,8 +281,8 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
                 />
                 <span>Auto-mute</span>
               </label>
-              <span className="mono-tag" style={{ fontSize: 9.5, opacity: 0.85 }}>
-                Phase: {(liveSnap?.turnPhase || 'idle').replace(/_/g, ' ')}
+              <span className="mono-tag" style={{ fontSize: 9.5, opacity: 0.8 }}>
+                {liveSnap?.agentSpeaking ? '🔊 Speaking (Echo Guard ON)' : (liveSnap?.turnPhase || 'idle').replace(/_/g, ' ')}
               </span>
               <button
                 type="button"
@@ -306,7 +296,6 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
           </div>
         )}
 
-        {/* Anti-Midway-Cutoff Acoustic Barge-In Mode + Kosh Voice Driver Pill */}
         <div
           style={{
             display: 'flex',
@@ -324,23 +313,22 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
             title={ROOM_ACOUSTICS_PROFILES[roomAcousticsMode].hint}
             onChange={(e) => onChangeRoomAcousticsMode(e.target.value as RoomAcousticsMode)}
           >
-            <option value="speakerphone_guarded">🛡 Speaker Guard (No False Cutoffs)</option>
-            <option value="push_to_interrupt">✋ Tap-to-Interrupt (Zero Echo Cutoff)</option>
-            <option value="headset_fast_duplex">🎧 Headset / Earbuds (Fast Duplex)</option>
+            <option value="speakerphone_guarded">🛡 Speaker Guard (550ms Silence Tail)</option>
+            <option value="push_to_interrupt">✋ Lock Floor While Speaking (Zero Pauses)</option>
+            <option value="headset_fast_duplex">🎧 Headset / Earbuds (Fast Barge-In)</option>
           </select>
 
           <button
             type="button"
             className="shell-btn"
             style={{ padding: '3px 7px', fontSize: 10, height: 26 }}
-            title="Switch between Our Voice Agents API and Deepgram Voice Agent API in Kosh"
+            title="Configure Kosh Voice Agents API Runtime Mode"
             onClick={onOpenVoiceDriverRouter}
           >
-            API: {driverMeta.shortLabel} ⚙
+            {driverMeta.shortLabel} ⚙
           </button>
         </div>
 
-        {/* >1.1s Meta-Communication Progress Cue */}
         {liveSnap?.metaProgressCue && (
           <div
             className="mono-tag"
@@ -348,21 +336,12 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
               fontSize: 10,
               padding: '4px 7px',
               borderRadius: 6,
-              background: '#DBEAFE',
-              color: '#1E3A8A',
+              background: 'var(--anvaya-surface-muted)',
+              color: 'var(--anvaya-ink)',
               fontWeight: 700,
             }}
           >
             ⏳ {liveSnap.metaProgressCue}
-          </div>
-        )}
-
-        {/* Live VAQI Telemetry Bar */}
-        {vaqi && (vaqi.completedTurns > 0 || vaqi.suppressedFalseBargeIns > 0) && (
-          <div className="mono-tag" style={{ fontSize: 9.5, opacity: 0.82, display: 'flex', justifyContent: 'space-between' }}>
-            <span>VAQI: <strong>{vaqi.vaqiScore}</strong></span>
-            <span>L(p50): <strong>{vaqi.p50TurnLatencyMs ? `${vaqi.p50TurnLatencyMs}ms` : '—'}</strong></span>
-            <span>Noise Guarded: <strong>{vaqi.suppressedFalseBargeIns}</strong></span>
           </div>
         )}
 
@@ -373,10 +352,9 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         )}
       </div>
 
-      {/* 3. Running Commentary & Inter-Agent Handoff Filter Strip */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap', flexShrink: 0 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexShrink: 0 }}>
         <span className="mono-tag" style={{ fontWeight: 700, fontSize: 10 }}>
-          RUNNING COMMENTARY &amp; HANDOFFS
+          RUNNING COMMENTARY
         </span>
         <div style={{ display: 'flex', gap: 3 }}>
           {(
@@ -400,7 +378,6 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         </div>
       </div>
 
-      {/* 4. Chronological Unstructured Commentary & Voice Stream (Independent Viewport Scroll) */}
       <div className="commentary-feed-scroll">
         {filteredCommentary.map((entry) => {
           const badge = KIND_BADGE[entry.kind];
@@ -418,13 +395,12 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
                   alignItems: 'center',
                   gap: 6,
                   marginBottom: 3,
-                  flexWrap: 'wrap',
                 }}
               >
                 <span
                   className="mono-tag"
                   style={{
-                    fontSize: 9,
+                    fontSize: 8.8,
                     padding: '1px 6px',
                     borderRadius: 99,
                     fontWeight: 700,
@@ -434,8 +410,8 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
                 >
                   {badge.label}
                 </span>
-                <span className="mono-tag" style={{ fontSize: 9.2, opacity: 0.72 }}>
-                  {entry.pursuitVersionTag}
+                <span className="mono-tag" style={{ fontSize: 9, opacity: 0.68 }}>
+                  {entry.pursuitVersionTag.replace(/^Pursuit-/i, '')}
                 </span>
               </div>
 
@@ -445,25 +421,6 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
               </div>
 
               <div style={{ fontSize: 12, lineHeight: 1.45 }}>{entry.message}</div>
-
-              {entry.relatedReqIds && entry.relatedReqIds.length > 0 && (
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
-                  {entry.relatedReqIds.map((rid) => (
-                    <span
-                      key={rid}
-                      className="mono-tag"
-                      style={{
-                        fontSize: 9.2,
-                        padding: '1px 5px',
-                        borderRadius: 4,
-                        background: 'rgba(0,0,0,0.07)',
-                      }}
-                    >
-                      {rid}
-                    </span>
-                  ))}
-                </div>
-              )}
 
               {entry.quickReplies && entry.quickReplies.length > 0 && (
                 <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
@@ -510,7 +467,7 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
                     gap: 6,
                   }}
                 >
-                  <span>🌐 {t.detectedLanguage} (English Normalized)</span>
+                  <span>🌐 {t.detectedLanguage}</span>
                   {t.rawOriginalText && (
                     <button
                       type="button"
@@ -554,13 +511,12 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         })}
       </div>
 
-      {/* 5. Pinned Bottom Commentary Input */}
       <div style={{ display: 'grid', gap: 5, flexShrink: 0 }}>
         <textarea
           rows={2}
           className="shell-input"
           style={{ resize: 'none', fontSize: 12, lineHeight: 1.38, padding: '6px 9px' }}
-          placeholder="Speak or type unstructured ideation, clarifications, or mid-pursuit changes..."
+          placeholder="Type unstructured requirement, clarification, or mid-pursuit change..."
           value={draft}
           disabled={busyTurn}
           onChange={(e) => setDraft(e.target.value)}
@@ -578,7 +534,7 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
           disabled={busyTurn || !draft.trim()}
           onClick={handleSend}
         >
-          {busyTurn ? 'Synthesizing...' : 'Post to Running Commentary →'}
+          {busyTurn ? 'Synthesizing...' : 'Post to Commentary →'}
         </button>
       </div>
     </aside>

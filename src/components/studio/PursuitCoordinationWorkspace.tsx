@@ -18,7 +18,15 @@ import type {
 } from '../../workflow/pursuitTypes';
 import { ViewportPopover } from '../shell/ViewportPopover';
 
-export type WorkspacePrimaryTab = 'macro_grid' | 'deep_dive' | 'design_doc';
+export type StageViewId =
+  | 'stage_1_reqs'
+  | 'stage_2_wave_a'
+  | 'stage_3_wave_b1'
+  | 'stage_4_wave_b2'
+  | 'stage_5_wave_c'
+  | 'stage_6_wave_d'
+  | 'stage_7_dossier';
+
 export type DeepDiveSubTab = 'memory' | 'architecture' | 'contract_calc' | 'tradeoffs_rework' | 'bom';
 
 export interface PursuitCoordinationWorkspaceProps {
@@ -29,8 +37,7 @@ export interface PursuitCoordinationWorkspaceProps {
   dealViewMode: DealViewMode;
   liveLlmMode: boolean;
   onToggleLiveLlmMode: (live: boolean) => void;
-  dockCollapsed: boolean;
-  onToggleDock: () => void;
+  agentSpeaking: boolean;
   onSwitchBranch: (branchId: string) => void;
   onRestoreCheckpoint: (chk: PursuitCheckpointSnapshot) => void;
   onFreezeRequirements: (allowProvisional: boolean) => void;
@@ -53,53 +60,91 @@ const STATUS_STYLE: Record<
   AgentTrackStatus,
   { label: string; bg: string; border: string; ink: string }
 > = {
-  listening: { label: '⚪ LISTENING', bg: '#F1F5F9', border: '#CBD5E1', ink: '#334155' },
-  clarify: { label: '🟡 CLARIFY', bg: '#FEF3C7', border: '#F59E0B', ink: '#92400E' },
-  assumed: { label: '🟠 ASSUMED (READY)', bg: '#FFEDD5', border: '#F97316', ink: '#9A3412' },
-  waiting_prereq: { label: '⏳ WAITING PREREQ', bg: '#F8FAFC', border: '#94A3B8', ink: '#475569' },
-  running: { label: '🔵 READY / RUNNING', bg: '#DBEAFE', border: '#3B82F6', ink: '#1E40AF' },
-  published: { label: '🟢 PUBLISHED', bg: '#DCFCE7', border: '#22C55E', ink: '#166534' },
-  out_of_sync: { label: '🟣 OUT OF SYNC', bg: '#F3E8FF', border: '#A855F7', ink: '#6B21A8' },
-  rework_requested: { label: '🔴 REWORK ORDERED', bg: '#FEE2E2', border: '#EF4444', ink: '#991B1B' },
-  conflict: { label: '🔴 CONFLICT', bg: '#FEE2E2', border: '#DC2626', ink: '#991B1B' },
-  finalized: { label: '✅ FINALIZED', bg: '#D1FAE5', border: '#059669', ink: '#065F46' },
+  listening: { label: 'Listening', bg: '#F1F5F9', border: '#CBD5E1', ink: '#334155' },
+  clarify: { label: 'Clarify', bg: '#FEF3C7', border: '#F59E0B', ink: '#92400E' },
+  assumed: { label: 'Ready (Assumed)', bg: '#FFEDD5', border: '#F97316', ink: '#9A3412' },
+  waiting_prereq: { label: 'Waiting Prereq', bg: '#F8FAFC', border: '#CBD5E1', ink: '#475569' },
+  running: { label: 'Ready to Run', bg: '#DBEAFE', border: '#3B82F6', ink: '#1E40AF' },
+  published: { label: 'Published', bg: '#DCFCE7', border: '#22C55E', ink: '#166534' },
+  out_of_sync: { label: 'Out of Sync', bg: '#F3E8FF', border: '#A855F7', ink: '#6B21A8' },
+  rework_requested: { label: 'Rework Ordered', bg: '#FEE2E2', border: '#EF4444', ink: '#991B1B' },
+  conflict: { label: 'Conflict', bg: '#FEE2E2', border: '#DC2626', ink: '#991B1B' },
+  finalized: { label: 'Finalized', bg: '#D1FAE5', border: '#059669', ink: '#065F46' },
 };
 
 const REQ_PROV_BADGE: Record<
   RequirementProvenance,
   { label: string; color: string; bg: string }
 > = {
-  confirmed_user: { label: '✓ CONFIRMED', color: '#166534', bg: '#DCFCE7' },
-  open_clarification: { label: '? CLARIFY', color: '#92400E', bg: '#FEF3C7' },
-  provisional_assumed: { label: '🟠 ASSUMED', color: '#9A3412', bg: '#FFEDD5' },
-  deviation_flagged: { label: '⚠ DEVIATION', color: '#991B1B', bg: '#FEE2E2' },
+  confirmed_user: { label: 'Confirmed', color: '#166534', bg: '#DCFCE7' },
+  open_clarification: { label: 'Clarify', color: '#92400E', bg: '#FEF3C7' },
+  provisional_assumed: { label: 'Assumed', color: '#9A3412', bg: '#FFEDD5' },
+  deviation_flagged: { label: 'Deviation', color: '#991B1B', bg: '#FEE2E2' },
 };
 
-const WAVE_ORDER: Array<{ id: AgentWaveId; title: string; subtitle: string }> = [
+interface StageCatalogEntry {
+  id: StageViewId;
+  stepNum: number;
+  shortLabel: string;
+  fullTitle: string;
+  subtitle: string;
+  waveId?: AgentWaveId;
+}
+
+const STAGE_CATALOG: StageCatalogEntry[] = [
   {
-    id: 'wave_a',
-    title: 'Wave A — Immediate Intake & Strategy Physics (0 Hardware Prereqs)',
-    subtitle: 'Starts immediately once requirements freeze',
+    id: 'stage_1_reqs',
+    stepNum: 1,
+    shortLabel: 'Brief & Reqs',
+    fullTitle: 'Stage 1 — Vision Brief & Itemized Requirements',
+    subtitle: 'Capture unstructured discussion into itemized REQ-* items, then freeze to inject WBS memory packets.',
   },
   {
-    id: 'wave_b1',
-    title: 'Wave B1 — Core Compute & Tiered Storage Foundation',
-    subtitle: 'Waits on Wave A -> publishes rack/node & storage port envelope',
+    id: 'stage_2_wave_a',
+    stepNum: 2,
+    shortLabel: 'Wave A · Strategy',
+    fullTitle: 'Stage 2 — Wave A: Domain Research, Workload Physics & Sovereignty',
+    subtitle: 'Zero hardware prerequisites — runs immediately once requirements freeze.',
+    waveId: 'wave_a',
   },
   {
-    id: 'wave_b2',
-    title: 'Wave B2 — Network Fabric / Edge Interconnect & Backhaul',
-    subtitle: 'Waits on Wave B1 (Compute NICs + Storage ports) -> publishes topology & heat',
+    id: 'stage_3_wave_b1',
+    stepNum: 3,
+    shortLabel: 'Wave B1 · Compute',
+    fullTitle: 'Stage 3 — Wave B1: Core Compute & Tiered Storage Foundation',
+    subtitle: 'Consumes Wave A workload & sovereignty constraints -> emits rack/node & storage RDMA port envelope.',
+    waveId: 'wave_b1',
   },
   {
-    id: 'wave_c',
-    title: 'Wave C — Parallel Facility/MDC, Control Plane/MMR, FAT/SAT & Ops Fan-Out',
-    subtitle: '4 specialist tracks execute in parallel once Compute + Network baseline publishes',
+    id: 'stage_4_wave_b2',
+    stepNum: 4,
+    shortLabel: 'Wave B2 · Network',
+    fullTitle: 'Stage 4 — Wave B2: Interconnect Fabric, Edge I/O & Backhaul',
+    subtitle: 'Consumes Wave B1 compute NICs + storage ports -> emits fabric topology, cabling & switch heat.',
+    waveId: 'wave_b2',
   },
   {
-    id: 'wave_d',
-    title: 'Wave D — Consolidated Commercials, Cash-Flow (MCR) & Risk',
-    subtitle: 'Waits on complete BOM & rollout inputs from Waves B1, B2, and C',
+    id: 'stage_5_wave_c',
+    stepNum: 5,
+    shortLabel: 'Wave C · MDC & Ops',
+    fullTitle: 'Stage 5 — Wave C: Parallel MDC/Thermal, Control Plane/MMR, FAT/SAT & Rollout',
+    subtitle: '4 parallel specialist tracks engineered against the locked Compute + Network physical baseline.',
+    waveId: 'wave_c',
+  },
+  {
+    id: 'stage_6_wave_d',
+    stepNum: 6,
+    shortLabel: 'Wave D · Finance',
+    fullTitle: 'Stage 6 — Wave D: Consolidated Commercials, Cash-Flow (MCR) & Risk',
+    subtitle: 'Consolidates hardware, MEP, and sustainment BOMs across Waves B1, B2, and C.',
+    waveId: 'wave_d',
+  },
+  {
+    id: 'stage_7_dossier',
+    stepNum: 7,
+    shortLabel: 'Sync & Dossier',
+    fullTitle: 'Stage 7 — Principal Architect Coherence Sync, Version Diff & CoS Dossier',
+    subtitle: 'Audit cross-track coherence, compare pursuit checkpoints, and export the view-governed proposal.',
   },
 ];
 
@@ -111,8 +156,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   dealViewMode,
   liveLlmMode,
   onToggleLiveLlmMode,
-  dockCollapsed,
-  onToggleDock,
+  agentSpeaking,
   onSwitchBranch,
   onRestoreCheckpoint,
   onFreezeRequirements,
@@ -130,19 +174,13 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onDownloadPursuitJson,
   onVoiceNarrate,
 }) => {
-  const [primaryTab, setPrimaryTab] = useState<WorkspacePrimaryTab>('macro_grid');
-  const [selectedAgentId, setSelectedAgentId] = useState<SpecialistAgentId>('role_6a_compute');
+  const [activeStageId, setActiveStageId] = useState<StageViewId>('stage_1_reqs');
+  const [inspectingAgentId, setInspectingAgentId] = useState<SpecialistAgentId | null>(null);
   const [deepDiveTab, setDeepDiveTab] = useState<DeepDiveSubTab>('memory');
 
-  // Auto-collapse requirements once frozen so Wave A..D Agent Matrix stays right above the fold!
-  const isDiscoveryOrClarify =
-    branch.stageStatus === 'discovery' || branch.stageStatus === 'clarifying';
-  const [reqsExpanded, setReqsExpanded] = useState<boolean>(isDiscoveryOrClarify);
   useEffect(() => {
-    setReqsExpanded(
-      branch.stageStatus === 'discovery' || branch.stageStatus === 'clarifying'
-    );
-  }, [branch.stageStatus, branch.branchId]);
+    setInspectingAgentId(null);
+  }, [branch.branchId]);
 
   const [changeMenuOpen, setChangeMenuOpen] = useState<boolean>(false);
   const changeBtnRef = useRef<HTMLButtonElement>(null);
@@ -162,34 +200,28 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [diffLeftIdx, setDiffLeftIdx] = useState<number>(Math.max(0, checkpoints.length - 1));
   const [diffRightIdx, setDiffRightIdx] = useState<number>(0);
 
-  const selectedSpec = useMemo(() => getAgentSpec(selectedAgentId), [selectedAgentId]);
-  const selectedRuntime = branch.agents[selectedAgentId];
+  const isDiscoveryOrClarify =
+    branch.stageStatus === 'discovery' || branch.stageStatus === 'clarifying';
 
   const isAgentPublished = (id: SpecialistAgentId): boolean => {
     const st = branch.agents[id].status;
     return (st === 'published' || st === 'finalized') && branch.agents[id].output !== null;
   };
 
-  const waveADone = ['role_12_research', 'role_4_workload', 'role_3_sovereignty'].every((id) =>
-    isAgentPublished(id as SpecialistAgentId)
-  );
-  const waveBDone = ['role_6a_compute', 'role_5_runtime_storage', 'role_6b_network'].every((id) =>
-    isAgentPublished(id as SpecialistAgentId)
-  );
-  const waveCDDone = [
-    'role_7_mdc',
-    'role_8_cloud_fleet',
-    'role_9_benchmark',
-    'role_2_ops',
-    'role_10_finance',
-  ].every((id) => isAgentPublished(id as SpecialistAgentId));
+  const getWaveProgress = (waveId: AgentWaveId) => {
+    const specs = AGENT_DAG_SPECS.filter((s) => s.wave === waveId);
+    const done = specs.filter((s) => isAgentPublished(s.agentId)).length;
+    const stale = specs.filter((s) => {
+      const st = branch.agents[s.agentId].status;
+      return st === 'out_of_sync' || st === 'rework_requested' || st === 'conflict';
+    }).length;
+    const prereqsMet = specs.every((sp) =>
+      sp.dependsOn.every((dep) => isAgentPublished(dep))
+    );
+    return { specs, total: specs.length, done, stale, allDone: done === specs.length, prereqsMet };
+  };
 
-  const publishedCount = useMemo(
-    () => AGENT_DAG_SPECS.filter((s) => isAgentPublished(s.agentId)).length,
-    [branch.agents]
-  );
-
-  const staleOrConflictCount = useMemo(
+  const staleOrConflictTotal = useMemo(
     () =>
       AGENT_DAG_SPECS.filter((s) => {
         const st = branch.agents[s.agentId].status;
@@ -198,126 +230,51 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     [branch.agents]
   );
 
-  const confirmedReqCount = useMemo(
-    () => branch.requirements.filter((r) => r.provenance === 'confirmed_user').length,
-    [branch.requirements]
-  );
-  const openClarifyCount = useMemo(
-    () => branch.requirements.filter((r) => r.provenance === 'open_clarification').length,
-    [branch.requirements]
-  );
-
-  // Compute Pinned 7-Stage Lifecycle Progress Bar & Recommended Next Action!
-  const lifecycleTracker = useMemo(() => {
-    const reqsFrozen = !isDiscoveryOrClarify;
-    const isFinal = branch.stageStatus === 'proposal_finalized';
-    const principalReady =
-      waveADone &&
-      waveBDone &&
-      waveCDDone &&
-      staleOrConflictCount === 0;
-
-    const steps: Array<{
-      num: number;
-      label: string;
-      detail: string;
-      state: 'done' | 'active' | 'todo' | 'warn';
-    }> = [
-      {
-        num: 1,
-        label: 'Intake & Clarify',
-        detail: `${branch.requirements.length} Reqs`,
-        state: reqsFrozen ? 'done' : 'active',
-      },
-      {
-        num: 2,
-        label: 'Reqs Frozen',
-        detail: branch.reqSetVersionTag.replace('REQ-Set-', ''),
-        state: reqsFrozen ? (publishedCount === 0 ? 'active' : 'done') : 'todo',
-      },
-      {
-        num: 3,
-        label: 'Wave A (Strategy)',
-        detail: waveADone ? '3/3 Done' : '3 Agents',
-        state: waveADone ? 'done' : reqsFrozen ? 'active' : 'todo',
-      },
-      {
-        num: 4,
-        label: 'Wave B (Compute+Net)',
-        detail: waveBDone ? '3/3 Done' : '3 Agents',
-        state: waveBDone ? 'done' : waveADone ? 'active' : 'todo',
-      },
-      {
-        num: 5,
-        label: 'Wave C/D (MDC+Fin)',
-        detail: waveCDDone ? '5/5 Done' : '5 Agents',
-        state: waveCDDone ? 'done' : waveBDone ? 'active' : 'todo',
-      },
-      {
-        num: 6,
-        label: 'Principal Sync',
-        detail: staleOrConflictCount > 0 ? `${staleOrConflictCount} Re-Sync` : principalReady ? 'Coherent' : 'Audit',
-        state:
-          staleOrConflictCount > 0
-            ? 'warn'
-            : isFinal
-              ? 'done'
-              : principalReady
-                ? 'active'
-                : 'todo',
-      },
-      {
-        num: 7,
-        label: 'Proposal Final',
-        detail: isFinal ? 'Signed Off' : 'CoS Export',
-        state: isFinal ? 'done' : 'todo',
-      },
-    ];
-
-    let ctaLabel = 'Freeze Reqs & Inject Memory →';
-    let ctaAction = () => onFreezeRequirements(true);
-    if (!isDiscoveryOrClarify) {
-      if (staleOrConflictCount > 0) {
-        ctaLabel = `⚡ Re-Sync ${staleOrConflictCount} Impacted Track(s)`;
-        ctaAction = onRunAllWaves;
-      } else if (!waveADone) {
-        ctaLabel = '▶ Run Wave A (3 Strategy Agents)';
-        ctaAction = onStepNextWave;
-      } else if (!waveBDone) {
-        ctaLabel = '▶ Run Wave B (Compute, Storage & Net)';
-        ctaAction = onStepNextWave;
-      } else if (!waveCDDone) {
-        ctaLabel = '▶ Run Wave C/D (MDC, Ops & Finance)';
-        ctaAction = onStepNextWave;
-      } else if (!isFinal) {
-        ctaLabel = '✓ CoS Finalize & Compile Proposal →';
-        ctaAction = () => {
-          onCompileCoSProposal();
-          setPrimaryTab('design_doc');
+  const stageTabMeta = useMemo(() => {
+    return STAGE_CATALOG.map((entry) => {
+      if (entry.id === 'stage_1_reqs') {
+        const openCount = branch.requirements.filter(
+          (r) => r.provenance === 'open_clarification'
+        ).length;
+        return {
+          ...entry,
+          countBadge: `${branch.requirements.length}`,
+          state: !isDiscoveryOrClarify ? ('done' as const) : openCount > 0 ? ('warn' as const) : ('todo' as const),
         };
-      } else {
-        ctaLabel = '⬇ Download Final Proposal (.md)';
-        ctaAction = onDownloadProposalMd;
       }
-    }
+      if (entry.waveId) {
+        const wp = getWaveProgress(entry.waveId);
+        return {
+          ...entry,
+          countBadge: `${wp.done}/${wp.total}`,
+          state:
+            wp.stale > 0
+              ? ('warn' as const)
+              : wp.allDone
+                ? ('done' as const)
+                : ('todo' as const),
+        };
+      }
+      const isFinal = branch.stageStatus === 'proposal_finalized';
+      return {
+        ...entry,
+        countBadge: isFinal ? 'Final' : 'CoS',
+        state: staleOrConflictTotal > 0 ? ('warn' as const) : isFinal ? ('done' as const) : ('todo' as const),
+      };
+    });
+  }, [branch, isDiscoveryOrClarify, staleOrConflictTotal]);
 
-    return { steps, ctaLabel, ctaAction };
-  }, [
-    branch.reqSetVersionTag,
-    branch.requirements.length,
-    branch.stageStatus,
-    isDiscoveryOrClarify,
-    onCompileCoSProposal,
-    onDownloadProposalMd,
-    onFreezeRequirements,
-    onRunAllWaves,
-    onStepNextWave,
-    publishedCount,
-    staleOrConflictCount,
-    waveADone,
-    waveBDone,
-    waveCDDone,
-  ]);
+  const activeStageIndex = STAGE_CATALOG.findIndex((s) => s.id === activeStageId);
+  const activeStageEntry = STAGE_CATALOG[activeStageIndex] ?? STAGE_CATALOG[0];
+  const prevStageEntry = activeStageIndex > 0 ? STAGE_CATALOG[activeStageIndex - 1] : null;
+  const nextStageEntry =
+    activeStageIndex < STAGE_CATALOG.length - 1 ? STAGE_CATALOG[activeStageIndex + 1] : null;
+
+  const inspectingSpec = useMemo(
+    () => (inspectingAgentId ? getAgentSpec(inspectingAgentId) : null),
+    [inspectingAgentId]
+  );
+  const inspectingRuntime = inspectingAgentId ? branch.agents[inspectingAgentId] : null;
 
   const activeDiff = useMemo(() => {
     if (checkpoints.length < 2) return null;
@@ -326,136 +283,202 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     return diffPursuitCheckpoints(left, right);
   }, [checkpoints, diffLeftIdx, diffRightIdx]);
 
-  function openAgentDeepDive(agentId: SpecialistAgentId, initialSubTab: DeepDiveSubTab = 'memory'): void {
-    setSelectedAgentId(agentId);
-    setDeepDiveTab(initialSubTab);
-    setPrimaryTab('deep_dive');
+  function getPrimaryFooterAction(): { label: string; run: () => void } {
+    if (activeStageEntry.id === 'stage_1_reqs') {
+      if (isDiscoveryOrClarify) {
+        return {
+          label: 'Freeze Reqs & Advance to Wave A →',
+          run: () => {
+            onFreezeRequirements(true);
+            setInspectingAgentId(null);
+            setActiveStageId('stage_2_wave_a');
+          },
+        };
+      }
+      return {
+        label: 'Next: Wave A · Strategy →',
+        run: () => {
+          setInspectingAgentId(null);
+          setActiveStageId('stage_2_wave_a');
+        },
+      };
+    }
+
+    if (activeStageEntry.waveId) {
+      const wp = getWaveProgress(activeStageEntry.waveId);
+      if (isDiscoveryOrClarify) {
+        return {
+          label: 'Freeze Reqs & Run Wave A →',
+          run: () => {
+            onFreezeRequirements(true);
+            onStepNextWave();
+          },
+        };
+      }
+      if (!wp.prereqsMet) {
+        const firstUnmetStage = STAGE_CATALOG.find(
+          (s) => s.waveId && !getWaveProgress(s.waveId).allDone
+        );
+        return {
+          label: `Go Run Prerequisite (${firstUnmetStage?.shortLabel || 'Upstream Wave'}) →`,
+          run: () => {
+            setInspectingAgentId(null);
+            if (firstUnmetStage) setActiveStageId(firstUnmetStage.id);
+          },
+        };
+      }
+      if (!wp.allDone || wp.stale > 0) {
+        return {
+          label: nextStageEntry
+            ? `▶ Run ${activeStageEntry.shortLabel} & Advance →`
+            : `▶ Run ${activeStageEntry.shortLabel}`,
+          run: () => {
+            onStepNextWave();
+            setInspectingAgentId(null);
+            if (nextStageEntry) {
+              setActiveStageId(nextStageEntry.id);
+            }
+          },
+        };
+      }
+      return {
+        label: nextStageEntry ? `Next: ${nextStageEntry.shortLabel} →` : 'Open Sync & Dossier →',
+        run: () => {
+          setInspectingAgentId(null);
+          if (nextStageEntry) setActiveStageId(nextStageEntry.id);
+        },
+      };
+    }
+
+    if (staleOrConflictTotal > 0) {
+      return {
+        label: `⚡ Re-Sync ${staleOrConflictTotal} Impacted Track(s)`,
+        run: onRunAllWaves,
+      };
+    }
+    if (branch.stageStatus !== 'proposal_finalized') {
+      return {
+        label: '✓ CoS Compile & Finalize Proposal',
+        run: onCompileCoSProposal,
+      };
+    }
+    return {
+      label: '⬇ Download Final Proposal (.md)',
+      run: onDownloadProposalMd,
+    };
+  }
+
+  const primaryFooter = getPrimaryFooterAction();
+
+  function buildStageNarrationText(): string {
+    if (inspectingSpec && inspectingRuntime) {
+      const out = inspectingRuntime.output;
+      return `${inspectingSpec.roleLabel}, status ${inspectingRuntime.status.replace(/_/g, ' ')}. ${
+        out
+          ? `${out.macro.headline}. ${out.macro.primaryTradeOffPlaceholder}`
+          : `Holding ${inspectingRuntime.memory.injectedRequirements.length} requirements in memory and waiting on ${inspectingSpec.dependsOn.length} upstream prerequisite tracks.`
+      }`;
+    }
+    if (activeStageEntry.id === 'stage_1_reqs') {
+      return `${branch.strategy.clientName} mandate: ${branch.strategy.pursuitArchetypeLabel} over ${branch.strategy.contractDurationLabel}. ${branch.requirements.length} itemized requirements captured.`;
+    }
+    if (activeStageEntry.waveId) {
+      const wp = getWaveProgress(activeStageEntry.waveId);
+      return `${activeStageEntry.fullTitle}. ${wp.done} of ${wp.total} specialist tracks published. ${activeStageEntry.subtitle}`;
+    }
+    return `Deal Design Document ${branch.designDocument.documentVersionTag}. Principal Architect status is ${branch.designDocument.principalCoherenceStatus.replace(/_/g, ' ')}.`;
   }
 
   return (
     <section className="pursuit-workspace">
-      {/* 1. PINNED LIFECYCLE PROGRESS STEPPER & PRIMARY NEXT-STEP CTA */}
-      <div className="lifecycle-stepper-bar">
-        <div className="lifecycle-steps-track">
-          {lifecycleTracker.steps.map((st, idx) => (
-            <React.Fragment key={st.num}>
-              <div className={`lifecycle-step-chip state-${st.state}`}>
-                <span className="lifecycle-step-icon">
-                  {st.state === 'done'
-                    ? '✓'
-                    : st.state === 'warn'
-                      ? '!'
-                      : st.state === 'active'
-                        ? '●'
-                        : st.num}
+      <nav className="stage-navigator-bar" aria-label="Pursuit Stages">
+        <div className="stage-tabs-scroll">
+          {stageTabMeta.map((st) => {
+            const isCurrent = st.id === activeStageId;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                className={
+                  'stage-nav-tab ' +
+                  (isCurrent ? 'is-current ' : '') +
+                  `badge-${st.state}`
+                }
+                onClick={() => {
+                  setInspectingAgentId(null);
+                  setActiveStageId(st.id);
+                }}
+              >
+                <span className="stage-nav-dot">
+                  {st.state === 'done' ? '✓' : st.state === 'warn' ? '!' : st.stepNum}
                 </span>
-                <div className="lifecycle-step-text">
-                  <strong>{st.label}</strong>
-                  <span>{st.detail}</span>
-                </div>
-              </div>
-              {idx < lifecycleTracker.steps.length - 1 && (
-                <span className="lifecycle-step-arrow">→</span>
-              )}
-            </React.Fragment>
-          ))}
+                <span className="stage-nav-label">{st.shortLabel}</span>
+                <span className="stage-nav-count">{st.countBadge}</span>
+              </button>
+            );
+          })}
         </div>
+      </nav>
 
-        <button
-          type="button"
-          className="shell-btn accent"
-          style={{ padding: '6px 11px', fontSize: 11.5, flexShrink: 0 }}
-          onClick={lifecycleTracker.ctaAction}
-        >
-          {lifecycleTracker.ctaLabel}
-        </button>
-      </div>
-
-      {/* 2. PINNED WORKSPACE MODE & REVIEW-MODE TOOLBAR */}
-      <div className="pursuit-toolbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className={'shell-btn ' + (dockCollapsed ? 'accent' : '')}
-            style={{ padding: '4px 9px', fontSize: 11 }}
-            title={
-              dockCollapsed
-                ? 'Reopen Voice & Running Commentary Dock'
-                : 'Hide Speaker Dock for Full-Width Read / Review Mode'
-            }
-            onClick={onToggleDock}
-          >
-            {dockCollapsed ? '▶ Open Speaker & Stream' : '◀ Full-Width Review'}
-          </button>
-
-          <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--anvaya-border)' }}>
-            <button
-              type="button"
-              className={'shell-btn ' + (primaryTab === 'macro_grid' ? 'primary' : '')}
-              style={{ border: 'none', borderRadius: 0, padding: '4px 10px', fontSize: 11.3 }}
-              onClick={() => setPrimaryTab('macro_grid')}
-            >
-              ⊞ Macro DAG ({publishedCount}/11)
-            </button>
-            <button
-              type="button"
-              className={'shell-btn ' + (primaryTab === 'deep_dive' ? 'primary' : '')}
-              style={{ border: 'none', borderRadius: 0, padding: '4px 10px', fontSize: 11.3 }}
-              onClick={() => setPrimaryTab('deep_dive')}
-            >
-              🔍 Deep-Dive ({selectedSpec.wbsCode})
-            </button>
-            <button
-              type="button"
-              className={'shell-btn ' + (primaryTab === 'design_doc' ? 'primary' : '')}
-              style={{ border: 'none', borderRadius: 0, padding: '4px 10px', fontSize: 11.3 }}
-              onClick={() => setPrimaryTab('design_doc')}
-            >
-              📄 Design Doc &amp; Diff ({checkpoints.length})
-            </button>
+      <div className="stage-context-header">
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+            {inspectingSpec
+              ? `${inspectingSpec.wbsCode} · ${inspectingSpec.roleLabel}`
+              : activeStageEntry.fullTitle}
           </div>
-
-          {branches.map((b) => (
-            <button
-              key={b.branchId}
-              type="button"
-              className={'shell-btn ' + (b.branchId === branch.branchId ? 'accent' : '')}
-              style={{ padding: '3px 8px', fontSize: 10.8 }}
-              onClick={() => onSwitchBranch(b.branchId)}
-            >
-              {b.branchLabel}
-            </button>
-          ))}
+          <div style={{ fontSize: 11.8, opacity: 0.78, marginTop: 1 }}>
+            {inspectingSpec ? inspectingSpec.responsibilitySummary : activeStageEntry.subtitle}
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+          {branches.length > 1 &&
+            branches.map((b) => (
+              <button
+                key={b.branchId}
+                type="button"
+                className={'shell-btn ' + (b.branchId === branch.branchId ? 'accent' : '')}
+                style={{ padding: '4px 8px', fontSize: 10.8 }}
+                onClick={() => onSwitchBranch(b.branchId)}
+              >
+                {b.branchLabel}
+              </button>
+            ))}
+
           <button
             type="button"
-            className="shell-btn"
-            style={{ padding: '4px 8px', fontSize: 10.8 }}
-            title="Step one unblocked wave at a time"
-            onClick={onStepNextWave}
+            className={'shell-btn ' + (agentSpeaking ? 'accent' : '')}
+            style={{ padding: '4px 9px', fontSize: 11 }}
+            title="Narrate active stage through Kosh Voice Agents API (click again to stop)"
+            onClick={() => onVoiceNarrate(buildStageNarrationText())}
           >
-            Step Wave ▶
+            {agentSpeaking ? '⏹ Stop Voice' : '🔊 Voice Summary'}
           </button>
-          <button
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 8px', fontSize: 10.8 }}
-            title="Cascade all pending waves A -> D"
-            onClick={onRunAllWaves}
-          >
-            ⚡ Run All (A→D)
-          </button>
+
           <button
             ref={changeBtnRef}
             type="button"
             className="shell-btn"
-            style={{ padding: '4px 8px', fontSize: 10.8, borderColor: 'var(--anvaya-accent)', color: 'var(--anvaya-accent)' }}
+            style={{ padding: '4px 9px', fontSize: 11 }}
             onClick={() => setChangeMenuOpen((o) => !o)}
           >
             Mid-Pursuit Change ▾
           </button>
+
+          <button
+            type="button"
+            className="shell-btn"
+            style={{ padding: '4px 9px', fontSize: 11 }}
+            title="Execute all unblocked waves A through D automatically"
+            onClick={() => {
+              onRunAllWaves();
+              setInspectingAgentId(null);
+            }}
+          >
+            ⚡ Run All Waves
+          </button>
+
           <label
             className="mono-tag"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, cursor: 'pointer' }}
@@ -470,13 +493,12 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         </div>
       </div>
 
-      {/* VIEWPORT-CLAMPED MID-PURSUIT CHANGE POPOVER */}
       <ViewportPopover
         isOpen={changeMenuOpen}
         onClose={() => setChangeMenuOpen(false)}
         triggerRef={changeBtnRef}
         preferredAlign="right"
-        width={370}
+        width={365}
       >
         <div className="mono-tag" style={{ padding: '4px 6px', opacity: 0.78 }}>
           INJECT MID-PURSUIT CHANGE (PRE-PROPOSAL TIMELINE)
@@ -507,7 +529,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
         <div style={{ borderTop: '1px solid var(--anvaya-border)', margin: '6px 0', paddingTop: 6, display: 'grid', gap: 6 }}>
           <div className="mono-tag" style={{ fontSize: 10 }}>
-            OR STAGE CUSTOM CHANGE AT ANY LAYER:
+            STAGE CUSTOM CHANGE:
           </div>
           <div style={{ display: 'flex', gap: 5 }}>
             <select
@@ -574,7 +596,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 checked={customDeviation}
                 onChange={(e) => setCustomDeviation(e.target.checked)}
               />
-              <span>Simulates Upward Requirement Deviation Conflict</span>
+              <span>Flag Upward Requirement Deviation</span>
             </label>
           )}
 
@@ -603,16 +625,14 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         </div>
       </ViewportPopover>
 
-      {/* 3. INDEPENDENT VIEWPORT-BOUNDED SCROLL BODY (ELIMINATES LONG PAGE SCROLL!) */}
       <div className="pursuit-scroll-pane">
-        {/* PRE-COMMIT BLAST-RADIUS BANNER */}
         {branch.stagedImpactReport && (
           <div
             className="card-calm"
             style={{
-              marginBottom: 10,
-              border: '2px solid var(--anvaya-accent)',
-              background: 'rgba(216, 82, 43, 0.06)',
+              marginBottom: 12,
+              border: '1.5px solid var(--anvaya-accent)',
+              background: 'rgba(216, 82, 43, 0.05)',
               display: 'grid',
               gap: 8,
             }}
@@ -620,7 +640,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div>
                 <span className="mono-tag" style={{ color: 'var(--anvaya-accent)', fontWeight: 700 }}>
-                  PRINCIPAL SYSTEM ARCHITECT · BLAST-RADIUS PREVIEW (
+                  PRINCIPAL ARCHITECT · BLAST-RADIUS PREVIEW (
                   {branch.stagedImpactReport.basePursuitVersion} →{' '}
                   {branch.stagedImpactReport.candidatePursuitVersion})
                 </span>
@@ -676,434 +696,46 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           </div>
         )}
 
-        {/* =================================================================== */}
-        {/* TAB 1: MACRO COORDINATION GRID (COMPACT REQS + ABOVE-THE-FOLD WAVES) */}
-        {/* =================================================================== */}
-        {primaryTab === 'macro_grid' && (
-          <div style={{ display: 'grid', gap: 10 }}>
-            {/* Slim Collapsible Requirements Strip (Auto-collapses once frozen!) */}
-            <div className="card-calm" style={{ marginBottom: 0, padding: '9px 12px', display: 'grid', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
-                  <strong style={{ fontSize: 13.5 }}>
-                    {branch.strategy.pursuitArchetypeLabel}
-                  </strong>
-                  <span className="mono-tag" style={{ padding: '2px 7px', borderRadius: 99, background: 'var(--anvaya-surface)', border: '1px solid var(--anvaya-border)' }}>
-                    {branch.reqSetVersionTag}: {confirmedReqCount} Confirmed
-                    {openClarifyCount > 0 ? ` · ${openClarifyCount} Open` : ''} ({branch.requirements.length} Total)
-                  </span>
-                  <span className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
-                    {branch.strategy.contractDurationLabel}
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', gap: 5 }}>
-                  <button
-                    type="button"
-                    className="shell-btn"
-                    style={{ padding: '3px 8px', fontSize: 10.8 }}
-                    onClick={() => {
-                      setReqsExpanded(true);
-                      setAddingReq((a) => !a);
-                    }}
-                  >
-                    + Add REQ
-                  </button>
-                  <button
-                    type="button"
-                    className={'shell-btn ' + (reqsExpanded ? 'primary' : '')}
-                    style={{ padding: '3px 9px', fontSize: 10.8 }}
-                    onClick={() => setReqsExpanded((c) => !c)}
-                  >
-                    {reqsExpanded
-                      ? '▴ Collapse Reqs'
-                      : `▾ Review / Edit Reqs (${branch.requirements.length})`}
-                  </button>
-                </div>
-              </div>
-
-              {addingReq && (
-                <div style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 8, background: 'var(--anvaya-surface)', border: '1px solid var(--anvaya-border)' }}>
-                  <div className="form-grid-2">
-                    <input
-                      className="shell-input"
-                      style={{ padding: '5px 8px', fontSize: 12 }}
-                      placeholder="Requirement Title (e.g. Sub-ms Jitter / Grid Cap)"
-                      value={newReqTitle}
-                      onChange={(e) => setNewReqTitle(e.target.value)}
-                    />
-                    <input
-                      className="shell-input"
-                      style={{ padding: '5px 8px', fontSize: 12 }}
-                      placeholder="Target Metric (e.g. <= 1.2 ms p99.9 / 80 Pods)"
-                      value={newReqMetric}
-                      onChange={(e) => setNewReqMetric(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      className="shell-input"
-                      style={{ padding: '5px 8px', fontSize: 12 }}
-                      placeholder="Requirement statement..."
-                      value={newReqStmt}
-                      onChange={(e) => setNewReqStmt(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="shell-btn accent"
-                      style={{ padding: '5px 10px', fontSize: 11.5 }}
-                      disabled={!newReqTitle.trim()}
-                      onClick={() => {
-                        onAddCustomRequirement(
-                          newReqTitle.trim(),
-                          newReqMetric.trim() || 'Confirmed Target',
-                          newReqStmt.trim() || newReqTitle.trim()
-                        );
-                        setNewReqTitle('');
-                        setNewReqMetric('');
-                        setNewReqStmt('');
-                        setAddingReq(false);
-                      }}
-                    >
-                      Add
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {reqsExpanded && (
-                <div className="reqs-compact-grid">
-                  {branch.requirements.length === 0 ? (
-                    <div className="mono-tag" style={{ padding: 6, opacity: 0.78 }}>
-                      Speak or type in Running Commentary on the left to synthesize itemized REQ-* records from scratch.
-                    </div>
-                  ) : (
-                    branch.requirements.map((r) => {
-                      const pBadge = REQ_PROV_BADGE[r.provenance];
-                      return (
-                        <div key={r.reqId} className="req-compact-tile">
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                              <span className="mono-tag" style={{ fontWeight: 700, fontSize: 10 }}>
-                                {r.reqId} (v{r.version})
-                              </span>
-                              <span
-                                className="mono-tag"
-                                style={{
-                                  fontSize: 9,
-                                  padding: '1px 5px',
-                                  borderRadius: 99,
-                                  fontWeight: 700,
-                                  color: pBadge.color,
-                                  background: pBadge.bg,
-                                }}
-                              >
-                                {pBadge.label}
-                              </span>
-                            </div>
-                            <div style={{ display: 'flex', gap: 4 }}>
-                              {r.provenance !== 'confirmed_user' && (
-                                <button
-                                  type="button"
-                                  className="shell-btn"
-                                  style={{ padding: '2px 6px', fontSize: 9.8 }}
-                                  onClick={() => onConfirmRequirement(r.reqId)}
-                                >
-                                  ✓ Confirm
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="shell-btn"
-                                style={{ padding: '2px 6px', fontSize: 9.8 }}
-                                onClick={() => {
-                                  setCustomLayer('requirement');
-                                  setCustomTargetReqId(r.reqId);
-                                  setCustomTitle(`Revise ${r.reqId}: ${r.title}`);
-                                  setCustomMetric(r.targetMetric);
-                                  setChangeMenuOpen(true);
-                                }}
-                              >
-                                ✎ Ripple
-                              </button>
-                            </div>
-                          </div>
-                          <div style={{ fontWeight: 700, fontSize: 12, marginTop: 2 }}>{r.title}</div>
-                          <div className="mono-tag" style={{ fontSize: 10, color: 'var(--anvaya-accent)', marginTop: 1 }}>
-                            {r.targetMetric}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Wave-Grouped Specialist Agent Macro Cards (Sits Right Above the Fold!) */}
-            {WAVE_ORDER.map((wave) => {
-              const waveSpecs = AGENT_DAG_SPECS.filter((s) => s.wave === wave.id);
-              const waveDoneCount = waveSpecs.filter((s) => isAgentPublished(s.agentId)).length;
-              return (
-                <div key={wave.id} className="wave-band">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <strong style={{ fontSize: 13 }}>{wave.title}</strong>
-                      <span
-                        className="mono-tag"
-                        style={{
-                          fontSize: 9.8,
-                          padding: '1px 7px',
-                          borderRadius: 99,
-                          background: waveDoneCount === waveSpecs.length ? '#DCFCE7' : 'var(--anvaya-surface)',
-                          color: waveDoneCount === waveSpecs.length ? '#166534' : 'var(--anvaya-ink)',
-                          fontWeight: 700,
-                        }}
-                      >
-                        {waveDoneCount}/{waveSpecs.length} Published
-                      </span>
-                    </div>
-                    <span className="mono-tag" style={{ fontSize: 9.8, opacity: 0.74 }}>
-                      {wave.subtitle}
-                    </span>
-                  </div>
-
-                  <div className="agent-macro-grid">
-                    {waveSpecs.map((spec) => {
-                      const st = branch.agents[spec.agentId];
-                      const badge = STATUS_STYLE[st.status];
-                      const out = st.output;
-
-                      return (
-                        <article
-                          key={spec.agentId}
-                          className="agent-macro-card"
-                          onClick={() => openAgentDeepDive(spec.agentId, 'memory')}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                            <div>
-                              <div className="mono-tag" style={{ fontSize: 9.8, opacity: 0.75 }}>
-                                {spec.wbsCode} &middot; {spec.roleLabel}
-                              </div>
-                              <strong style={{ fontSize: 13.8 }}>{spec.shortTitle}</strong>
-                            </div>
-                            <span
-                              className="mono-tag"
-                              style={{
-                                padding: '2px 7px',
-                                borderRadius: 999,
-                                fontSize: 9.5,
-                                fontWeight: 700,
-                                background: badge.bg,
-                                border: `1px solid ${badge.border}`,
-                                color: badge.ink,
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {badge.label}
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                            {spec.dependsOn.length === 0 ? (
-                              <span className="mono-tag" style={{ fontSize: 9.5, padding: '1px 6px', borderRadius: 4, background: 'var(--anvaya-surface-muted)' }}>
-                                0 Prereqs (Immediate)
-                              </span>
-                            ) : (
-                              spec.dependsOn.map((depId) => {
-                                const depSpec = getAgentSpec(depId);
-                                const depReady = isAgentPublished(depId);
-                                return (
-                                  <span
-                                    key={depId}
-                                    className="mono-tag"
-                                    style={{
-                                      fontSize: 9.3,
-                                      padding: '1px 5px',
-                                      borderRadius: 4,
-                                      background: depReady ? '#DCFCE7' : '#FEF3C7',
-                                      color: depReady ? '#166534' : '#92400E',
-                                    }}
-                                  >
-                                    {depReady ? '✓' : '⏳'} {depSpec.wbsCode}
-                                  </span>
-                                );
-                              })
-                            )}
-                            <span className="mono-tag" style={{ fontSize: 9.3, padding: '1px 5px', borderRadius: 4, background: 'var(--anvaya-surface-muted)' }}>
-                              {st.memory.injectedRequirements.length} REQ(s)
-                            </span>
-                          </div>
-
-                          {(st.staleReason || st.conflictDetail) && (
-                            <div
-                              className="mono-tag"
-                              style={{
-                                fontSize: 10,
-                                padding: '4px 7px',
-                                borderRadius: 6,
-                                background: '#FEE2E2',
-                                color: '#991B1B',
-                              }}
-                            >
-                              {st.conflictDetail || st.staleReason}
-                            </div>
-                          )}
-
-                          {out ? (
-                            <div style={{ display: 'grid', gap: 5 }}>
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 4 }}>
-                                {out.macro.kpis.map((k) => (
-                                  <div
-                                    key={k.label}
-                                    style={{
-                                      padding: '4px 6px',
-                                      borderRadius: 6,
-                                      background: 'var(--anvaya-surface)',
-                                      border: '1px solid var(--anvaya-border)',
-                                    }}
-                                  >
-                                    <div className="mono-tag" style={{ fontSize: 8.8, opacity: 0.7 }}>
-                                      {k.label}
-                                    </div>
-                                    <div style={{ fontSize: 10.6, fontWeight: 700, marginTop: 1 }}>
-                                      {k.value}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          ) : (
-                            <div style={{ fontSize: 11.4, opacity: 0.75, lineHeight: 1.4 }}>
-                              {spec.responsibilitySummary}
-                            </div>
-                          )}
-
-                          <div
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              paddingTop: 5,
-                              borderTop: '1px dashed var(--anvaya-border)',
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <span className="mono-tag" style={{ fontSize: 9.8, opacity: 0.75 }}>
-                              {out ? out.outputVersionTag : 'Pending Wave'}
-                            </span>
-                            <div style={{ display: 'flex', gap: 4 }}>
-                              <button
-                                type="button"
-                                className="shell-btn"
-                                style={{ padding: '2px 7px', fontSize: 10 }}
-                                onClick={() =>
-                                  onVoiceNarrate(
-                                    `${spec.roleLabel} status is ${st.status.replace(/_/g, ' ')}. ${
-                                      out
-                                        ? `${out.macro.headline}. ${out.macro.downstreamInterfaceSummary}`
-                                        : `Waiting on ${spec.dependsOn.length} upstream prerequisite tracks.`
-                                    }`
-                                  )
-                                }
-                              >
-                                🔊 Voice
-                              </button>
-                              <button
-                                type="button"
-                                className="shell-btn primary"
-                                style={{ padding: '2px 8px', fontSize: 10 }}
-                                onClick={() => openAgentDeepDive(spec.agentId, 'memory')}
-                              >
-                                Deep-Dive →
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* =================================================================== */}
-        {/* TAB 2: 5-TAB SPECIALIST DEEP-DIVE WORKBENCH                         */}
-        {/* =================================================================== */}
-        {primaryTab === 'deep_dive' && (
-          <div className="deep-dive-shell">
+        {inspectingSpec && inspectingRuntime ? (
+          <div style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="shell-btn"
-                  onClick={() => setPrimaryTab('macro_grid')}
-                >
-                  ← Macro DAG
-                </button>
-                <div>
-                  <div className="mono-tag" style={{ fontSize: 10.2, opacity: 0.78 }}>
-                    {selectedSpec.wbsCode} &middot; {selectedSpec.waveLabel}
-                  </div>
-                  <h3 className="editorial-title" style={{ fontSize: 21 }}>
-                    {selectedSpec.roleLabel}
-                  </h3>
-                </div>
-              </div>
+              <button
+                type="button"
+                className="shell-btn"
+                onClick={() => setInspectingAgentId(null)}
+              >
+                ← Back to {activeStageEntry.shortLabel}
+              </button>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span
                   className="mono-tag"
                   style={{
-                    padding: '4px 9px',
+                    padding: '3px 9px',
                     borderRadius: 999,
                     fontWeight: 700,
-                    background: STATUS_STYLE[selectedRuntime.status].bg,
-                    border: `1px solid ${STATUS_STYLE[selectedRuntime.status].border}`,
-                    color: STATUS_STYLE[selectedRuntime.status].ink,
+                    background: STATUS_STYLE[inspectingRuntime.status].bg,
+                    border: `1px solid ${STATUS_STYLE[inspectingRuntime.status].border}`,
+                    color: STATUS_STYLE[inspectingRuntime.status].ink,
                   }}
                 >
-                  {STATUS_STYLE[selectedRuntime.status].label}
+                  {STATUS_STYLE[inspectingRuntime.status].label}
                 </span>
                 <button
                   type="button"
-                  className="shell-btn accent"
-                  onClick={() =>
-                    onVoiceNarrate(
-                      `Deep-dive for ${selectedSpec.roleLabel}. Injected ${selectedRuntime.memory.injectedRequirements.length} requirements and ${selectedRuntime.memory.upstreamInputsReceived.length} upstream agent handoffs. Phase B target engine: ${selectedSpec.phaseBTargetBrief}`
-                    )
-                  }
+                  className={'shell-btn ' + (agentSpeaking ? 'primary' : 'accent')}
+                  onClick={() => onVoiceNarrate(buildStageNarrationText())}
                 >
-                  🔊 Voice Over
+                  {agentSpeaking ? '⏹ Stop Voice' : '🔊 API Voice Over'}
                 </button>
               </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 3 }}>
-              {AGENT_DAG_SPECS.map((s) => {
-                const isSel = s.agentId === selectedAgentId;
-                const st = branch.agents[s.agentId].status;
-                return (
-                  <button
-                    key={s.agentId}
-                    type="button"
-                    className={'shell-btn ' + (isSel ? 'primary' : '')}
-                    style={{ padding: '4px 8px', fontSize: 10.8 }}
-                    onClick={() => setSelectedAgentId(s.agentId)}
-                  >
-                    {s.wbsCode} · {s.shortTitle} ({st === 'published' || st === 'finalized' ? '✓' : st === 'out_of_sync' ? '🟣' : '⏳'})
-                  </button>
-                );
-              })}
             </div>
 
             <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', borderBottom: '1px solid var(--anvaya-border)', paddingBottom: 8 }}>
               {(
                 [
                   { id: 'memory', label: '1. Memory & Upstream Handoffs' },
-                  { id: 'architecture', label: '2. Visual Slot (Lorem Ipsum)' },
+                  { id: 'architecture', label: '2. Visual Blueprint Slot' },
                   { id: 'contract_calc', label: '3. Input → Process → Output & Math' },
                   { id: 'tradeoffs_rework', label: '4. Trade-Offs & Rework' },
                   { id: 'bom', label: '5. Component BOM Slot' },
@@ -1113,7 +745,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   key={t.id}
                   type="button"
                   className={'shell-btn ' + (deepDiveTab === t.id ? 'accent' : '')}
-                  style={{ padding: '4px 9px', fontSize: 11.2 }}
+                  style={{ padding: '5px 10px', fontSize: 11.3 }}
                   onClick={() => setDeepDiveTab(t.id)}
                 >
                   {t.label}
@@ -1125,26 +757,26 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               <div style={{ display: 'grid', gap: 10 }}>
                 <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 6 }}>
                   <strong>
-                    Injected Itemized Requirements in {selectedSpec.wbsCode} Scoped Memory (
-                    {selectedRuntime.memory.injectedRequirements.length})
+                    Injected Requirements in {inspectingSpec.wbsCode} Memory (
+                    {inspectingRuntime.memory.injectedRequirements.length})
                   </strong>
-                  {selectedRuntime.memory.injectedRequirements.length === 0 ? (
+                  {inspectingRuntime.memory.injectedRequirements.length === 0 ? (
                     <div className="mono-tag" style={{ opacity: 0.78 }}>
                       No requirements routed to this specialist yet.
                     </div>
                   ) : (
-                    selectedRuntime.memory.injectedRequirements.map((r) => (
+                    inspectingRuntime.memory.injectedRequirements.map((r) => (
                       <div
                         key={r.reqId}
                         style={{
-                          padding: '7px 10px',
+                          padding: '8px 10px',
                           borderRadius: 8,
                           background: 'var(--anvaya-surface)',
                           border: '1px solid var(--anvaya-border)',
                         }}
                       >
                         <div className="mono-tag" style={{ fontWeight: 700 }}>
-                          {r.reqId} (v{r.version}) · {r.title} · Target: {r.targetMetric} [{r.provenance}]
+                          {r.reqId} (v{r.version}) · {r.title} · {r.targetMetric}
                         </div>
                         <div style={{ fontSize: 12, marginTop: 2 }}>{r.statement}</div>
                       </div>
@@ -1154,30 +786,30 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
                 <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 6 }}>
                   <strong>
-                    Upstream Prerequisite Agent Handoffs ({selectedSpec.dependsOn.length} Prerequisite Track(s))
+                    Upstream Prerequisite Handoffs ({inspectingSpec.dependsOn.length})
                   </strong>
-                  {selectedSpec.dependsOn.length === 0 ? (
+                  {inspectingSpec.dependsOn.length === 0 ? (
                     <div className="mono-tag" style={{ color: 'var(--status-ok)' }}>
-                      ✓ Zero upstream hardware prerequisites — starts immediately in Wave A.
+                      ✓ Zero hardware prerequisites — starts immediately in Wave A.
                     </div>
-                  ) : selectedRuntime.memory.upstreamInputsReceived.length === 0 ? (
+                  ) : inspectingRuntime.memory.upstreamInputsReceived.length === 0 ? (
                     <div className="mono-tag" style={{ color: '#92400E' }}>
-                      ⏳ Waiting on:{' '}
-                      {selectedSpec.dependsOn.map((d) => `${getAgentSpec(d).wbsCode} (${getAgentSpec(d).shortTitle})`).join(', ')}.
+                      ⏳ Waiting on upstream tracks:{' '}
+                      {inspectingSpec.dependsOn.map((d) => `${getAgentSpec(d).wbsCode} (${getAgentSpec(d).shortTitle})`).join(', ')}.
                     </div>
                   ) : (
-                    selectedRuntime.memory.upstreamInputsReceived.map((up) => (
+                    inspectingRuntime.memory.upstreamInputsReceived.map((up) => (
                       <div
                         key={up.fromAgentId}
                         style={{
-                          padding: '7px 10px',
+                          padding: '8px 10px',
                           borderRadius: 8,
                           background: 'var(--anvaya-surface)',
                           border: '1px solid var(--anvaya-border)',
                         }}
                       >
                         <div className="mono-tag" style={{ fontWeight: 700, color: 'var(--status-ok)' }}>
-                          ✓ Received from {up.fromRoleLabel} ({up.fromOutputVersion})
+                          ✓ {up.fromRoleLabel} ({up.fromOutputVersion})
                         </div>
                         <div style={{ fontSize: 12, marginTop: 2 }}>{up.interfaceContractNote}</div>
                       </div>
@@ -1190,8 +822,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             {deepDiveTab === 'architecture' && (
               <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
                 <strong>
-                  {selectedRuntime.output?.deepDive.architectureVisualSlotTitle ||
-                    `${selectedSpec.wbsCode} Architecture & Visual Blueprint Slot`}
+                  {inspectingRuntime.output?.deepDive.architectureVisualSlotTitle ||
+                    `${inspectingSpec.wbsCode} Visual Blueprint Slot`}
                 </strong>
                 <div
                   style={{
@@ -1204,8 +836,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     lineHeight: 1.58,
                   }}
                 >
-                  {selectedRuntime.output?.deepDive.architectureLoremPlaceholder ||
-                    `Lorem ipsum placeholder: Run ${selectedSpec.waveLabel} to populate this agent's Phase A blueprint contract.\n\nPhase B Target Deliverable: ${selectedSpec.phaseBTargetBrief}`}
+                  {inspectingRuntime.output?.deepDive.architectureLoremPlaceholder ||
+                    `Run ${inspectingSpec.waveLabel} to populate this agent's Phase A blueprint contract.\n\nPhase B Engine Deliverable: ${inspectingSpec.phaseBTargetBrief}`}
                 </div>
               </div>
             )}
@@ -1213,22 +845,21 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             {deepDiveTab === 'contract_calc' && (
               <div style={{ display: 'grid', gap: 10 }}>
                 <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
-                  <strong>Phase B Specialist Modeling Contract (Input → Process → Output)</strong>
+                  <strong>Phase B Modeling Contract (Input → Process → Output)</strong>
                   <div style={{ fontSize: 12.3, lineHeight: 1.52 }}>
                     <div>
-                      <strong>1. Inputs Consumed:</strong>{' '}
-                      {selectedRuntime.output?.deepDive.inputProcessOutputContract.inputsConsumed.join(' | ') ||
-                        selectedRuntime.memory.assignedReqIds.join(', ') ||
-                        'Assigned REQ-* slice + upstream packets'}
+                      <strong>Inputs:</strong>{' '}
+                      {inspectingRuntime.output?.deepDive.inputProcessOutputContract.inputsConsumed.join(' | ') ||
+                        inspectingRuntime.memory.assignedReqIds.join(', ') ||
+                        'Assigned REQ-* slice'}
                     </div>
                     <div style={{ marginTop: 4 }}>
-                      <strong>2. Phase B Deterministic Process Engine:</strong>{' '}
-                      {selectedSpec.phaseBTargetBrief}
+                      <strong>Phase B Engine:</strong> {inspectingSpec.phaseBTargetBrief}
                     </div>
                     <div style={{ marginTop: 4 }}>
-                      <strong>3. Outputs Emitted:</strong>{' '}
-                      {selectedRuntime.output?.deepDive.inputProcessOutputContract.outputsEmitted.join(' | ') ||
-                        `${selectedSpec.wbsCode} Macro + 5-Tab Deep-Dive + BOM`}
+                      <strong>Outputs:</strong>{' '}
+                      {inspectingRuntime.output?.deepDive.inputProcessOutputContract.outputsEmitted.join(' | ') ||
+                        `${inspectingSpec.wbsCode} Macro + 5-Tab Deep-Dive + BOM`}
                     </div>
                   </div>
                 </div>
@@ -1238,16 +869,16 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     margin: 0,
                     padding: 14,
                     borderRadius: 10,
-                    background: '#0F172A',
-                    color: '#E2E8F0',
+                    background: '#1C1E21',
+                    color: '#FAF8F3',
                     fontFamily: 'var(--anvaya-font-mono)',
                     fontSize: 11.5,
                     lineHeight: 1.6,
                     overflowX: 'auto',
                   }}
                 >
-                  {selectedRuntime.output?.deepDive.calculationsLoremPlaceholder ||
-                    `// Awaiting ${selectedSpec.wbsCode} execution in DAG\n// Phase B Engine Target: ${selectedSpec.phaseBTargetBrief}`}
+                  {inspectingRuntime.output?.deepDive.calculationsLoremPlaceholder ||
+                    `// Awaiting ${inspectingSpec.wbsCode} execution\n// Phase B Target: ${inspectingSpec.phaseBTargetBrief}`}
                 </pre>
               </div>
             )}
@@ -1255,8 +886,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             {deepDiveTab === 'tradeoffs_rework' && (
               <div style={{ display: 'grid', gap: 10 }}>
                 <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
-                  <strong>Trade-Off Ledger (Phase A Lorem Ipsum Structure)</strong>
-                  {(selectedRuntime.output?.deepDive.tradeOffsPlaceholder || []).map((t, idx) => (
+                  <strong>Trade-Off Ledger</strong>
+                  {(inspectingRuntime.output?.deepDive.tradeOffsPlaceholder || []).map((t, idx) => (
                     <div
                       key={idx}
                       style={{
@@ -1274,11 +905,11 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 </div>
 
                 <div className="card-calm" style={{ marginBottom: 0, borderColor: 'var(--anvaya-accent)', display: 'grid', gap: 8 }}>
-                  <strong>Principal System Architect — Order Rework on {selectedSpec.wbsCode}</strong>
+                  <strong>Principal System Architect — Order Rework on {inspectingSpec.wbsCode}</strong>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input
                       className="shell-input"
-                      placeholder={`Directive for ${selectedSpec.shortTitle}...`}
+                      placeholder={`Directive for ${inspectingSpec.shortTitle}...`}
                       value={reworkDraft}
                       onChange={(e) => setReworkDraft(e.target.value)}
                     />
@@ -1288,8 +919,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                       onClick={() => {
                         const msg =
                           reworkDraft.trim() ||
-                          `Re-align ${selectedSpec.wbsCode} output with updated pursuit constraints.`;
-                        onIssuePrincipalRework(selectedAgentId, msg);
+                          `Re-align ${inspectingSpec.wbsCode} output with updated pursuit constraints.`;
+                        onIssuePrincipalRework(inspectingSpec.agentId, msg);
                         setReworkDraft('');
                       }}
                     >
@@ -1302,19 +933,19 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
             {deepDiveTab === 'bom' && (
               <div className="card-calm" style={{ marginBottom: 0, overflowX: 'auto' }}>
-                <strong>{selectedSpec.wbsCode} Component Bill of Materials Slot (Phase A Stub)</strong>
+                <strong>{inspectingSpec.wbsCode} Component Bill of Materials Slot</strong>
                 <table className="data-table" style={{ marginTop: 8 }}>
                   <thead>
                     <tr>
                       <th>Slot Code</th>
                       <th>Subsystem</th>
-                      <th>Placeholder Specification</th>
+                      <th>Specification</th>
                       <th>Qty</th>
-                      <th>Sourcing Tier</th>
+                      <th>Tier</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(selectedRuntime.output?.deepDive.bomStubs || []).map((b) => (
+                    {(inspectingRuntime.output?.deepDive.bomStubs || []).map((b) => (
                       <tr key={b.slotCode}>
                         <td className="mono-tag">{b.slotCode}</td>
                         <td><strong>{b.subsystem}</strong></td>
@@ -1328,12 +959,292 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               </div>
             )}
           </div>
-        )}
+        ) : activeStageId === 'stage_1_reqs' ? (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <span className="mono-tag" style={{ opacity: 0.72 }}>
+                    {branch.strategy.versionTag} &middot; {branch.strategy.contractDurationLabel}
+                  </span>
+                  <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>
+                    {branch.strategy.pursuitArchetypeLabel}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '4px 10px', fontSize: 11 }}
+                  onClick={() => setAddingReq((a) => !a)}
+                >
+                  {addingReq ? 'Cancel' : '+ Add Requirement'}
+                </button>
+              </div>
+              <p style={{ margin: 0, fontSize: 12.8, lineHeight: 1.52, opacity: 0.88 }}>
+                {branch.strategy.narrativeVision}
+              </p>
+            </div>
 
-        {/* =================================================================== */}
-        {/* TAB 3: DEAL DESIGN DOCUMENT, CHECKPOINT DIFF & CoS EXPORT           */}
-        {/* =================================================================== */}
-        {primaryTab === 'design_doc' && (
+            {addingReq && (
+              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
+                <div className="form-grid-2">
+                  <input
+                    className="shell-input"
+                    placeholder="Requirement Title (e.g. Sub-ms Jitter / Grid Cap)"
+                    value={newReqTitle}
+                    onChange={(e) => setNewReqTitle(e.target.value)}
+                  />
+                  <input
+                    className="shell-input"
+                    placeholder="Target Metric (e.g. <= 1.2 ms p99.9 / 80 Pods)"
+                    value={newReqMetric}
+                    onChange={(e) => setNewReqMetric(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="shell-input"
+                    placeholder="Requirement statement..."
+                    value={newReqStmt}
+                    onChange={(e) => setNewReqStmt(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    disabled={!newReqTitle.trim()}
+                    onClick={() => {
+                      onAddCustomRequirement(
+                        newReqTitle.trim(),
+                        newReqMetric.trim() || 'Confirmed Target',
+                        newReqStmt.trim() || newReqTitle.trim()
+                      );
+                      setNewReqTitle('');
+                      setNewReqMetric('');
+                      setNewReqStmt('');
+                      setAddingReq(false);
+                    }}
+                  >
+                    Add &amp; Route
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="stage-cards-grid">
+              {branch.requirements.length === 0 ? (
+                <div className="card-calm mono-tag" style={{ marginBottom: 0 }}>
+                  Speak or type in the Running Commentary on the left to synthesize itemized REQ-* records from scratch.
+                </div>
+              ) : (
+                branch.requirements.map((r) => {
+                  const pBadge = REQ_PROV_BADGE[r.provenance];
+                  return (
+                    <div key={r.reqId} className="calm-stage-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span className="mono-tag" style={{ fontWeight: 700 }}>
+                            {r.reqId} · v{r.version}
+                          </span>
+                          <span
+                            className="mono-tag"
+                            style={{
+                              fontSize: 9.5,
+                              padding: '1px 7px',
+                              borderRadius: 99,
+                              fontWeight: 700,
+                              color: pBadge.color,
+                              background: pBadge.bg,
+                            }}
+                          >
+                            {pBadge.label}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {r.provenance !== 'confirmed_user' && (
+                            <button
+                              type="button"
+                              className="shell-btn"
+                              style={{ padding: '3px 8px', fontSize: 10.5 }}
+                              onClick={() => onConfirmRequirement(r.reqId)}
+                            >
+                              ✓ Confirm
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="shell-btn"
+                            style={{ padding: '3px 8px', fontSize: 10.5 }}
+                            onClick={() => {
+                              setCustomLayer('requirement');
+                              setCustomTargetReqId(r.reqId);
+                              setCustomTitle(`Revise ${r.reqId}: ${r.title}`);
+                              setCustomMetric(r.targetMetric);
+                              setChangeMenuOpen(true);
+                            }}
+                          >
+                            ✎ Revise
+                          </button>
+                        </div>
+                      </div>
+
+                      <strong style={{ fontSize: 13.8 }}>{r.title}</strong>
+                      <div className="mono-tag" style={{ fontSize: 11, color: 'var(--anvaya-accent)' }}>
+                        {r.targetMetric}
+                      </div>
+                      <div style={{ fontSize: 12.2, lineHeight: 1.46, opacity: 0.85 }}>
+                        {r.statement}
+                      </div>
+                      <div className="mono-tag" style={{ fontSize: 10, opacity: 0.68, paddingTop: 4, borderTop: '1px dashed var(--anvaya-border)' }}>
+                        Routed to: {r.assignedAgentIds.map((aid) => getAgentSpec(aid).wbsCode).join(', ')}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : activeStageEntry.waveId ? (
+          <div className="stage-cards-grid">
+            {AGENT_DAG_SPECS.filter((s) => s.wave === activeStageEntry.waveId).map((spec) => {
+              const st = branch.agents[spec.agentId];
+              const badge = STATUS_STYLE[st.status];
+              const out = st.output;
+              const unmetPrereqs = spec.dependsOn.filter((d) => !isAgentPublished(d));
+
+              return (
+                <article
+                  key={spec.agentId}
+                  className="calm-stage-card clickable-card"
+                  onClick={() => {
+                    setDeepDiveTab('memory');
+                    setInspectingAgentId(spec.agentId);
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div>
+                      <div className="mono-tag" style={{ fontSize: 10, opacity: 0.72 }}>
+                        {spec.wbsCode} &middot; {spec.roleLabel}
+                      </div>
+                      <strong style={{ fontSize: 15, display: 'block', marginTop: 2 }}>
+                        {spec.shortTitle}
+                      </strong>
+                    </div>
+                    <span
+                      className="mono-tag"
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        background: badge.bg,
+                        border: `1px solid ${badge.border}`,
+                        color: badge.ink,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {badge.label}
+                    </span>
+                  </div>
+
+                  <div className="mono-tag" style={{ fontSize: 10.3, opacity: 0.8 }}>
+                    {spec.dependsOn.length === 0
+                      ? `Prerequisites: None (Immediate) · ${st.memory.injectedRequirements.length} REQ(s) in memory`
+                      : unmetPrereqs.length === 0
+                        ? `✓ All ${spec.dependsOn.length} Prerequisite(s) Ready · ${st.memory.injectedRequirements.length} REQ(s) in memory`
+                        : `⏳ Waiting on ${unmetPrereqs.map((u) => getAgentSpec(u).wbsCode).join(', ')} · ${st.memory.injectedRequirements.length} REQ(s)`}
+                  </div>
+
+                  {(st.staleReason || st.conflictDetail) && (
+                    <div
+                      className="mono-tag"
+                      style={{
+                        fontSize: 10.5,
+                        padding: '6px 8px',
+                        borderRadius: 7,
+                        background: '#FEE2E2',
+                        color: '#991B1B',
+                      }}
+                    >
+                      {st.conflictDetail || st.staleReason}
+                    </div>
+                  )}
+
+                  {out ? (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+                        {out.macro.kpis.map((k) => (
+                          <div
+                            key={k.label}
+                            style={{
+                              padding: '6px 8px',
+                              borderRadius: 7,
+                              background: 'var(--anvaya-bg)',
+                              border: '1px solid var(--anvaya-border)',
+                            }}
+                          >
+                            <div className="mono-tag" style={{ fontSize: 9, opacity: 0.7 }}>
+                              {k.label}
+                            </div>
+                            <div style={{ fontSize: 11.4, fontWeight: 700, marginTop: 2 }}>
+                              {k.value}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ fontSize: 12, opacity: 0.84, lineHeight: 1.45 }}>
+                        {out.macro.primaryTradeOffPlaceholder}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12.3, opacity: 0.8, lineHeight: 1.48 }}>
+                      {spec.responsibilitySummary}
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      paddingTop: 8,
+                      borderTop: '1px solid var(--anvaya-border)',
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className={'shell-btn ' + (agentSpeaking ? 'accent' : '')}
+                      style={{ padding: '4px 9px', fontSize: 10.8 }}
+                      onClick={() =>
+                        onVoiceNarrate(
+                          `${spec.roleLabel}. ${
+                            out
+                              ? `${out.macro.headline}. ${out.macro.primaryTradeOffPlaceholder}`
+                              : `${spec.responsibilitySummary}`
+                          }`
+                        )
+                      }
+                    >
+                      {agentSpeaking ? '⏹ Stop Voice' : '🔊 API Voice Over'}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="shell-btn primary"
+                      style={{ padding: '4px 10px', fontSize: 10.8 }}
+                      onClick={() => {
+                        setDeepDiveTab('memory');
+                        setInspectingAgentId(spec.agentId);
+                      }}
+                    >
+                      Inspect 5-Tab Deep-Dive →
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
           <div style={{ display: 'grid', gap: 12 }}>
             <div className="card-calm" style={{ marginBottom: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div>
@@ -1342,15 +1253,15 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   {dealViewMode.toUpperCase()}
                 </strong>
                 <div className="mono-tag" style={{ fontSize: 10.5, marginTop: 2 }}>
-                  Principal Coherence: {branch.designDocument.principalCoherenceStatus.toUpperCase()}
+                  Principal Coherence: {branch.designDocument.principalCoherenceStatus.replace(/_/g, ' ').toUpperCase()}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button type="button" className="shell-btn primary" onClick={onCompileCoSProposal}>
-                  ↻ Compile / Refresh CoS Proposal
+                  ↻ Compile CoS Proposal
                 </button>
                 <button type="button" className="shell-btn accent" onClick={onDownloadProposalMd}>
-                  ⬇ Download Proposal (.md)
+                  ⬇ Proposal (.md)
                 </button>
                 <button type="button" className="shell-btn" onClick={onDownloadPursuitJson}>
                   ⬇ Bundle (.json)
@@ -1362,43 +1273,37 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               <strong>Pursuit Timeline Checkpoints &amp; Version Diff ({checkpoints.length} Saved)</strong>
               {checkpoints.length < 2 ? (
                 <div className="mono-tag" style={{ opacity: 0.78 }}>
-                  Stamp a second checkpoint (via &ldquo;Save ▾&rdquo; in the top bar or by forking Option B) to compare pursuit versions.
+                  Stamp a second checkpoint via &ldquo;Save ▾&rdquo; in the top bar (or fork Option B) to compare versions.
                 </div>
               ) : (
                 <>
                   <div className="form-grid-2">
-                    <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                      <span>Earlier Checkpoint</span>
-                      <select
-                        className="shell-input"
-                        value={diffLeftIdx}
-                        onChange={(e) => setDiffLeftIdx(Number(e.target.value))}
-                      >
-                        {checkpoints.map((c, idx) => (
-                          <option key={c.checkpointId} value={idx}>
-                            {c.label} [{c.pursuitVersionTag}]
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                      <span>Later Checkpoint</span>
-                      <select
-                        className="shell-input"
-                        value={diffRightIdx}
-                        onChange={(e) => setDiffRightIdx(Number(e.target.value))}
-                      >
-                        {checkpoints.map((c, idx) => (
-                          <option key={c.checkpointId} value={idx}>
-                            {c.label} [{c.pursuitVersionTag}]
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <select
+                      className="shell-input"
+                      value={diffLeftIdx}
+                      onChange={(e) => setDiffLeftIdx(Number(e.target.value))}
+                    >
+                      {checkpoints.map((c, idx) => (
+                        <option key={c.checkpointId} value={idx}>
+                          Earlier: {c.label} [{c.pursuitVersionTag}]
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="shell-input"
+                      value={diffRightIdx}
+                      onChange={(e) => setDiffRightIdx(Number(e.target.value))}
+                    >
+                      {checkpoints.map((c, idx) => (
+                        <option key={c.checkpointId} value={idx}>
+                          Later: {c.label} [{c.pursuitVersionTag}]
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   {activeDiff && (
-                    <div style={{ padding: 10, borderRadius: 8, background: 'var(--anvaya-surface)', border: '1px solid var(--anvaya-border)', fontSize: 12, display: 'grid', gap: 6 }}>
+                    <div style={{ padding: 10, borderRadius: 8, background: 'var(--anvaya-surface)', border: '1px solid var(--anvaya-border)', fontSize: 12, display: 'grid', gap: 5 }}>
                       <div>
                         <strong>Strategy Delta:</strong>{' '}
                         {activeDiff.strategyChanges.length > 0
@@ -1406,20 +1311,13 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                           : 'No strategy shift.'}
                       </div>
                       <div>
-                        <strong>Modified / Added Requirements:</strong>{' '}
+                        <strong>Requirement Edits:</strong>{' '}
                         {activeDiff.requirementChanges.filter((r) => r.changeType !== 'unchanged').length > 0
                           ? activeDiff.requirementChanges
                               .filter((r) => r.changeType !== 'unchanged')
                               .map((r) => `${r.reqId}: ${r.detail}`)
                               .join(' | ')
-                          : 'No requirement edits.'}
-                      </div>
-                      <div className="mono-tag" style={{ fontSize: 10.5 }}>
-                        Component Shifts:{' '}
-                        {activeDiff.componentChanges
-                          .filter((c) => c.leftStatus !== c.rightStatus || !c.versionDelta.startsWith('none -> none'))
-                          .map((c) => `${c.roleLabel} [${c.leftStatus} -> ${c.rightStatus}]`)
-                          .join(' · ') || 'Identical'}
+                          : 'Unchanged.'}
                       </div>
                     </div>
                   )}
@@ -1427,7 +1325,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               )}
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {checkpoints.slice(0, 6).map((chk) => (
+                {checkpoints.slice(0, 5).map((chk) => (
                   <button
                     key={chk.checkpointId}
                     type="button"
@@ -1442,7 +1340,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             </div>
 
             <div className="card-calm" style={{ marginBottom: 0 }}>
-              <strong>Chief of Staff (Role 11 CoS) Polished Proposal Output</strong>
+              <strong>Chief of Staff (Role 11 CoS) Compiled Proposal</strong>
               <pre
                 style={{
                   marginTop: 8,
@@ -1457,12 +1355,42 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 }}
               >
                 {branch.designDocument.cosCompiledMarkdown ||
-                  'Click "Compile / Refresh CoS Proposal" above to assemble the Deal Design Document.'}
+                  'Click "Compile CoS Proposal" above (or the bottom-right footer button) to assemble the Deal Design Document.'}
               </pre>
             </div>
           </div>
         )}
       </div>
+
+      <footer className="stage-footer-nav">
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '6px 12px', fontSize: 11.8 }}
+          disabled={!prevStageEntry}
+          onClick={() => {
+            if (prevStageEntry) {
+              setInspectingAgentId(null);
+              setActiveStageId(prevStageEntry.id);
+            }
+          }}
+        >
+          {prevStageEntry ? `← Previous: ${prevStageEntry.shortLabel}` : 'Stage 1 of 7'}
+        </button>
+
+        <span className="mono-tag" style={{ fontSize: 10.5, opacity: 0.78 }}>
+          Stage {activeStageEntry.stepNum} of 7 &middot; {branch.pursuitVersionTag}
+        </span>
+
+        <button
+          type="button"
+          className="shell-btn accent"
+          style={{ padding: '6px 14px', fontSize: 11.8 }}
+          onClick={primaryFooter.run}
+        >
+          {primaryFooter.label}
+        </button>
+      </footer>
     </section>
   );
 };

@@ -1,6 +1,10 @@
 import React, { useRef, useState } from 'react';
 import type { ShellAuthSession } from '../../platform/auth/gmaAuth';
-import type { BrandLogoSlot, StoredBrandLogo } from '../../platform/canvas/multiCanvasEngine';
+import type {
+  BrandLogoSlot,
+  CanvasSurfaceThemeId,
+  StoredBrandLogo,
+} from '../../platform/canvas/multiCanvasEngine';
 import type { DealViewMode } from '../../types/anchorProject';
 import { PURSUIT_SCENARIOS } from '../../workflow/pursuitScenarios';
 import type { PursuitStageStatus } from '../../workflow/pursuitTypes';
@@ -9,6 +13,7 @@ import { ViewportPopover } from './ViewportPopover';
 
 export interface TopShellBarProps {
   session: ShellAuthSession;
+  canvasTheme: CanvasSurfaceThemeId;
   driveConnected: boolean;
   logos: Partial<Record<BrandLogoSlot, StoredBrandLogo>>;
   clientName: string;
@@ -18,8 +23,6 @@ export interface TopShellBarProps {
   stageStatus: PursuitStageStatus;
   dealViewMode: DealViewMode;
   onChangeDealViewMode: (mode: DealViewMode) => void;
-  dockCollapsed: boolean;
-  onToggleDock: () => void;
   isDirty: boolean;
   lastSavedAt: string | null;
   onSaveCheckpoint: (customLabel?: string) => void;
@@ -43,32 +46,17 @@ export interface TopShellBarProps {
   onSignOut: () => void;
 }
 
-const STAGE_SHORT_META: Record<
-  PursuitStageStatus,
-  { short: string; bg: string; border: string; ink: string }
-> = {
-  discovery: { short: '1·DISCOVERY', bg: 'rgba(148,163,184,0.22)', border: '#94A3B8', ink: '#F8FAFC' },
-  clarifying: { short: '2·CLARIFY', bg: 'rgba(245,158,11,0.25)', border: '#F59E0B', ink: '#FEF3C7' },
-  req_frozen: { short: '3·FROZEN', bg: 'rgba(56,189,248,0.25)', border: '#38BDF8', ink: '#E0F2FE' },
-  agents_running: { short: '4·WAVES', bg: 'rgba(59,130,246,0.30)', border: '#60A5FA', ink: '#DBEAFE' },
-  principal_review: { short: '5·SYNC', bg: 'rgba(16,185,129,0.28)', border: '#34D399', ink: '#D1FAE5' },
-  rework_in_progress: { short: '5B·REWORK', bg: 'rgba(239,68,68,0.32)', border: '#F87171', ink: '#FEE2E2' },
-  proposal_finalized: { short: '6·FINAL', bg: 'rgba(34,197,94,0.36)', border: '#4ADE80', ink: '#DCFCE7' },
-};
-
 export const TopShellBar: React.FC<TopShellBarProps> = ({
   session,
+  canvasTheme,
   driveConnected,
   logos,
   clientName,
   mandateTitle,
   activeScenarioId,
   pursuitVersionTag,
-  stageStatus,
   dealViewMode,
   onChangeDealViewMode,
-  dockCollapsed,
-  onToggleDock,
   isDirty,
   lastSavedAt,
   onSaveCheckpoint,
@@ -98,17 +86,16 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
   const saveBtnRef = useRef<HTMLButtonElement>(null);
   const accountBtnRef = useRef<HTMLButtonElement>(null);
 
-  const stageMeta = STAGE_SHORT_META[stageStatus];
+  const isDarkTheme = canvasTheme === 'crucible';
   const shortVersion = pursuitVersionTag.replace(/^Pursuit-/i, '');
 
   return (
-    <header className="top-shell-bar">
-      {/* LEFT: Brand + Pursuit Picker + Compact Lifecycle/Version Chip */}
+    <header className={'top-shell-bar ' + (isDarkTheme ? 'theme-dark' : 'theme-light')}>
       <div className="top-shell-zone">
         <BrandMark
-          title="Anchor"
+          title="ANCHOR"
           size="sm"
-          inverted
+          inverted={isDarkTheme}
           logoDataUrl={logos.corporate?.dataUrl}
           clientLogoDataUrl={logos.client?.dataUrl}
         />
@@ -116,93 +103,65 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         <button
           ref={pursuitBtnRef}
           type="button"
-          className="stage-pill compact-pill"
+          className="header-chip"
           title={`${clientName} — ${mandateTitle}`}
           onClick={() => setOpenMenu((m) => (m === 'pursuit' ? 'none' : 'pursuit'))}
         >
           <span
             style={{
-              maxWidth: 138,
+              maxWidth: 165,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               display: 'inline-block',
               verticalAlign: 'bottom',
+              fontWeight: 600,
             }}
           >
             {clientName}
+          </span>
+          <span className="mono-tag" style={{ opacity: 0.72, marginLeft: 5 }}>
+            {shortVersion}
           </span>{' '}
           ▾
         </button>
-
-        <span
-          className="mono-tag"
-          style={{
-            padding: '3px 8px',
-            borderRadius: 999,
-            fontSize: 10,
-            fontWeight: 700,
-            background: stageMeta.bg,
-            border: `1px solid ${stageMeta.border}`,
-            color: stageMeta.ink,
-            whiteSpace: 'nowrap',
-          }}
-          title={`Lifecycle: ${stageStatus} · Version: ${pursuitVersionTag}`}
-        >
-          {stageMeta.short} &middot; {shortVersion}
-        </span>
       </div>
 
-      {/* CENTER: Compact 3-View Governance + 1-Tap Read/Review Mode Toggle */}
-      <nav className="top-shell-zone" aria-label="View & Layout Mode">
-        <div className="segmented-pill-group">
+      <nav className="top-shell-zone" aria-label="View Governance">
+        <div className="header-segmented">
           {(
             [
               { id: 'external', label: 'External' },
-              { id: 'internal', label: 'Internal' },
-              { id: 'executive', label: 'Exec' },
+              { id: 'internal', label: 'Internal Ops' },
+              { id: 'executive', label: 'Executive' },
             ] as Array<{ id: DealViewMode; label: string }>
           ).map((vm) => (
             <button
               key={vm.id}
               type="button"
-              className={'segmented-pill ' + (dealViewMode === vm.id ? 'active' : '')}
+              className={'header-seg-btn ' + (dealViewMode === vm.id ? 'active' : '')}
               onClick={() => onChangeDealViewMode(vm.id)}
             >
               {vm.label}
             </button>
           ))}
         </div>
-
-        <button
-          type="button"
-          className={'stage-pill compact-pill ' + (dockCollapsed ? 'view-active' : '')}
-          title={
-            dockCollapsed
-              ? 'Exit Review Mode and reopen Speaker & Running Commentary'
-              : 'Hide Speaker Dock for Full-Width Read / Review Mode'
-          }
-          onClick={onToggleDock}
-        >
-          {dockCollapsed ? '▶ Show Speaker' : '◀ Review Mode'}
-        </button>
       </nav>
 
-      {/* RIGHT: Save, Wallet, Key Vault & Account/Sign-Out (Compact — Fits 100% Width!) */}
       <div className="top-shell-zone">
-        <div style={{ display: 'inline-flex', gap: 1 }}>
+        <div style={{ display: 'inline-flex', gap: 2 }}>
           <button
             type="button"
-            className={'stage-pill compact-pill ' + (isDirty ? 'save-dirty' : 'vault-unlocked')}
+            className={'header-chip ' + (isDirty ? 'chip-warn' : 'chip-ok')}
             title="Save Pursuit Checkpoint (Cmd/Ctrl + S)"
             onClick={() => onSaveCheckpoint()}
           >
-            {isDirty ? '● Save' : lastSavedAt ? `✓ ${lastSavedAt}` : '✓ Save'}
+            {isDirty ? '● Save' : lastSavedAt ? `✓ ${lastSavedAt}` : '✓ Saved'}
           </button>
           <button
             ref={saveBtnRef}
             type="button"
-            className="stage-pill compact-pill"
-            style={{ padding: '4px 6px' }}
+            className="header-chip"
+            style={{ padding: '4px 7px' }}
             title="Stamp Named Pursuit Checkpoint"
             onClick={() => setOpenMenu((m) => (m === 'save' ? 'none' : 'save'))}
           >
@@ -212,19 +171,16 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
 
         <button
           type="button"
-          className={
-            'stage-pill compact-pill ' +
-            (walletPct >= 95 ? 'wallet-crit' : walletPct >= 75 ? 'wallet-warn' : '')
-          }
+          className={'header-chip ' + (walletPct >= 90 ? 'chip-warn' : '')}
           title="Open Persistent Multi-Currency BYOK Wallet"
           onClick={onOpenWallet}
         >
-          💳 {walletDisplaySpent}/{walletDisplayCap}
+          {walletDisplaySpent} / {walletDisplayCap}
         </button>
 
         <button
           type="button"
-          className={'stage-pill compact-pill ' + (vaultUnlocked ? 'vault-unlocked' : 'vault-locked')}
+          className={'header-chip ' + (vaultUnlocked ? 'chip-ok' : 'chip-accent')}
           title="Open Kosh Encrypted Key Vault & Voice Agents API Router"
           onClick={onOpenVault}
         >
@@ -232,22 +188,21 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
             ? `● Vault (${vaultProviderCount})`
             : hasSavedVaultEnvelope
               ? '🔑 Vault'
-              : '🔑 Unlock'}
+              : '🔑 Unlock Vault'}
         </button>
 
         <button
           ref={accountBtnRef}
           type="button"
-          className="stage-pill compact-pill"
-          style={{ borderColor: 'rgba(250, 248, 243, 0.45)', fontWeight: 700 }}
-          title="Account, Voice Router, Catalog, Drive Sync & Sign Out"
+          className="header-chip"
+          style={{ fontWeight: 700 }}
+          title="Account, Kosh Router, Catalog, Drive Sync & Sign Out"
           onClick={() => setOpenMenu((m) => (m === 'account' ? 'none' : 'account'))}
         >
-          👤 {session.provider === 'sandbox' ? 'Local' : session.email.split('@')[0].slice(0, 10)} ▾
+          {session.provider === 'sandbox' ? 'Local' : session.email.split('@')[0].slice(0, 12)} ▾
         </button>
       </div>
 
-      {/* POPOVER 1: PURSUIT & SCENARIO SWITCHER */}
       <ViewportPopover
         isOpen={openMenu === 'pursuit'}
         onClose={() => setOpenMenu('none')}
@@ -256,7 +211,7 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         width={345}
       >
         <div className="mono-tag" style={{ padding: '4px 8px', opacity: 0.72 }}>
-          PHASE A.1 · PURSUIT SCENARIOS
+          PURSUIT SCENARIOS
         </div>
         {PURSUIT_SCENARIOS.map((sc) => {
           const isAct = sc.id === activeScenarioId;
@@ -293,7 +248,6 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         </button>
       </ViewportPopover>
 
-      {/* POPOVER 2: STAMP PURSUIT CHECKPOINT */}
       <ViewportPopover
         isOpen={openMenu === 'save'}
         onClose={() => setOpenMenu('none')}
@@ -350,7 +304,6 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         ))}
       </ViewportPopover>
 
-      {/* POPOVER 3: ACCOUNT, VOICE ROUTER, CATALOG & SIGN-OUT */}
       <ViewportPopover
         isOpen={openMenu === 'account'}
         onClose={() => setOpenMenu('none')}
@@ -399,7 +352,7 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
             onOpenRouting();
           }}
         >
-          <span>🎙 Voice Agents API &amp; 6+1 Kosh Router</span>
+          <span>🎙 Kosh Voice Agents API &amp; 6+1 Router</span>
         </button>
 
         <button

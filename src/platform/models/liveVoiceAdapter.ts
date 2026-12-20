@@ -1,12 +1,12 @@
 import type { AgentPersonaConfig } from '../personas/agentPersonas';
 import {
   AcousticBargeInGuard,
+  makeZero16kPcmBase64,
   TurnEpochController,
   VaqiTracker,
   verifyActionReceiptGuard,
 } from '../voice/bargeInGuard';
 import {
-  DOMAIN_KEYTERM_LEXICON,
   type ConversationalTurnPhase,
   type RoomAcousticsMode,
   type VaqiTelemetrySnapshot,
@@ -65,8 +65,8 @@ export interface LiveSessionSnapshot {
   paused: boolean;
   listeningEnabled: boolean;
   autoPauseAfterTurn: boolean;
-  transportMode: 'live_socket' | 'sarvam_hybrid' | 'deepgram_agent_socket' | 'kosh_cascade' | 'browser_speech' | 'local_simulation';
-  activeModelId: 'gemini-live-1' | 'gemini-live-duplex-1' | 'deepgram-voice-agent-api' | 'kosh-voice-modular-cascade' | 'browser-web-speech';
+  transportMode: 'live_socket' | 'sarvam_hybrid' | 'kosh_cascade' | 'browser_speech' | 'local_simulation';
+  activeModelId: 'gemini-live-1' | 'gemini-live-duplex-1' | 'kosh-voice-modular-cascade' | 'browser-web-speech';
   activeLocaleTag: string;
   multilingualRoomActive: boolean;
   interactionMode: RoomInteractionMode;
@@ -213,6 +213,8 @@ export class LiveVoiceAdapter {
   private playbackCtx: AudioContext | null = null;
   private nextPlaybackTime = 0;
   private scheduledSources = new Set<AudioBufferSourceNode>();
+  private playbackDrainTimer: ReturnType<typeof setTimeout> | null = null;
+  private playbackEndedAtMs = 0;
   private speechRec: SpeechRecognitionLike | null = null;
   private pendingInputTranscript = '';
   private pendingOutputTranscript = '';
@@ -644,9 +646,11 @@ export class LiveVoiceAdapter {
     this.emit();
   }
 
-  private resolveDeepgramKey(): string {
-    if (!this.vault || !this.vault.isVaultUnlocked()) return '';
-    return (this.vault.getProviderKey('deepgram') || '').trim();
+  private isInProtectedPlaybackWindow(): boolean {
+    return (
+      this.state.agentSpeaking ||
+      (this.playbackEndedAtMs > 0 && Date.now() - this.playbackEndedAtMs < 550)
+    );
   }
 
   private resolveSarvamKey(): string {
@@ -700,6 +704,11 @@ export class LiveVoiceAdapter {
   }
 
   private stopAllScheduledPlayback(): void {
+    if (this.playbackDrainTimer) {
+      clearTimeout(this.playbackDrainTimer);
+      this.playbackDrainTimer = null;
+    }
+    const wasSpeaking = this.state.agentSpeaking || this.scheduledSources.size > 0;
     this.scheduledSources.forEach((src) => {
       try {
         src.stop();
@@ -710,6 +719,9 @@ export class LiveVoiceAdapter {
     this.scheduledSources.clear();
     if (this.playbackCtx) {
       this.nextPlaybackTime = this.playbackCtx.currentTime;
+    }
+    if (wasSpeaking) {
+      this.playbackEndedAtMs = Date.now();
     }
     this.state.agentSpeaking = false;
     this.bargeInGuard.resetPlaybackWindow();
@@ -733,13 +745,18 @@ export class LiveVoiceAdapter {
     return this.playbackCtx;
   }
 
-  private enqueue24kPcmPlayback(pcmBase64: string): void {
-    if (this.state.speakerMuted || this.state.paused) return;
+  private enqueue24kPcmPlayback(pcmBase64: string, allowWhileMicPaused = false): void {
+    if (this.state.speakerMuted || (this.state.paused && !allowWhileMicPaused)) return;
     const ctx = this.ensurePlaybackContext();
     if (!ctx) return;
 
     const samples = decode24kPcmBase64ToFloat32(pcmBase64);
     if (samples.length === 0) return;
+
+    if (this.playbackDrainTimer) {
+      clearTimeout(this.playbackDrainTimer);
+      this.playbackDrainTimer = null;
+    }
 
     const audioBuffer = ctx.createBuffer(1, samples.length, 24000);
     audioBuffer.getChannelData(0).set(samples);
@@ -748,9 +765,11 @@ export class LiveVoiceAdapter {
     source.buffer = audioBuffer;
     source.connect(ctx.destination);
 
-    const startAt = Math.max(ctx.currentTime + 0.015, this.nextPlaybackTime);
+    const minHorizon = ctx.currentTime + (this.state.agentSpeaking ? 0.015 : 0.11);
+    const startAt = Math.max(minHorizon, this.nextPlaybackTime);
     this.nextPlaybackTime = startAt + audioBuffer.duration;
     this.scheduledSources.add(source);
+
     if (!this.state.agentSpeaking) {
       this.state.agentSpeaking = true;
       this.state.metaProgressCue = null;
@@ -767,26 +786,32 @@ export class LiveVoiceAdapter {
     source.onended = () => {
       this.scheduledSources.delete(source);
       if (this.scheduledSources.size === 0 && this.state.agentSpeaking) {
-        this.state.agentSpeaking = false;
-        this.bargeInGuard.resetPlaybackWindow();
-        this.state.turnPhase = this.state.listeningEnabled ? 'listening' : 'idle';
-        this.emitLifecycleEvent('AgentAudioDone', 'Playback finished');
-        this.emit();
+        if (this.playbackDrainTimer) clearTimeout(this.playbackDrainTimer);
+        this.playbackDrainTimer = setTimeout(() => {
+          this.playbackDrainTimer = null;
+          if (this.scheduledSources.size === 0 && this.state.agentSpeaking) {
+            this.state.agentSpeaking = false;
+            this.playbackEndedAtMs = Date.now();
+            this.bargeInGuard.resetPlaybackWindow();
+            this.state.turnPhase =
+              this.state.connected && this.state.listeningEnabled && !this.state.paused
+                ? 'listening'
+                : 'idle';
+            this.emitLifecycleEvent('AgentAudioDone', 'Playback finished');
+            this.emit();
+          }
+        }, 180);
       }
     };
 
     source.start(startAt);
   }
 
-  private async synthesizeSarvamBulbulSpeech(text: string): Promise<void> {
-    if (this.state.speakerMuted || this.state.paused) return;
+  private async synthesizeSarvamBulbulSpeech(text: string, allowWhileMicPaused = false): Promise<boolean> {
+    if (this.state.speakerMuted || (this.state.paused && !allowWhileMicPaused)) return false;
     const sarvamKey = this.resolveSarvamKey();
     const clean = text.replace(/^[^:]{2,18}:\s*/, '').trim();
-    if (!clean) return;
-    if (!sarvamKey) {
-      this.speakWithBrowserTts(clean);
-      return;
-    }
+    if (!clean || !sarvamKey) return false;
 
     try {
       const targetLang =
@@ -807,14 +832,11 @@ export class LiveVoiceAdapter {
           model: 'bulbul:v2',
         }),
       });
-      if (!resp.ok) {
-        this.speakWithBrowserTts(clean);
-        return;
-      }
+      if (!resp.ok) return false;
       const data = (await resp.json()) as { audios?: string[] };
       const wavB64 = data.audios?.[0];
       const ctx = this.ensurePlaybackContext();
-      if (!wavB64 || !ctx || this.state.paused) return;
+      if (!wavB64 || !ctx || (this.state.paused && !allowWhileMicPaused)) return false;
 
       const decodedBuffer = await ctx.decodeAudioData(b64ToArrayBuffer(wavB64));
       const source = ctx.createBufferSource();
@@ -830,12 +852,14 @@ export class LiveVoiceAdapter {
         this.scheduledSources.delete(source);
         if (this.scheduledSources.size === 0) {
           this.state.agentSpeaking = false;
+          this.playbackEndedAtMs = Date.now();
           this.emit();
         }
       };
       source.start(startAt);
+      return true;
     } catch {
-      this.speakWithBrowserTts(clean);
+      return false;
     }
   }
 
@@ -894,27 +918,31 @@ export class LiveVoiceAdapter {
       const inputData = event.inputBuffer.getChannelData(0);
       const { b64, rms } = downsampleTo16kPcmBase64(inputData, actualRate);
       const frameDurationMs = Math.max(20, Math.round((inputData.length / Math.max(8000, actualRate)) * 1000));
+      const outSamples16k = Math.max(160, Math.floor(inputData.length / (actualRate / 16000)));
       const level = Math.min(1, Number((rms * 7.5).toFixed(2)));
       this.emitMicLevel(level);
 
+      const protectedPlayback = this.isInProtectedPlaybackWindow();
       const guardDecision = this.bargeInGuard.evaluateFrame({
         rms,
         frameDurationMs,
         pcmB64: b64,
-        agentSpeaking: this.state.agentSpeaking,
+        agentSpeaking: protectedPlayback,
       });
 
       if (guardDecision.falseBargeInSuppressed) {
         this.state.vadSuppressedFrames += 1;
         this.vaqiTracker.recordSuppressedFalseBargeIn();
-        this.emitLifecycleEvent('FalseBargeInSuppressed', `Suppressed transient spike (RMS ${rms.toFixed(3)}) during agent speech`);
-        this.emit();
+        if (this.ws && this.ws.readyState === WebSocket.OPEN && this.setupDone) {
+          this.send16kPcmFrameToActiveSocket(makeZero16kPcmBase64(outSamples16k));
+        }
         return;
       }
 
       if (guardDecision.bargeInConfirmed) {
         this.epochController.cancelInFlightWork('verified_acoustic_barge_in');
         this.stopAllScheduledPlayback();
+        this.playbackEndedAtMs = 0;
         this.state.metaProgressCue = null;
         this.state.turnPhase = 'user_speaking';
         this.vaqiTracker.recordTrueBargeIn();
@@ -929,6 +957,9 @@ export class LiveVoiceAdapter {
       }
 
       if (!guardDecision.forwardUserAudio) {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN && this.setupDone) {
+          this.send16kPcmFrameToActiveSocket(makeZero16kPcmBase64(outSamples16k));
+        }
         return;
       }
 
@@ -959,10 +990,6 @@ export class LiveVoiceAdapter {
 
   private send16kPcmFrameToActiveSocket(pcm16B64: string): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
-    if (this.state.transportMode === 'deepgram_agent_socket') {
-      this.ws.send(b64ToArrayBuffer(pcm16B64));
-      return;
-    }
     this.ws.send(
       JSON.stringify({
         realtimeInput: {
@@ -975,245 +1002,128 @@ export class LiveVoiceAdapter {
     );
   }
 
-  private async synthesizeDeepgramAuraSpeech(text: string): Promise<boolean> {
-    if (this.state.speakerMuted || this.state.paused) return false;
-    const dgKey = this.resolveDeepgramKey();
+  private async synthesizeGeminiApiTts(
+    text: string,
+    allowWhileMicPaused = false
+  ): Promise<boolean> {
+    if (this.state.speakerMuted || (this.state.paused && !allowWhileMicPaused)) return false;
+    const gKey = this.resolveGoogleKey();
     const clean = text.replace(/^[^:]{2,22}:\s*/, '').trim();
-    if (!dgKey || !clean) return false;
+    if (!gKey || !clean) return false;
 
-    try {
-      const voiceModel =
-        this.state.persona.gender === 'female' ? 'aura-2-thalia-en' : 'aura-2-orion-en';
-      const resp = await fetch(
-        `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(voiceModel)}&encoding=linear16&sample_rate=24000`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Token ${dgKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ text: clean.slice(0, 650) }),
+    const voiceName = this.state.persona.voiceId || 'Orus';
+    const ttsModels = ['gemini-2.5-flash-preview-tts', 'gemini-2.0-flash'];
+
+    for (let m = 0; m < ttsModels.length; m++) {
+      const modelId = ttsModels[m];
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(gKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text:
+                        modelId.includes('tts')
+                          ? clean.slice(0, 780)
+                          : `Read the following architectural briefing aloud clearly and concisely without adding commentary: ${clean.slice(0, 750)}`,
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName,
+                    },
+                  },
+                },
+              },
+            }),
+          }
+        );
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                inlineData?: { mimeType?: string; data?: string };
+              }>;
+            };
+          }>;
+        };
+        const parts = json.candidates?.[0]?.content?.parts || [];
+        const audioPart = parts.find((p) => Boolean(p.inlineData?.data));
+        if (audioPart?.inlineData?.data) {
+          this.enqueue24kPcmPlayback(audioPart.inlineData.data, allowWhileMicPaused);
+          this.vault?.recordWalletLedgerEntry?.({
+            appId: this.appId,
+            capability: 'tts_briefing',
+            providerId: 'google',
+            modelId,
+            actualCostUsd: 0.0018,
+            inputTokens: Math.ceil(clean.length / 4),
+            outputTokens: 90,
+            durationMs: 180,
+            note: `Kosh API Voice-Over (${this.state.persona.name} · ${voiceName})`,
+          });
+          return true;
         }
-      );
-      if (!resp.ok) return false;
-      const arrBuf = await resp.arrayBuffer();
-      const bytes = new Uint8Array(arrBuf);
-      const pcmBytes =
-        bytes.length > 44 && bytes[0] === 0x52 && bytes[1] === 0x49
-          ? bytes.subarray(44)
-          : bytes;
-      let bin = '';
-      for (let i = 0; i < pcmBytes.length; i++) bin += String.fromCharCode(pcmBytes[i]);
-      this.enqueue24kPcmPlayback(btoa(bin));
-      return true;
-    } catch {
-      return false;
+      } catch {
+        // try next model
+      }
     }
+    return false;
   }
 
-  private async openDeepgramVoiceAgentWebSocket(
-    deepgramKey: string
-  ): Promise<void> {
-    this.activeSocketSignature = this.computeSocketSignature();
-    const sock = new WebSocket('wss://api.deepgram.com/v1/agent/converse', [
-      'token',
-      deepgramKey,
-    ]);
-    sock.binaryType = 'arraybuffer';
-    this.ws = sock;
-    this.setupDone = false;
+  public async narrateTextViaApi(text: string): Promise<void> {
+    const browserSpeaking =
+      typeof window !== 'undefined' && Boolean(window.speechSynthesis?.speaking);
+    if (this.state.agentSpeaking || browserSpeaking) {
+      this.manualInterruptNow();
+      return;
+    }
 
-    const dgVoice =
-      this.state.persona.gender === 'female' ? 'aura-2-thalia-en' : 'aura-2-orion-en';
+    const clean = text.trim();
+    if (!clean || this.state.speakerMuted) return;
 
-    sock.onopen = () => {
-      const settingsMsg = {
-        type: 'Settings',
-        audio: {
-          input: { encoding: 'linear16', sample_rate: 16000 },
-          output: { encoding: 'linear16', sample_rate: 24000, container: 'none' },
-        },
-        agent: {
-          language: (this.localeConfig.bcp47LanguageCode || 'en').split('-')[0],
-          listen: {
-            provider: {
-              type: 'deepgram',
-              model: 'nova-3',
-              keyterms: DOMAIN_KEYTERM_LEXICON,
-            },
-          },
-          think: {
-            provider: { type: 'open_ai', model: 'gpt-4o-mini', temperature: 0.25 },
-            prompt: [
-              this.localeConfig.geoDictionInstruction ||
-                `You are ${this.state.persona.name}, executive AI infrastructure co-architect.`,
-              'Keep spoken replies natural and concise (2 to 3 sentences). Invoke tools before confirming workspace changes.',
-              this.systemPromptExtra,
-            ]
-              .filter(Boolean)
-              .join(' '),
-            ...(this.toolDeclarations.length > 0
-              ? {
-                  functions: this.toolDeclarations.map((td) => ({
-                    name: td.name,
-                    description: td.description,
-                    parameters: td.parameters,
-                  })),
-                }
-              : {}),
-          },
-          speak: {
-            provider: { type: 'deepgram', model: dgVoice },
-          },
-        },
-      };
-      sock.send(JSON.stringify(settingsMsg));
-    };
+    if (
+      this.state.connected &&
+      !this.state.paused &&
+      (this.state.transportMode === 'live_socket' ||
+        this.state.transportMode === 'sarvam_hybrid') &&
+      this.ws &&
+      this.ws.readyState === WebSocket.OPEN &&
+      this.setupDone
+    ) {
+      this.sendLiveTextTurn(
+        `Deliver a concise 2-sentence spoken architectural voice-over of this track: ${clean}`
+      );
+      return;
+    }
 
-    sock.onmessage = async (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        const bytes = new Uint8Array(event.data);
-        let bin = '';
-        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-        if (bin.length > 0) {
-          this.enqueue24kPcmPlayback(btoa(bin));
-        }
-        return;
-      }
+    if (this.localeConfig.voiceEngine === 'sarvam_bulbul' && this.resolveSarvamKey()) {
+      const okSarvam = await this.synthesizeSarvamBulbulSpeech(clean, true);
+      if (okSarvam) return;
+    }
 
-      const rawText =
-        typeof event.data === 'string'
-          ? event.data
-          : event.data instanceof Blob
-            ? await event.data.text()
-            : '';
-      if (!rawText) return;
+    if (this.resolveGoogleKey()) {
+      const okGemini = await this.synthesizeGeminiApiTts(clean, true);
+      if (okGemini) return;
+    }
 
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(rawText) as Record<string, unknown>;
-      } catch {
-        return;
-      }
+    if (this.resolveSarvamKey()) {
+      const okSarvamFallback = await this.synthesizeSarvamBulbulSpeech(clean, true);
+      if (okSarvamFallback) return;
+    }
 
-      const evType = String(msg.type || '');
-      if (evType === 'Welcome' || evType === 'SettingsApplied') {
-        this.setupDone = true;
-        this.state.connecting = false;
-        this.state.connected = true;
-        this.state.transportMode = 'deepgram_agent_socket';
-        this.state.activeModelId = 'deepgram-voice-agent-api';
-        this.state.turnPhase = this.state.listeningEnabled ? 'listening' : 'idle';
-        this.emitLifecycleEvent(evType === 'Welcome' ? 'SessionWelcome' : 'SettingsApplied');
-        this.emit();
-        return;
-      }
-
-      if (evType === 'UserStartedSpeaking') {
-        this.epochController.startNewTurnEpoch();
-        this.stopAllScheduledPlayback();
-        this.state.turnPhase = 'user_speaking';
-        this.emitLifecycleEvent('UserStartedSpeaking');
-        this.emit();
-        return;
-      }
-
-      if (evType === 'AgentThinking') {
-        this.vaqiTracker.markUserEndOfTurn();
-        this.state.turnPhase = 'agent_thinking';
-        this.emitLifecycleEvent('AgentThinking');
-        this.epochController.armMetaProgressTimer(1100, () => {
-          this.state.metaProgressCue = `${this.state.persona.name} is checking pursuit constraints...`;
-          this.vaqiTracker.recordMetaProgressCue();
-          this.emitLifecycleEvent('MetaProgressCue', this.state.metaProgressCue);
-          this.emit();
-        });
-        this.emit();
-        return;
-      }
-
-      if (evType === 'ConversationText') {
-        const role = String(msg.role || 'assistant');
-        const content = String(msg.content || '').trim();
-        if (content) {
-          if (role === 'user') {
-            this.pushTranscriptAndNormalize('user', content);
-          } else {
-            this.epochController.clearMetaProgressTimer();
-            this.state.metaProgressCue = null;
-            this.pushTranscriptAndNormalize('agent', content, false, this.state.persona.name);
-            this.vault?.recordWalletLedgerEntry?.({
-              appId: this.appId,
-              capability: 'live_voice',
-              providerId: 'deepgram',
-              modelId: 'deepgram-voice-agent-api',
-              actualCostUsd: 0.011,
-              inputTokens: 120,
-              outputTokens: 140,
-              durationMs: 220,
-              note: 'Deepgram Managed Voice Agent turn',
-            });
-          }
-        }
-        return;
-      }
-
-      if (evType === 'FunctionCallRequest') {
-        const fnName = String(msg.function_name || msg.name || '');
-        const fnCallId = String(msg.function_call_id || msg.id || `dg-fc-${Date.now()}`);
-        const fnArgs = (msg.input as Record<string, unknown>) || {};
-        this.state.turnPhase = 'tool_executing';
-        this.emitLifecycleEvent('FunctionCallRequest', fnName);
-        this.emit();
-
-        let output = 'Executed.';
-        try {
-          if (this.toolHandler) {
-            output = await this.toolHandler(fnName, fnArgs);
-          }
-          this.epochController.recordToolReceipt(fnName);
-          this.vaqiTracker.recordVerifiedActionReceipt();
-          this.emitLifecycleEvent('FunctionCallReceipt', fnName);
-        } catch (err: unknown) {
-          output = err instanceof Error ? err.message : 'Function execution failed.';
-        }
-
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(
-            JSON.stringify({
-              type: 'FunctionCallResponse',
-              function_call_id: fnCallId,
-              output,
-            })
-          );
-        }
-        this.emit();
-        return;
-      }
-
-      if (evType === 'AgentAudioDone') {
-        this.epochController.clearMetaProgressTimer();
-        this.state.metaProgressCue = null;
-        this.state.turnPhase = this.state.listeningEnabled ? 'listening' : 'idle';
-        this.emitLifecycleEvent('AgentAudioDone');
-        this.emit();
-      }
-    };
-
-    sock.onerror = () => {
-      if (this.intentionalClose) return;
-      this.state.lastError = 'Deepgram Voice Agent connection failed — falling back to Kosh Cascade.';
-      this.startBrowserSpeechFallback(this.state.listeningEnabled);
-    };
-
-    sock.onclose = () => {
-      if (this.intentionalClose) return;
-      if (this.ws === sock) {
-        this.ws = null;
-        this.setupDone = false;
-        this.disconnect(true);
-      }
-    };
+    this.speakWithBrowserTts(clean, true);
   }
 
   private startBrowserSpeechFallback(startListening: boolean): void {
@@ -1288,13 +1198,17 @@ export class LiveVoiceAdapter {
               this.state.metaProgressCue = null;
               if (signal.aborted || this.state.paused || !reply) return;
               this.pushTranscriptAndNormalize('agent', reply.replace(/^[^:]{2,20}:\s*/, ''), false, this.state.persona.name);
-              if (this.resolveDeepgramKey()) {
-                const ok = await this.synthesizeDeepgramAuraSpeech(reply);
+              if (this.localeConfig.voiceEngine === 'sarvam_bulbul' && this.resolveSarvamKey()) {
+                const ok = await this.synthesizeSarvamBulbulSpeech(reply);
+                if (ok) return;
+              }
+              if (this.resolveGoogleKey()) {
+                const ok = await this.synthesizeGeminiApiTts(reply);
                 if (ok) return;
               }
               if (this.resolveSarvamKey()) {
-                await this.synthesizeSarvamBulbulSpeech(reply);
-                return;
+                const ok = await this.synthesizeSarvamBulbulSpeech(reply);
+                if (ok) return;
               }
               this.vaqiTracker.markAgentStartedSpeaking();
               this.speakWithBrowserTts(reply);
@@ -1336,10 +1250,10 @@ export class LiveVoiceAdapter {
     this.emit();
   }
 
-  public speakWithBrowserTts(text: string): void {
+  public speakWithBrowserTts(text: string, allowWhileMicPaused = false): void {
     if (
       this.state.speakerMuted ||
-      this.state.paused ||
+      (this.state.paused && !allowWhileMicPaused) ||
       typeof window === 'undefined' ||
       !window.speechSynthesis
     ) {
@@ -1414,32 +1328,6 @@ export class LiveVoiceAdapter {
         this.emitLifecycleEvent('SessionWelcome', 'Kosh Composable Cascade active');
         this.emit();
       }
-      return;
-    }
-
-    if (this.state.activeVoiceDriver === 'deepgram_voice_agent') {
-      const dgKey = this.resolveDeepgramKey();
-      if (!dgKey) {
-        this.state.lastError =
-          'Add your Deepgram API key in Key Vault for Deepgram Voice Agent API — using Kosh Cascade fallback.';
-        this.startBrowserSpeechFallback(shouldListen);
-        return;
-      }
-      if (shouldListen) {
-        try {
-          await this.startMicrophoneCapture();
-        } catch (err: unknown) {
-          this.state.connecting = false;
-          this.state.listeningEnabled = false;
-          this.state.lastError =
-            err instanceof Error ? err.message : 'Microphone permission denied.';
-          this.emit();
-          return;
-        }
-      } else {
-        this.ensurePlaybackContext();
-      }
-      await this.openDeepgramVoiceAgentWebSocket(dgKey);
       return;
     }
 
@@ -1612,9 +1500,14 @@ export class LiveVoiceAdapter {
 
       if (sc) {
         if (sc.interrupted) {
-          this.stopAllScheduledPlayback();
-          this.pendingOutputTranscript = '';
-          this.emit();
+          if (this.isInProtectedPlaybackWindow() && !this.bargeInGuard.isBargeInUnlocked()) {
+            this.state.vadSuppressedFrames += 1;
+            this.vaqiTracker.recordSuppressedFalseBargeIn();
+          } else {
+            this.stopAllScheduledPlayback();
+            this.pendingOutputTranscript = '';
+            this.emit();
+          }
         }
 
         if (sc.inputTranscription?.text) {
@@ -1654,7 +1547,9 @@ export class LiveVoiceAdapter {
               this.state.persona.name
             );
             if (useSarvamHybrid && !this.state.paused) {
-              void this.synthesizeSarvamBulbulSpeech(finalReply);
+              void this.synthesizeSarvamBulbulSpeech(finalReply).then((ok) => {
+                if (!ok) this.speakWithBrowserTts(finalReply);
+              });
             }
           }
           this.epochController.clearMetaProgressTimer();
