@@ -110,7 +110,7 @@ interface SavedUiPreferences {
   dockCollapsed: boolean;
 }
 
-const UI_PREFS_STORAGE_KEY = 'anchor_ui_prefs_v43';
+const UI_PREFS_STORAGE_KEY = 'anchor_ui_prefs_v44';
 
 function loadSavedUiPreferences(): SavedUiPreferences {
   if (typeof window === 'undefined') {
@@ -2784,7 +2784,7 @@ export default function App() {
               </button>
             </div>
             {saveMenuOpen && (
-              <div className="tools-popover" style={{ minWidth: 260, padding: 10 }}>
+              <div className="tools-popover tools-popover-left" style={{ minWidth: 260, padding: 10 }}>
                 <div className="mono-tag" style={{ opacity: 0.78, marginBottom: 4 }}>
                   SAVE NAMED SNAPSHOT
                 </div>
@@ -2843,6 +2843,15 @@ export default function App() {
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            className={'stage-pill ' + (!dockCollapsed ? 'vault-unlocked' : 'vault-locked')}
+            title={dockCollapsed ? 'Show Speaker & Open Message Board' : 'Hide Speaker Dock for Full White Space'}
+            onClick={() => setDockCollapsed((d) => !d)}
+          >
+            {dockCollapsed ? '🎙 Speaker (Off)' : '🎙 Speaker'}
+          </button>
 
           <button
             type="button"
@@ -3532,6 +3541,8 @@ export default function App() {
           onExportAcceptedDossier={handleExportSanitizedBriefingMd}
           onDownloadArtifact={handleDownloadSingleArtifact}
           onRunBoundedOptLoop={() => void handleRunBoundedOptLoop()}
+          dockCollapsed={dockCollapsed}
+          onToggleDock={() => setDockCollapsed((d) => !d)}
         />
       </main>
 

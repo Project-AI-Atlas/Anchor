@@ -43,6 +43,7 @@ import {
   type FinancialGateState,
 } from './FinancialGatePanel';
 import { MandalaSpatialBoard } from './MandalaSpatialBoard';
+import { Mdc3DStudioCanvas } from './Mdc3DStudioCanvas';
 import { MdcVisualBuilder } from './MdcVisualBuilder';
 import { SolutionWalkthroughPanel } from './SolutionWalkthroughPanel';
 
@@ -98,6 +99,8 @@ export interface DynamicWhiteboardStageProps {
   onExportAcceptedDossier: () => void;
   onDownloadArtifact: (artifact: StageArtifactItem) => void;
   onRunBoundedOptLoop: () => void;
+  dockCollapsed?: boolean;
+  onToggleDock?: () => void;
 }
 
 const SPAWN_OPTIONS: Array<{ kind: StageArtifactKind; label: string; role: string }> = [
@@ -165,10 +168,13 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
   onExportAcceptedDossier,
   onDownloadArtifact,
   onRunBoundedOptLoop,
+  dockCollapsed = false,
+  onToggleDock,
 }) => {
   const [spawnMenuOpen, setSpawnMenuOpen] = useState<boolean>(false);
   const [statusFilter, setStatusFilter] = useState<'active_all' | 'accepted' | 'on_hold' | 'rejected'>('active_all');
   const [showDeepMath, setShowDeepMath] = useState<boolean>(true);
+  const [adjustOpenById, setAdjustOpenById] = useState<Record<string, boolean>>({});
   const [walkthroughStep, setWalkthroughStep] = useState<number>(0);
 
   const visibleArtifacts = useMemo(() => {
@@ -229,7 +235,6 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
     const mdc = deal.sizing.mdcSummary;
     const cmp = deal.sizing.computeSummary;
     const integratedCdu = Boolean(cmp?.integratedInRackCdu);
-    const racksToDraw = Math.min(8, Math.max(1, env.totalRacks));
 
     return (
       <div style={{ display: 'grid', gap: 10 }}>
@@ -282,109 +287,7 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
         </div>
 
         {page === 0 && (
-          <div style={{ display: 'grid', gap: 8 }}>
-            <div className="mono-tag" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-              <span>
-                3D Isometric Cutout: <strong>{mdc?.containerCount ?? 1}x {env.maxSingleRackWeightKg > 1800 || integratedCdu ? '13.5m Wide-Body Heavy 2MW Bay' : '40ft High-Cube Pod'}</strong>
-              </span>
-              <span style={{ color: integratedCdu ? 'var(--status-ok)' : 'var(--anvaya-ink-muted)' }}>
-                {integratedCdu
-                  ? '✓ Integrated In-Rack CDU (Zero External Row CDUs)'
-                  : 'External In-Row CDU Bay Active'}
-              </span>
-            </div>
-
-            <svg
-              viewBox="0 0 760 280"
-              style={{
-                width: '100%',
-                height: 'auto',
-                background: 'var(--anvaya-surface)',
-                borderRadius: 10,
-                border: '1px solid var(--anvaya-border)',
-              }}
-            >
-              <polygon
-                points="70,195 450,95 695,155 315,255"
-                fill="var(--anvaya-surface-muted)"
-                stroke="var(--anvaya-ink-muted)"
-                strokeWidth="1.5"
-              />
-              <polygon
-                points="70,195 70,70 450,15 450,95"
-                fill="rgba(74,107,93,0.12)"
-                stroke="var(--anvaya-ink-muted)"
-                strokeWidth="1.2"
-              />
-              <polygon
-                points="450,15 695,75 695,155 450,95"
-                fill="rgba(0,119,182,0.10)"
-                stroke="var(--anvaya-ink-muted)"
-                strokeWidth="1.2"
-              />
-              <line x1="120" y1="68" x2="540" y2="120" stroke="#D8522B" strokeWidth="4" />
-              <line x1="120" y1="78" x2="540" y2="130" stroke="#0077B6" strokeWidth="3.5" strokeDasharray="7 3" />
-              <text x="128" y="58" fontSize="10" fontWeight="bold" fill="#D8522B">
-                Overhead 800A Busway + W40 Warm-Water Supply/Return Headers
-              </text>
-
-              {Array.from({ length: racksToDraw }).map((_, i) => {
-                const bx = 140 + i * 48;
-                const by = 185 - i * 9 + i * 7;
-                const isDlc = i < env.dlcRacks;
-                const fillFront = isDlc ? '#005F8F' : '#3E6254';
-                const fillTop = isDlc ? '#0088CC' : '#588270';
-                const fillSide = isDlc ? '#004266' : '#2C493E';
-                return (
-                  <g key={`iso-${i}`}>
-                    <polygon
-                      points={`${bx},${by} ${bx + 28},${by - 7} ${bx + 28},${by - 88} ${bx},${by - 81}`}
-                      fill={fillFront}
-                      stroke="#FFFFFF"
-                      strokeWidth="0.9"
-                    />
-                    <polygon
-                      points={`${bx + 28},${by - 7} ${bx + 42},${by - 2} ${bx + 42},${by - 83} ${bx + 28},${by - 88}`}
-                      fill={fillSide}
-                      stroke="#FFFFFF"
-                      strokeWidth="0.7"
-                    />
-                    <polygon
-                      points={`${bx},${by - 81} ${bx + 28},${by - 88} ${bx + 42},${by - 83} ${bx + 14},${by - 76}`}
-                      fill={fillTop}
-                      stroke="#FFFFFF"
-                      strokeWidth="0.7"
-                    />
-                    {isDlc && integratedCdu && (
-                      <rect x={bx + 4} y={by - 18} width="20" height="8" rx="1.5" fill="#FFB600" />
-                    )}
-                    <text x={bx + 14} y={by - 42} textAnchor="middle" fontSize="8.5" fontWeight="bold" fill="#FFFFFF">
-                      {isDlc ? '265kW' : 'AIR'}
-                    </text>
-                    <text x={bx + 14} y={by - 30} textAnchor="middle" fontSize="8" fill="#E2E8F0">
-                      R{i + 1}
-                    </text>
-                  </g>
-                );
-              })}
-
-              <rect x="465" y="192" width="278" height="76" rx="8" fill="var(--anvaya-surface)" stroke="var(--anvaya-border)" />
-              <text x="478" y="211" fontSize="10.5" fontWeight="bold" fill="var(--anvaya-ink)">
-                Bay Spec ({mdc?.cityMatched} · {mdc?.seismicZone})
-              </text>
-              <text x="478" y="228" fontSize="9.8" fill="var(--anvaya-ink-muted)">
-                • {env.totalRacks} Racks ({env.dlcRacks} DLC / {env.airRacks} Air) · Peak {env.maxSingleRackWeightKg} kg
-              </text>
-              <text x="478" y="244" fontSize="9.8" fill="var(--anvaya-ink-muted)">
-                • {env.totalItLoadKw} kW IT → {mdc?.totalFacilityPowerKw} kW Grid (PUE {mdc?.estimatedPue})
-              </text>
-              <text x="478" y="260" fontSize="9.5" fill="#0077B6" fontWeight="bold">
-                {integratedCdu
-                  ? '• Gold Base Band = Integrated Redundant In-Rack CDU'
-                  : '• External Row CDU + Primary Loop Required'}
-              </text>
-            </svg>
-          </div>
+          <Mdc3DStudioCanvas deal={deal} />
         )}
 
         {page === 1 && (
@@ -523,142 +426,174 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
         const obj: CenterObjective = deal.brief.centerObjective ?? 'sovereign_ai_dc';
         const grav: WorkloadGravity = deal.brief.workloadGravity ?? 'mixed';
         const northStar = recommendNorthStarDefaults(obj, grav);
+        const isAdjusting = Boolean(adjustOpenById[artifact.id]);
         return (
           <div style={{ display: 'grid', gap: 12 }}>
-            <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <strong>Vision North Star (Center Objective × Workload Gravity)</strong>
-                <span className="mono-tag" style={{ color: 'var(--anvaya-accent)' }}>
-                  View: {dealViewMode.toUpperCase()}
-                </span>
+            {/* Visual Executive Summary (Click any tile to Deep-Dive) */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 700 }}>
+                  {deal.meta.clientName} &middot; {deal.brief.siteCity}
+                </div>
+                <div className="mono-tag" style={{ fontSize: 10.5, opacity: 0.82, marginTop: 2 }}>
+                  {obj.replace(/_/g, ' ').toUpperCase()} &times; {grav.replace(/_/g, ' ').toUpperCase()} &middot; View: {dealViewMode.toUpperCase()}
+                </div>
               </div>
-
-              <div className="form-grid-2">
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <strong>Client / Program &amp; City</strong>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      className="shell-input"
-                      value={deal.meta.clientName}
-                      onChange={(e) =>
-                        onMutateDeal('brief', (d) => {
-                          d.meta.clientName = e.target.value;
-                          return d;
-                        })
-                      }
-                    />
-                    <select
-                      className="shell-input"
-                      style={{ width: '48%' }}
-                      value={deal.brief.siteCity}
-                      onChange={(e) =>
-                        onMutateDeal('brief', (d) => {
-                          d.brief.siteCity = e.target.value;
-                          return d;
-                        })
-                      }
-                    >
-                      {catalog.facility.siteBaselines.map((s) => (
-                        <option key={s.city} value={s.city}>
-                          {s.city} ({s.designWetBulbC}°C WB)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </label>
-
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <strong>Center Objective × Workload Gravity</strong>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <select
-                      className="shell-input"
-                      value={obj}
-                      onChange={(e) => {
-                        const nextObj = e.target.value as CenterObjective;
-                        const rec = recommendNorthStarDefaults(nextObj, grav);
-                        onMutateDeal('brief', (d) => {
-                          d.brief.centerObjective = nextObj;
-                          d.brief.archetype = rec.archetype;
-                          d.brief.useCase.workloadProfile = rec.workloadProfile;
-                          d.brief.selectedComputeSkuId = rec.recommendedRackSkuId;
-                          d.brief.redundancyTier = rec.redundancyTier;
-                          d.sizing.networkTopologyChoice = rec.recommendedTopology;
-                          return d;
-                        });
-                      }}
-                    >
-                      <option value="sovereign_ai_dc">Sovereign AI DC</option>
-                      <option value="commercial_ai_factory">Commercial AI Factory</option>
-                      <option value="frontier_ai_lab">Frontier AI Lab</option>
-                      <option value="in_department_hub">In-Department Hub</option>
-                    </select>
-                    <select
-                      className="shell-input"
-                      value={grav}
-                      onChange={(e) => {
-                        const nextGrav = e.target.value as WorkloadGravity;
-                        const rec = recommendNorthStarDefaults(obj, nextGrav);
-                        onMutateDeal('brief', (d) => {
-                          d.brief.workloadGravity = nextGrav;
-                          d.brief.useCase.workloadProfile = rec.workloadProfile;
-                          d.sizing.networkTopologyChoice = rec.recommendedTopology;
-                          return d;
-                        });
-                      }}
-                    >
-                      <option value="training">Training</option>
-                      <option value="inference">Inference</option>
-                      <option value="agentic_long_context">Agentic / Long-Context</option>
-                      <option value="mixed">Mixed Train + Infer</option>
-                    </select>
-                  </div>
-                </label>
-              </div>
-
-              <div className="mono-tag" style={{ fontSize: 11, opacity: 0.88 }}>
-                North Star Default: {northStar.rationale}
-              </div>
+              <button
+                type="button"
+                className={'shell-btn ' + (isAdjusting ? 'primary' : '')}
+                style={{ padding: '4px 10px', fontSize: 11 }}
+                onClick={() =>
+                  setAdjustOpenById((prev) => ({ ...prev, [artifact.id]: !prev[artifact.id] }))
+                }
+              >
+                {isAdjusting ? '✓ Done Adjusting' : '✎ Adjust Mandate'}
+              </button>
             </div>
 
-            {dealViewMode === 'executive' && (
-              <div
-                className="card-calm"
-                style={{ marginBottom: 0, borderColor: 'var(--anvaya-accent)', display: 'grid', gap: 6 }}
+            <div className="kpi-grid">
+              <button
+                type="button"
+                className="kpi-tile-interactive"
+                onClick={() => onOpenDeepDive(0)}
               >
-                <strong>Executive Sign-Off Preview (Gate 1–5 Governance Ready)</strong>
-                <div className="kpi-grid">
-                  <div className="kpi-tile">
-                    <div className="mono-tag">PLATFORM &amp; FOOTPRINT</div>
-                    <strong>{cmp?.totalGpus ?? 0} GPUs · {env.totalRacks} Racks</strong>
-                    <div className="mono-tag" style={{ fontSize: 10 }}>
-                      {cmp?.integratedInRackCdu ? '265 kW In-Rack CDU' : cmp?.skuIdUsed}
+                <div className="mono-tag" style={{ opacity: 0.72 }}>COMPUTE &amp; RACKS ↗</div>
+                <strong style={{ fontSize: 17 }}>{cmp?.totalGpus ?? 0} GPUs</strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  {env.totalRacks} racks · {cmp?.integratedInRackCdu ? '265 kW In-Rack CDU' : cmp?.skuIdUsed}
+                </div>
+              </button>
+              <button
+                type="button"
+                className="kpi-tile-interactive"
+                onClick={() => onOpenDeepDive(3)}
+              >
+                <div className="mono-tag" style={{ opacity: 0.72 }}>FACILITY &amp; PUE ↗</div>
+                <strong style={{ fontSize: 17 }}>{env.totalItLoadKw} kW IT</strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  Grid {mdc?.totalFacilityPowerKw ?? 0} kW · PUE {mdc?.estimatedPue ?? 1.18} ({mdc?.seismicZone})
+                </div>
+              </button>
+              <button
+                type="button"
+                className="kpi-tile-interactive"
+                onClick={() => onOpenDeepDive(4)}
+              >
+                <div className="mono-tag" style={{ opacity: 0.72 }}>GOODPUT &amp; SLA ↗</div>
+                <strong style={{ fontSize: 17 }}>
+                  {deal.sizing.optimizationProfile.optimizedTokensPerSec.toLocaleString()} tok/s
+                </strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  {deal.sizing.optimizationProfile.expectedThroughputMultiplier}x · TTFT {deal.sizing.optimizationProfile.optimizedTtftMs}ms
+                </div>
+              </button>
+              <button
+                type="button"
+                className="kpi-tile-interactive"
+                onClick={() => onOpenDeepDive(5)}
+              >
+                <div className="mono-tag" style={{ opacity: 0.72 }}>
+                  {financialGate.unlocked ? `COMMERCIAL (${financialGate.currency}) ↗` : 'ASSURANCE POSTURE ↗'}
+                </div>
+                <strong style={{ fontSize: 17, color: 'var(--anvaya-accent)' }}>
+                  {financialGate.unlocked
+                    ? formatMoneyInCurrency(deal.commercial.totalCustomerPriceInclTax, financialGate.currency, activeFxRate)
+                    : `${deal.critique.flags.length} Red-Team Flag(s)`}
+                </strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  {showDealDeskCosts
+                    ? `GM ${deal.commercial.grossMarginPctActual}%`
+                    : `Dossier Accepted: ${acceptedCount}`}
+                </div>
+              </button>
+            </div>
+
+            <div className="mono-tag" style={{ fontSize: 11, opacity: 0.85, padding: '7px 10px', borderRadius: 8, background: 'var(--anvaya-surface)', border: '1px solid var(--anvaya-border)' }}>
+              North Star Guidance: {northStar.rationale}
+            </div>
+
+            {isAdjusting && (
+              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
+                <div className="form-grid-2">
+                  <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                    <strong>Client / Program &amp; City</strong>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="shell-input"
+                        value={deal.meta.clientName}
+                        onChange={(e) =>
+                          onMutateDeal('brief', (d) => {
+                            d.meta.clientName = e.target.value;
+                            return d;
+                          })
+                        }
+                      />
+                      <select
+                        className="shell-input"
+                        style={{ width: '48%' }}
+                        value={deal.brief.siteCity}
+                        onChange={(e) =>
+                          onMutateDeal('brief', (d) => {
+                            d.brief.siteCity = e.target.value;
+                            return d;
+                          })
+                        }
+                      >
+                        {catalog.facility.siteBaselines.map((s) => (
+                          <option key={s.city} value={s.city}>
+                            {s.city} ({s.designWetBulbC}°C WB)
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  </div>
-                  <div className="kpi-tile">
-                    <div className="mono-tag">FACILITY &amp; PUE</div>
-                    <strong>{mdc?.totalFacilityPowerKw ?? 0} kW Grid</strong>
-                    <div className="mono-tag" style={{ fontSize: 10 }}>
-                      PUE {mdc?.estimatedPue} · {mdc?.seismicZone}
+                  </label>
+
+                  <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                    <strong>Center Objective &times; Workload Gravity</strong>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <select
+                        className="shell-input"
+                        value={obj}
+                        onChange={(e) => {
+                          const nextObj = e.target.value as CenterObjective;
+                          const rec = recommendNorthStarDefaults(nextObj, grav);
+                          onMutateDeal('brief', (d) => {
+                            d.brief.centerObjective = nextObj;
+                            d.brief.archetype = rec.archetype;
+                            d.brief.useCase.workloadProfile = rec.workloadProfile;
+                            d.brief.selectedComputeSkuId = rec.recommendedRackSkuId;
+                            d.brief.redundancyTier = rec.redundancyTier;
+                            d.sizing.networkTopologyChoice = rec.recommendedTopology;
+                            return d;
+                          });
+                        }}
+                      >
+                        <option value="sovereign_ai_dc">Sovereign AI DC</option>
+                        <option value="commercial_ai_factory">Commercial AI Factory</option>
+                        <option value="frontier_ai_lab">Frontier AI Lab</option>
+                        <option value="in_department_hub">In-Department Hub</option>
+                      </select>
+                      <select
+                        className="shell-input"
+                        value={grav}
+                        onChange={(e) => {
+                          const nextGrav = e.target.value as WorkloadGravity;
+                          const rec = recommendNorthStarDefaults(obj, nextGrav);
+                          onMutateDeal('brief', (d) => {
+                            d.brief.workloadGravity = nextGrav;
+                            d.brief.useCase.workloadProfile = rec.workloadProfile;
+                            d.sizing.networkTopologyChoice = rec.recommendedTopology;
+                            return d;
+                          });
+                        }}
+                      >
+                        <option value="training">Training</option>
+                        <option value="inference">Inference</option>
+                        <option value="agentic_long_context">Agentic / Long-Context</option>
+                        <option value="mixed">Mixed Train + Infer</option>
+                      </select>
                     </div>
-                  </div>
-                  <div className="kpi-tile">
-                    <div className="mono-tag">COMMERCIAL POSTURE</div>
-                    <strong>
-                      {financialGate.unlocked
-                        ? formatMoneyInCurrency(deal.commercial.totalCustomerPriceInclTax, financialGate.currency, activeFxRate)
-                        : 'Locked (Tap Commercials)'}
-                    </strong>
-                    <div className="mono-tag" style={{ fontSize: 10 }}>
-                      {showDealDeskCosts ? `GM ${deal.commercial.grossMarginPctActual}%` : 'Client-Safe Mask'}
-                    </div>
-                  </div>
-                  <div className="kpi-tile">
-                    <div className="mono-tag">OPEN RED-TEAM FLAGS</div>
-                    <strong>{deal.critique.flags.length} Alert(s)</strong>
-                    <div className="mono-tag" style={{ fontSize: 10 }}>
-                      Accepted Dossier Items: {acceptedCount}
-                    </div>
-                  </div>
+                  </label>
                 </div>
               </div>
             )}
@@ -667,169 +602,215 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
       }
 
       case 'compute_rack_blade': {
+        const isAdjusting = Boolean(adjustOpenById[artifact.id]);
+        const rackFillPct =
+          cmp?.bladesPerRackUsed && selectedRackSku.maxBladesPerRack
+            ? Math.min(100, Math.round((cmp.bladesPerRackUsed / selectedRackSku.maxBladesPerRack) * 100))
+            : 100;
         return (
           <div style={{ display: 'grid', gap: 10 }}>
-            <div className="form-grid-2">
-              <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                <strong>Tier 1 — Rack Platform / Server SKU</strong>
-                <select
-                  className="shell-input"
-                  value={deal.brief.selectedComputeSkuId ?? cmp?.skuIdUsed ?? 'CMP-DLC-265KW-WARM'}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    const found = catalog.compute.find((c) => c.skuId === nextId);
-                    onMutateDeal('compute', (d) => {
-                      d.brief.selectedComputeSkuId = nextId;
-                      if (found) {
-                        d.brief.computeFormFactor =
-                          found.category === 'gpu_rack' || found.coolingProfile.dlcSharePct > 0
-                            ? 'dlc_rack'
-                            : 'air_server';
-                        if (found.supportsBladePacking && found.defaultBladeSkuId) {
-                          d.brief.selectedBladeSkuId = found.defaultBladeSkuId;
-                          d.brief.bladesPerRackOverride = found.defaultBladesPerRack ?? 30;
-                        } else {
-                          d.brief.selectedBladeSkuId = null;
-                          d.brief.bladesPerRackOverride = null;
-                        }
-                      }
-                      return d;
-                    });
-                  }}
-                >
-                  {catalog.compute.map((c) => (
-                    <option key={c.skuId} value={c.skuId}>
-                      {c.integratedInRackCdu ? '★ ' : ''}
-                      {c.name} [{c.powerKwMax} kW]
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {compatibleBlades.length > 0 ? (
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <strong>Tier 2 — Compatible Homogeneous Blade SKU</strong>
-                  <select
-                    className="shell-input"
-                    value={deal.brief.selectedBladeSkuId ?? cmp?.bladeSkuIdUsed ?? compatibleBlades[0].bladeSkuId}
-                    onChange={(e) => {
-                      const bId = e.target.value;
-                      const bObj = compatibleBlades.find((b) => b.bladeSkuId === bId);
-                      onMutateDeal('compute', (d) => {
-                        d.brief.selectedBladeSkuId = bId;
-                        if (bObj) d.brief.bladesPerRackOverride = bObj.defaultBladesPerRack;
-                        return d;
-                      });
-                    }}
-                  >
-                    {compatibleBlades.map((b) => (
-                      <option key={b.bladeSkuId} value={b.bladeSkuId}>
-                        {b.name} (Max {b.maxBladesPerRack}/rack = {b.maxBladesPerRack * b.gpusPerBlade} GPUs)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <strong>Target Total GPUs (GPU-First Entry)</strong>
-                  <input
-                    type="number"
-                    min={4}
-                    step={4}
-                    className="shell-input"
-                    value={deal.brief.useCase.overrideGpuCount ?? cmp?.totalGpus ?? 72}
-                    onChange={(e) =>
-                      onMutateDeal('compute', (d) => {
-                        d.brief.targetRackCount = null;
-                        d.brief.useCase.overrideGpuCount = Math.max(4, Number(e.target.value) || 72);
-                        return d;
-                      })
-                    }
-                  />
-                </label>
-              )}
-            </div>
-
-            <div className="form-grid-2">
-              <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                <strong>Rack-First Count (Blank = Size From GPUs)</strong>
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  className="shell-input"
-                  placeholder="Auto from GPU count"
-                  value={deal.brief.targetRackCount ?? ''}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    onMutateDeal('compute', (d) => {
-                      d.brief.targetRackCount = val >= 1 ? Math.round(val) : null;
-                      return d;
-                    });
-                  }}
-                />
-              </label>
-
-              {compatibleBlades.length > 0 ? (
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <strong>Blades / Rack Override (1–36)</strong>
-                  <input
-                    type="number"
-                    min={1}
-                    max={36}
-                    className="shell-input"
-                    value={deal.brief.bladesPerRackOverride ?? cmp?.bladesPerRackUsed ?? 30}
-                    onChange={(e) =>
-                      onMutateDeal('compute', (d) => {
-                        d.brief.bladesPerRackOverride = Math.max(1, Math.min(36, Number(e.target.value) || 30));
-                        return d;
-                      })
-                    }
-                  />
-                </label>
-              ) : (
-                <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
-                  <strong>GPUs / Rack (Modular Servers)</strong>
-                  <input
-                    type="number"
-                    min={4}
-                    max={72}
-                    step={4}
-                    className="shell-input"
-                    value={deal.brief.gpusPerRackOverride ?? cmp?.gpusPerRackUsed ?? 32}
-                    onChange={(e) =>
-                      onMutateDeal('compute', (d) => {
-                        d.brief.gpusPerRackOverride = Math.max(4, Number(e.target.value) || 32);
-                        return d;
-                      })
-                    }
-                  />
-                </label>
-              )}
-            </div>
-
-            <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <strong>
-                  Sized Envelope: {cmp?.totalGpus ?? 0} GPUs ({Math.round((cmp?.totalVramGb ?? 0) / 1024)} TB HBM)
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div>
+                <strong style={{ fontSize: 15 }}>
+                  {cmp?.totalGpus ?? 0} GPUs &middot; {Math.round((cmp?.totalVramGb ?? 0) / 1024)} TB HBM
                 </strong>
-                <span className="mono-tag" style={{ color: cmp?.integratedInRackCdu ? 'var(--status-ok)' : 'var(--anvaya-ink-muted)' }}>
-                  {cmp?.integratedInRackCdu
-                    ? '✓ Integrated In-Rack CDU (External Row CDUs Omitted)'
-                    : 'External Row CDU Required'}
-                </span>
-              </div>
-              {cmp?.bladeSkuIdUsed && (
-                <div className="mono-tag" style={{ fontSize: 11 }}>
-                  2-Tier Breakdown: <strong>{cmp.totalBlades} blades</strong> ({cmp.bladeSkuIdUsed}) @{' '}
-                  <strong>{cmp.bladesPerRackUsed} blades/rack</strong> → {cmp.fullRacks} full rack(s)
-                  {cmp.lastRackBlades && cmp.bladesPerRackUsed && cmp.lastRackBlades < cmp.bladesPerRackUsed
-                    ? ` + 1 fractional rack (${cmp.lastRackBlades} blades · ${cmp.lastRackKw} kW)`
-                    : ''}{' '}
-                  · Peak Mass {env.maxSingleRackWeightKg} kg/rack
+                <div className="mono-tag" style={{ fontSize: 10.5, marginTop: 2, color: cmp?.integratedInRackCdu ? 'var(--status-ok)' : 'var(--anvaya-ink-muted)' }}>
+                  {selectedRackSku.name}
+                  {cmp?.integratedInRackCdu ? ' · ✓ Integrated In-Rack CDU (External Row CDUs Omitted)' : ''}
                 </div>
-              )}
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className={'shell-btn ' + (isAdjusting ? 'primary' : '')}
+                  style={{ padding: '4px 9px', fontSize: 11 }}
+                  onClick={() =>
+                    setAdjustOpenById((prev) => ({ ...prev, [artifact.id]: !prev[artifact.id] }))
+                  }
+                >
+                  {isAdjusting ? '✓ Done' : '✎ Adjust Rack / Blades'}
+                </button>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '4px 9px', fontSize: 11 }}
+                  onClick={onOpenCatalog}
+                >
+                  📦 Catalog
+                </button>
+              </div>
+            </div>
+
+            {/* Visual Rack-to-Blade Density Breakdown */}
+            <div className="kpi-grid">
+              <button type="button" className="kpi-tile-interactive" onClick={() => onOpenDeepDive(0)}>
+                <div className="mono-tag">TIER-1 RACK PLATFORM ↗</div>
+                <strong style={{ fontSize: 15.5 }}>{env.dlcRacks + env.airRacks} Racks Total</strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  {cmp?.fullRacks ?? env.dlcRacks} full{cmp?.lastRackBlades && cmp?.bladesPerRackUsed && cmp.lastRackBlades < cmp.bladesPerRackUsed ? ` + 1 partial (${cmp.lastRackBlades} blades)` : ''}
+                </div>
+              </button>
+              <button type="button" className="kpi-tile-interactive" onClick={() => onOpenDeepDive(0)}>
+                <div className="mono-tag">TIER-2 BLADE PACKING ↗</div>
+                <strong style={{ fontSize: 15.5 }}>
+                  {cmp?.totalBlades ? `${cmp.totalBlades} Blades` : `${cmp?.totalNodesOrRacks ?? 1} Units`}
+                </strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  {cmp?.bladeSkuIdUsed
+                    ? `${cmp.bladeSkuIdUsed} (${cmp.bladesPerRackUsed}/rack · ${rackFillPct}% fill)`
+                    : `${cmp?.gpusPerRackUsed ?? 72} GPUs/rack`}
+                </div>
+              </button>
+              <button type="button" className="kpi-tile-interactive" onClick={() => onOpenDeepDive(3)}>
+                <div className="mono-tag">THERMAL &amp; MASS ↗</div>
+                <strong style={{ fontSize: 15.5 }}>{env.dlcHeatKw} kW DLC / {env.airHeatKw} kW Air</strong>
+                <div className="mono-tag" style={{ fontSize: 10, marginTop: 2 }}>
+                  Peak {env.maxSingleRackWeightKg} kg/rack · ≤{env.coolantSupplyTempC ?? 40}°C W40
+                </div>
+              </button>
+            </div>
+
+            {isAdjusting && (
+              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
+                <div className="form-grid-2">
+                  <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                    <strong>Tier 1 — Rack Platform / Server SKU</strong>
+                    <select
+                      className="shell-input"
+                      value={deal.brief.selectedComputeSkuId ?? cmp?.skuIdUsed ?? 'CMP-DLC-265KW-WARM'}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        const found = catalog.compute.find((c) => c.skuId === nextId);
+                        onMutateDeal('compute', (d) => {
+                          d.brief.selectedComputeSkuId = nextId;
+                          if (found) {
+                            d.brief.computeFormFactor =
+                              found.category === 'gpu_rack' || found.coolingProfile.dlcSharePct > 0
+                                ? 'dlc_rack'
+                                : 'air_server';
+                            if (found.supportsBladePacking && found.defaultBladeSkuId) {
+                              d.brief.selectedBladeSkuId = found.defaultBladeSkuId;
+                              d.brief.bladesPerRackOverride = found.defaultBladesPerRack ?? 30;
+                            } else {
+                              d.brief.selectedBladeSkuId = null;
+                              d.brief.bladesPerRackOverride = null;
+                            }
+                          }
+                          return d;
+                        });
+                      }}
+                    >
+                      {catalog.compute.map((c) => (
+                        <option key={c.skuId} value={c.skuId}>
+                          {c.integratedInRackCdu ? '★ ' : ''}
+                          {c.name} [{c.powerKwMax} kW]
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {compatibleBlades.length > 0 ? (
+                    <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                      <strong>Tier 2 — Compatible Homogeneous Blade SKU</strong>
+                      <select
+                        className="shell-input"
+                        value={deal.brief.selectedBladeSkuId ?? cmp?.bladeSkuIdUsed ?? compatibleBlades[0].bladeSkuId}
+                        onChange={(e) => {
+                          const bId = e.target.value;
+                          const bObj = compatibleBlades.find((b) => b.bladeSkuId === bId);
+                          onMutateDeal('compute', (d) => {
+                            d.brief.selectedBladeSkuId = bId;
+                            if (bObj) d.brief.bladesPerRackOverride = bObj.defaultBladesPerRack;
+                            return d;
+                          });
+                        }}
+                      >
+                        {compatibleBlades.map((b) => (
+                          <option key={b.bladeSkuId} value={b.bladeSkuId}>
+                            {b.name} (Max {b.maxBladesPerRack}/rack = {b.maxBladesPerRack * b.gpusPerBlade} GPUs)
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                      <strong>Target Total GPUs (GPU-First Entry)</strong>
+                      <input
+                        type="number"
+                        min={4}
+                        step={4}
+                        className="shell-input"
+                        value={deal.brief.useCase.overrideGpuCount ?? cmp?.totalGpus ?? 72}
+                        onChange={(e) =>
+                          onMutateDeal('compute', (d) => {
+                            d.brief.targetRackCount = null;
+                            d.brief.useCase.overrideGpuCount = Math.max(4, Number(e.target.value) || 72);
+                            return d;
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div className="form-grid-2">
+                  <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                    <strong>Rack-First Count (Blank = Size From GPUs)</strong>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      className="shell-input"
+                      placeholder="Auto from GPU count"
+                      value={deal.brief.targetRackCount ?? ''}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        onMutateDeal('compute', (d) => {
+                          d.brief.targetRackCount = val >= 1 ? Math.round(val) : null;
+                          return d;
+                        });
+                      }}
+                    />
+                  </label>
+
+                  {compatibleBlades.length > 0 ? (
+                    <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                      <strong>Blades / Rack Override (1–36)</strong>
+                      <input
+                        type="number"
+                        min={1}
+                        max={36}
+                        className="shell-input"
+                        value={deal.brief.bladesPerRackOverride ?? cmp?.bladesPerRackUsed ?? 30}
+                        onChange={(e) =>
+                          onMutateDeal('compute', (d) => {
+                            d.brief.bladesPerRackOverride = Math.max(1, Math.min(36, Number(e.target.value) || 30));
+                            return d;
+                          })
+                        }
+                      />
+                    </label>
+                  ) : (
+                    <label style={{ display: 'grid', gap: 3, fontSize: 12 }}>
+                      <strong>GPUs / Rack (Modular Servers)</strong>
+                      <input
+                        type="number"
+                        min={4}
+                        max={72}
+                        step={4}
+                        className="shell-input"
+                        value={deal.brief.gpusPerRackOverride ?? cmp?.gpusPerRackUsed ?? 32}
+                        onChange={(e) =>
+                          onMutateDeal('compute', (d) => {
+                            d.brief.gpusPerRackOverride = Math.max(4, Number(e.target.value) || 32);
+                            return d;
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.2 }}>
                   <input
                     type="checkbox"
@@ -841,18 +822,10 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
                       })
                     }
                   />
-                  <span>Add 16-Socket Coherent SMP Supernodes (64 TB DDR5 each)</span>
+                  <span>Include 16-Socket Coherent SMP Supernodes (64 TB DDR5 each)</span>
                 </label>
-                <button
-                  type="button"
-                  className="shell-btn"
-                  style={{ padding: '4px 9px', fontSize: 11 }}
-                  onClick={onOpenCatalog}
-                >
-                  📦 Open Catalog Studio
-                </button>
               </div>
-            </div>
+            )}
           </div>
         );
       }
@@ -1187,7 +1160,28 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
         <div className="artifact-header">
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: 15 }}>{artifact.title}</strong>
+              <button
+                type="button"
+                className="artifact-title-clickable"
+                title={
+                  layoutMode === 'grid'
+                    ? 'Click to focus full-width or inspect Deep-Dive'
+                    : 'Click to inspect deterministic equations & provenance'
+                }
+                onClick={() => {
+                  if (layoutMode === 'grid') {
+                    onFocusArtifact(artifact.id);
+                    onChangeLayoutMode('focus');
+                  } else {
+                    onOpenDeepDive(deepDiveTabForKind(artifact.kind));
+                  }
+                }}
+              >
+                <strong style={{ fontSize: 15 }}>{artifact.title}</strong>
+                <span className="mono-tag" style={{ fontSize: 10, color: 'var(--anvaya-accent)' }}>
+                  {layoutMode === 'grid' ? '↗ Focus' : '∑ Deep-Dive'}
+                </span>
+              </button>
               <span className="mono-tag" style={{ opacity: 0.78 }}>
                 {artifact.ownerRole}
               </span>
@@ -1314,6 +1308,35 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
         </div>
 
         <div className="artifact-body">{renderArtifactBody(artifact)}</div>
+
+        <div className="artifact-footer-cta">
+          <span className="mono-tag" style={{ opacity: 0.75 }}>
+            {activeVer?.dealSnapshotSummary || `${deal.meta.clientName} · ${deal.brief.siteCity}`}
+          </span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {layoutMode === 'grid' && (
+              <button
+                type="button"
+                className="shell-btn"
+                style={{ padding: '3px 8px', fontSize: 11 }}
+                onClick={() => {
+                  onFocusArtifact(artifact.id);
+                  onChangeLayoutMode('focus');
+                }}
+              >
+                ▣ Expand Full View
+              </button>
+            )}
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '3px 9px', fontSize: 11, color: 'var(--anvaya-accent)' }}
+              onClick={() => onOpenDeepDive(deepDiveTabForKind(artifact.kind))}
+            >
+              ∑ Inspect Equations &amp; Deep-Dive →
+            </button>
+          </div>
+        </div>
       </article>
     );
   }
@@ -1322,6 +1345,16 @@ export const DynamicWhiteboardStage: React.FC<DynamicWhiteboardStageProps> = ({
     <section className="whiteboard-stage" onClick={() => spawnMenuOpen && setSpawnMenuOpen(false)}>
       <div className="whiteboard-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {dockCollapsed && onToggleDock && (
+            <button
+              type="button"
+              className="shell-btn accent"
+              style={{ padding: '5px 10px', fontSize: 11.5 }}
+              onClick={onToggleDock}
+            >
+              🎙 Show Speaker &amp; Feed
+            </button>
+          )}
           <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--anvaya-border)' }}>
             <button
               type="button"
