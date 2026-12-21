@@ -1,27 +1,27 @@
-# Anchor — Master Architecture Backlog & Phase B Execution Roadmap (Rev 13)
+# Anchor — Master Architecture Backlog & Phase B Execution Roadmap (Rev 14)
 
-Last Updated: 2026-12-21 (Rev 13 — Phase B1 Shipped: Live Role 1 Strategy & Role 4 Model Selector Physics Engine, Multi-Pool Compute Mandate, Adaptive Leaky-Integrator Barge-In Tuning, From-To Voice Catch-Up Flow & De-Boxed Visual Workspace)
-
----
-
-## 1. Phase A -> A.2 — Shell, Brand Master v2 & Native Kosh Voice Agents API (COMPLETED)
-- [x] Official ANCHOR Brand Identity Master v2 SVG/PWA integration + Option 2 Dark Lockup.
-- [x] Isolated non-wrapping top shell, viewport-clamped menus, split-seam Speaker toggle (`Cmd/Ctrl + \`), and 11-agent Wave A–D pursuit DAG with pre-proposal versioning & blast-radius previews.
-
-## 2. Phase B1 — Strategy, Model Selector Physics, Barge-In Tuning & Voice Catch-Up (COMPLETED)
-- [x] **Adaptive Leaky-Integrator Barge-In Tuning (`bargeInGuard.ts`, `voiceAgentApiTypes.ts`, `liveVoiceAdapter.ts`):**
-  - Bridges consonant pauses (~`0.5x` leaky decay per quiet frame instead of hard zero reset) with rolling ambient noise-floor SNR tracking (`2.4x`, `200 ms` sustain, `190 ms` post-playback tail in **Balanced** mode) + 1-tap `Easy | Balanced | Locked` pill on the Voice Card.
-- [x] **Point-to-Point Voice Catch-Up & Storyline Flow (`pursuitNarrator.ts`):**
-  - Supports `▶ Catch-Up` (Start -> Current Stage) and `From → To ▾` summarization across any stage span or checkpoint delta, synchronizing workspace stage highlighting with each spoken beat.
-- [x] **Phase B1 Role 1 + Role 4 Deterministic Physics Engine (`strategyWorkloadEngine.ts`, `StrategyWorkloadStudio.tsx`):**
-  - Supports **Demand-Up (Sovereign DC)**, **Envelope-Down (Commercial AI Factory `aaS` split)**, and **Fleet Pods (Real-Time Classical ML)** with zero rigid LLM form lock-in.
-  - Interactive **Model Selector** (4 execution profiles) + Agentic step/dwell KV-cache amplification + live **Multi-Pool Hardware Mandate** bars feeding directly into Wave B1 Compute & Storage memory handoffs, with honest throughput labeling (`WORKLOAD_DERIVED`, `REFERENCE_BENCHMARK`, `REALTIME_DETERMINISTIC`).
-  - De-boxed Stage 1 & Wave A screens: visual Model Selector centerpiece + collapsible tabular Requirements Register.
+Last Updated: 2026-12-21 (Rev 14 — Phase B2 Shipped: Role 6a Core Compute & Rack U-Elevations, Role 5 6-Rung Runtime Ladder & 5-Tier Storage + RDMA Port Injection, Voice Stability + AudioWorklet + Seamless Session Rollover, and Full Local/Cloud Deal & Branch Manager)
 
 ---
 
-## 3. Next Waves (Phase B2 -> B5)
-- [ ] **Phase B2 — Role 6a + Role 5 (Core Compute, Runtime Ladder & 5-Tier Storage)**
-- [ ] **Phase B3 — Role 6b (Network Fabric, Edge I/O & Backhaul)**
-- [ ] **Phase B4 — Role 7 (MDC, Shelter, ASHRAE, Hydronics, Electrical, Civil & Three.js 3D Studio)**
+## 1. Phase A -> B1 — Shell, Brand Master v2, Native Kosh Voice API & Model Selector (COMPLETED)
+- [x] Official ANCHOR Brand Identity Master v2 SVG/PWA + Shweta White header + Option 2 dark lockup.
+- [x] Phase B1 Role 1 Strategy & Role 4 Model Selector Physics Engine (Demand-Up SDC, Envelope-Down AI Factory `aaS`, and Mobile Real-Time Classical-ML Fleet Pods) + From-To Voice Catch-Up Flow.
+
+## 2. Phase B2 — Core Compute, Runtime Ladder, Tiered Storage, Voice Stability & Deal Manager (COMPLETED)
+- [x] **Voice Stability & Seamless Long-Dialog Rollover (`liveVoiceAdapter.ts`):**
+  - Migrated mic capture to off-main-thread **`AudioWorkletNode`** (`~32 ms` frames with automatic `ScriptProcessorNode` fallback), replaced `JSON.parse(JSON.stringify(...))` emits with fast shallow cloning, and increased ongoing WebAudio lookahead cushion to `65 ms` to eliminate stutter.
+  - Resolved `sc.interrupted` dead-air deadlocks, added a `500 ms` post-barge-in audio-drop gate + `2.5s` playback watchdog, activated `sessionResumption: {}` on every handshake, added proactive `goAway` between-turns rollover without dropping the mic stream, and enabled 3-step exponential-backoff auto-reconnect.
+- [x] **Full Local + Cloud Deal & Branch Manager (`DealManagerDrawer.tsx`, `App.tsx`, `TopShellBar.tsx`):**
+  - Multi-deal local IndexedDB registry supporting **Create**, **Open**, **Rename**, and **Delete Local Deal**, parallel **Branch Switch / Delete**, and **Google Drive `.anchor.json` Refresh / Trash** in one slide-over drawer.
+- [x] **Role 6a Core Compute & Role 5 Runtime / 5-Tier Storage Engine (`computeStorageEngine.ts`, `ComputeStorageStudio.tsx`):**
+  - Translates Phase B1 Multi-Pool Mandates into physical rack counts, fractional fill %, `42U`/`18U` interactive **Rack U-Elevation Blueprints**, cooling class (`W40 DLC`, `W30 Liquid`, `RDHX`, `Air`, `Sealed DX`), point-load `kg`, and `N+k` spares.
+  - Interactive **6-Rung Runtime Optimization Ladder** (Batching, FP8/FP4, Prefix/Radix Caching, Speculative Decoding, Disaggregated P/D, G3.5 Warm KV Offload) quantifying real GPU CapEx avoidance and HBM savings.
+  - **5-Tier Storage Matrix (`G1`–`G5`)** with `3-DWPD` G3.5 KV endurance, G4 parallel bandwidth (`GB/s`), and **RDMA Storage Port Injection** wired into Wave B2 Network handoffs.
+
+---
+
+## 3. Next Waves (Phase B3 -> B5)
+- [ ] **Phase B3 — Role 6b (Network Fabric, Edge I/O & Backhaul):** Consume Wave B1 Compute NICs + Storage RDMA ports -> 4-plane datacenter fabric vs. edge PTP/5G/SATCOM backhaul, bisectional BW, hop/AllReduce latency (`us`), `PFC`/`ECN`/`DCQCN`/`SHARP` congestion design & copper-vs-fiber BOM.
+- [ ] **Phase B4 — Role 7 (MDC, Shelter, ASHRAE, Hydronics, Electrical, Civil & Three.js 3D Studio):** Full ASHRAE psychrometrics, warm-water hydronic `LPM`/`dP` loop, HT-to-busway electrical SLD, 13.5m/40ft/MIL-STD-810H shelters vs. BnM hall lift/slab checks, bright Three.js WebGL 3D cutaway, and complete MEP/safety BOM.
 - [ ] **Phase B5 — Roles 3, 8, 9, 2 & 10 + `CoS` `.docx`/`.pptx`/`.xlsx` Export Factory.**

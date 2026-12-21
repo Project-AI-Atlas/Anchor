@@ -3,6 +3,7 @@ import type {
   PursuitBranchPayload,
   PursuitCheckpointSnapshot,
 } from './pursuitTypes';
+import { createDefaultComputeStorageInput, evaluateComputeStorageDesign } from './computeStorageEngine';
 import { evaluateStrategyWorkloadPhysics } from './strategyWorkloadEngine';
 
 export type StorylineAnchorId =
@@ -53,6 +54,7 @@ export function buildStageRangeStoryline(
   const slice = ORDERED_ANCHORS.slice(fromIdx, toIdx + 1);
 
   const physics = evaluateStrategyWorkloadPhysics(branch.strategyPhysics);
+  const cs = evaluateComputeStorageDesign(branch.strategyPhysics, branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics));
   const openReqs = branch.requirements.filter(
     (r) => r.provenance === 'open_clarification' || r.provenance === 'provisional_assumed'
   );
@@ -93,13 +95,13 @@ export function buildStageRangeStoryline(
     } else if (anchor.id === 'stage_3_wave_b1') {
       const stCmp = branch.agents.role_6a_compute.status;
       const stSto = branch.agents.role_5_runtime_storage.status;
-      const text = `Wave B1 Core Compute is currently ${stCmp.replace(/_/g, ' ')} and Tiered Storage is ${stSto.replace(/_/g, ' ')}. It receives ${physics.pools.length} specialized hardware pools totaling ${physics.totalAccelerators} accelerators and ${physics.recommendedG35KvStorageTb} terabytes of warm KV offload.`;
+      const text = `Wave B1 Core Compute is ${stCmp.replace(/_/g, ' ')} and Storage is ${stSto.replace(/_/g, ' ')}. ${cs.computeHeadline}. With a ${cs.effectiveThroughputMultiplier}x runtime ladder lift, tiered storage injects ${cs.totalStorageRdmaPorts} RDMA ports into Wave B2 fabric.`;
       beats.push({
         id: 'beat-3',
         stageId: 'stage_3_wave_b1',
-        title: 'Compute & Storage Core',
+        title: 'Compute, Runtime Ladder & Storage',
         spokenText: text,
-        visualBullet: `Compute: ${stCmp} · Storage: ${stSto} · ${physics.totalAccelerators} Accelerators`,
+        visualBullet: `${cs.totalRacksCombined} Racks · ${cs.totalCombinedItKw} kW IT · ${cs.effectiveThroughputMultiplier}x Runtime`,
       });
     } else if (anchor.id === 'stage_4_wave_b2') {
       const stNet = branch.agents.role_6b_network.status;

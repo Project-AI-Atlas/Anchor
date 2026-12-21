@@ -1,4 +1,5 @@
 import type { DealViewMode } from '../types/anchorProject';
+import type { ComputeStorageDesignInput } from './computeStorageEngine';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
 
 export type PursuitStageStatus =
@@ -273,6 +274,7 @@ export interface PursuitBranchPayload {
   provisionalMomentumMode: boolean;
   strategy: VisionStrategyBrief;
   strategyPhysics: StrategyWorkloadInput;
+  computeStorageDesign: ComputeStorageDesignInput;
   requirements: PursuitRequirementItem[];
   agents: Record<SpecialistAgentId, AgentRuntimeState>;
   commentary: CommentaryEntry[];

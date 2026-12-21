@@ -244,7 +244,7 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
             onOpenDealsDrawer();
           }}
         >
-          <span>📂 Cloud Google Drive Deals (.anchor.json)</span>
+          <span>🗂 Manage &amp; Delete Local / Cloud Deals</span>
         </button>
       </ViewportPopover>
 

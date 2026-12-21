@@ -7,6 +7,7 @@ import {
 } from './components/KoshVaultDrawer';
 import { MasterCatalogModal } from './components/MasterCatalogModal';
 import { TopShellBar } from './components/shell/TopShellBar';
+import { DealManagerDrawer, type SavedLocalDealEntry } from './components/studio/DealManagerDrawer';
 import { PursuitCoordinationWorkspace } from './components/studio/PursuitCoordinationWorkspace';
 import { RunningCommentaryDock } from './components/studio/RunningCommentaryDock';
 import { STARTER_MASTER_CATALOG } from './data/starterCatalog';
@@ -71,8 +72,10 @@ import {
   runAllPendingAgentWaves,
   stepNextAgentWave,
   syncRequirementsIntoAgentMemory,
+  updateComputeStorageAndRipple,
   updateStrategyPhysicsAndRipple,
 } from './workflow/pursuitEngine';
+import { createDefaultComputeStorageInput } from './workflow/computeStorageEngine';
 import { PURSUIT_SCENARIOS } from './workflow/pursuitScenarios';
 import type {
   PursuitBranchPayload,
@@ -99,6 +102,33 @@ interface ExternalAppConfig {
 const SHELL_PREFS_KEY = 'anchor_phase_a_shell_prefs_v1';
 const PURSUIT_STORE_COLLECTION = 'pursuit_workspaces_v1';
 const ACTIVE_PURSUIT_RECORD_ID = 'active_phase_a_workspace';
+const LOCAL_DEAL_REGISTRY_ID = 'local_deal_registry_v1';
+
+interface LocalDealRegistryRecord {
+  activeDealId: string;
+  entries: Array<{
+    meta: SavedLocalDealEntry;
+    workspace: PursuitWorkspaceState;
+  }>;
+}
+
+function hydrateWorkspaceBackwardCompat(ws: PursuitWorkspaceState): PursuitWorkspaceState {
+  const fallbackDef =
+    PURSUIT_SCENARIOS.find((s) => s.id === ws.scenarioId) ?? PURSUIT_SCENARIOS[0];
+  const defaultPhysics = fallbackDef.buildWorkspace().branches[0].strategyPhysics;
+  return {
+    ...ws,
+    branches: ws.branches.map((b) => {
+      const phys = b.strategyPhysics ?? JSON.parse(JSON.stringify(defaultPhysics));
+      return {
+        ...b,
+        strategyPhysics: phys,
+        computeStorageDesign:
+          b.computeStorageDesign ?? createDefaultComputeStorageInput(phys),
+      };
+    }),
+  };
+}
 const GLOBAL_ARCHITECT_MEMORY_SCOPE = '__global_architect_rules__';
 
 function loadShellPreferences(): SavedShellPreferences {
@@ -235,10 +265,32 @@ export default function App() {
     createDefaultDealAdvisorProfile('Guwahati')
   );
 
-  // Phase A Pursuit Coordination Workspace State
-  const [workspace, setWorkspace] = useState<PursuitWorkspaceState>(() =>
-    PURSUIT_SCENARIOS[0].buildWorkspace()
-  );
+  // Multi-Deal Local Registry + Active Pursuit Workspace State
+  const initialDefaultWs = useMemo(() => PURSUIT_SCENARIOS[0].buildWorkspace(), []);
+  const [activeDealId, setActiveDealId] = useState<string>('deal-default-1');
+  const activeDealIdRef = useRef<string>('deal-default-1');
+  activeDealIdRef.current = activeDealId;
+
+  const [localDealRegistry, setLocalDealRegistry] = useState<LocalDealRegistryRecord>(() => ({
+    activeDealId: 'deal-default-1',
+    entries: [
+      {
+        meta: {
+          dealId: 'deal-default-1',
+          dealName: initialDefaultWs.branches[0].strategy.clientName,
+          scenarioId: initialDefaultWs.scenarioId,
+          updatedAt: new Date().toISOString(),
+          pursuitVersionTag: initialDefaultWs.branches[0].pursuitVersionTag,
+          branchCount: initialDefaultWs.branches.length,
+        },
+        workspace: initialDefaultWs,
+      },
+    ],
+  }));
+  const localDealRegistryRef = useRef<LocalDealRegistryRecord>(localDealRegistry);
+  localDealRegistryRef.current = localDealRegistry;
+
+  const [workspace, setWorkspace] = useState<PursuitWorkspaceState>(initialDefaultWs);
   const workspaceRef = useRef<PursuitWorkspaceState>(workspace);
   workspaceRef.current = workspace;
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
@@ -303,27 +355,55 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Hydrate saved Phase A Pursuit Workspace & Master Catalog from IndexedDB
+  // Hydrate Multi-Deal Local Registry (with backward-compatible single-workspace migration)
   useEffect(() => {
-    driver
-      .get<PursuitWorkspaceState>(PURSUIT_STORE_COLLECTION, ACTIVE_PURSUIT_RECORD_ID)
-      .then((rec) => {
-        if (rec?.data && Array.isArray(rec.data.branches) && rec.data.branches.length > 0) {
-          const fallbackDef =
-            PURSUIT_SCENARIOS.find((s) => s.id === rec.data.scenarioId) ?? PURSUIT_SCENARIOS[0];
-          const defaultPhysics = fallbackDef.buildWorkspace().branches[0].strategyPhysics;
-          const hydrated: PursuitWorkspaceState = {
-            ...rec.data,
-            branches: rec.data.branches.map((b) => ({
-              ...b,
-              strategyPhysics: b.strategyPhysics ?? JSON.parse(JSON.stringify(defaultPhysics)),
-            })),
+    Promise.all([
+      driver.get<LocalDealRegistryRecord>(PURSUIT_STORE_COLLECTION, LOCAL_DEAL_REGISTRY_ID).catch(() => null),
+      driver.get<PursuitWorkspaceState>(PURSUIT_STORE_COLLECTION, ACTIVE_PURSUIT_RECORD_ID).catch(() => null),
+    ])
+      .then(([regRec, legacyRec]) => {
+        if (regRec?.data && Array.isArray(regRec.data.entries) && regRec.data.entries.length > 0) {
+          const hydratedEntries = regRec.data.entries.map((entry) => ({
+            meta: entry.meta,
+            workspace: hydrateWorkspaceBackwardCompat(entry.workspace),
+          }));
+          const activeEntry =
+            hydratedEntries.find((e) => e.meta.dealId === regRec.data.activeDealId) ??
+            hydratedEntries[0];
+          const nextReg: LocalDealRegistryRecord = {
+            activeDealId: activeEntry.meta.dealId,
+            entries: hydratedEntries,
           };
-          setWorkspace(hydrated);
+          localDealRegistryRef.current = nextReg;
+          setLocalDealRegistry(nextReg);
+          activeDealIdRef.current = activeEntry.meta.dealId;
+          setActiveDealId(activeEntry.meta.dealId);
+          workspaceRef.current = activeEntry.workspace;
+          setWorkspace(activeEntry.workspace);
+        } else if (legacyRec?.data && Array.isArray(legacyRec.data.branches) && legacyRec.data.branches.length > 0) {
+          const hydrated = hydrateWorkspaceBackwardCompat(legacyRec.data);
+          const migratedReg: LocalDealRegistryRecord = {
+            activeDealId: 'deal-default-1',
+            entries: [
+              {
+                meta: {
+                  dealId: 'deal-default-1',
+                  dealName: hydrated.branches[0].strategy.clientName,
+                  scenarioId: hydrated.scenarioId,
+                  updatedAt: new Date().toISOString(),
+                  pursuitVersionTag: hydrated.branches[0].pursuitVersionTag,
+                  branchCount: hydrated.branches.length,
+                },
+                workspace: hydrated,
+              },
+            ],
+          };
+          localDealRegistryRef.current = migratedReg;
+          setLocalDealRegistry(migratedReg);
           workspaceRef.current = hydrated;
+          setWorkspace(hydrated);
         }
       })
-      .catch(() => {})
       .finally(() => setIsHydrated(true));
 
     driver
@@ -338,8 +418,12 @@ export default function App() {
       .catch(() => {});
   }, [driver]);
 
-  const persistWorkspace = useCallback(
-    (nextWs: PursuitWorkspaceState, markClean = false) => {
+  const persistRegistryAndWorkspace = useCallback(
+    (nextReg: LocalDealRegistryRecord, nextWs: PursuitWorkspaceState, markClean = false) => {
+      localDealRegistryRef.current = nextReg;
+      setLocalDealRegistry(nextReg);
+      activeDealIdRef.current = nextReg.activeDealId;
+      setActiveDealId(nextReg.activeDealId);
       workspaceRef.current = nextWs;
       setWorkspace(nextWs);
       setIsDirty(!markClean);
@@ -347,10 +431,60 @@ export default function App() {
         setLastSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
       }
       void driver
+        .upsert<LocalDealRegistryRecord>(PURSUIT_STORE_COLLECTION, LOCAL_DEAL_REGISTRY_ID, nextReg)
+        .catch(() => {});
+      void driver
         .upsert<PursuitWorkspaceState>(PURSUIT_STORE_COLLECTION, ACTIVE_PURSUIT_RECORD_ID, nextWs)
         .catch(() => {});
     },
     [driver]
+  );
+
+  const persistWorkspace = useCallback(
+    (nextWs: PursuitWorkspaceState, markClean = false) => {
+      const curReg = localDealRegistryRef.current;
+      const curId = activeDealIdRef.current;
+      const activeB =
+        nextWs.branches.find((b) => b.branchId === nextWs.activeBranchId) ?? nextWs.branches[0];
+      const nowIso = new Date().toISOString();
+      const exists = curReg.entries.some((e) => e.meta.dealId === curId);
+      const updatedEntries = exists
+        ? curReg.entries.map((e) =>
+            e.meta.dealId === curId
+              ? {
+                  meta: {
+                    ...e.meta,
+                    dealName: e.meta.dealName || activeB.strategy.clientName,
+                    scenarioId: nextWs.scenarioId,
+                    updatedAt: nowIso,
+                    pursuitVersionTag: activeB.pursuitVersionTag,
+                    branchCount: nextWs.branches.length,
+                  },
+                  workspace: nextWs,
+                }
+              : e
+          )
+        : [
+            {
+              meta: {
+                dealId: curId,
+                dealName: activeB.strategy.clientName,
+                scenarioId: nextWs.scenarioId,
+                updatedAt: nowIso,
+                pursuitVersionTag: activeB.pursuitVersionTag,
+                branchCount: nextWs.branches.length,
+              },
+              workspace: nextWs,
+            },
+            ...curReg.entries,
+          ];
+      persistRegistryAndWorkspace(
+        { activeDealId: curId, entries: updatedEntries },
+        nextWs,
+        markClean
+      );
+    },
+    [persistRegistryAndWorkspace]
   );
 
   const mutateActiveBranch = useCallback(
@@ -802,7 +936,25 @@ export default function App() {
         onSelectScenario={(scenarioId) => {
           const def = PURSUIT_SCENARIOS.find((s) => s.id === scenarioId);
           if (def) {
-            persistWorkspace(def.buildWorkspace(), true);
+            const freshWs = def.buildWorkspace();
+            const curReg = localDealRegistryRef.current;
+            const curId = activeDealIdRef.current;
+            const updatedEntries = curReg.entries.map((e) =>
+              e.meta.dealId === curId
+                ? {
+                    meta: {
+                      ...e.meta,
+                      dealName: freshWs.branches[0].strategy.clientName,
+                      scenarioId: freshWs.scenarioId,
+                      updatedAt: new Date().toISOString(),
+                      pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
+                      branchCount: freshWs.branches.length,
+                    },
+                    workspace: freshWs,
+                  }
+                : e
+            );
+            persistRegistryAndWorkspace({ ...curReg, entries: updatedEntries }, freshWs, true);
           }
         }}
         walletDisplaySpent={vault.formatUsdInWalletCurrency(vaultSnap.spentUsd, 2)}
@@ -1002,6 +1154,9 @@ export default function App() {
           onUpdateStrategyPhysics={(patch) => {
             mutateActiveBranch((b) => updateStrategyPhysicsAndRipple(b, patch));
           }}
+          onUpdateComputeStorage={(patch) => {
+            mutateActiveBranch((b) => updateComputeStorageAndRipple(b, patch));
+          }}
           onIssuePrincipalRework={(agentId: SpecialistAgentId, directive: string) => {
             mutateActiveBranch((b) => issuePrincipalReworkDirective(b, agentId, directive));
           }}
@@ -1093,7 +1248,7 @@ export default function App() {
                 {openDrawer === 'vault'
                   ? 'Key Vault, Kosh 6+1 Router & Wallet'
                   : openDrawer === 'deals'
-                    ? 'Cloud Google Drive Deals'
+                    ? 'Deals & Branches Manager (Local + Cloud)'
                     : openDrawer === 'memory'
                       ? 'Global & Pursuit Memory Rules'
                       : 'System Diagnostics'}
@@ -1146,43 +1301,165 @@ export default function App() {
               )}
 
               {openDrawer === 'deals' && (
-                <div className="drawer-scroll-region" style={{ display: 'grid', gap: 10, alignContent: 'start' }}>
-                  {driveStatus && <div className="card-calm mono-tag">{driveStatus}</div>}
-                  {driveDeals.length === 0 ? (
-                    <div className="card-calm mono-tag">
-                      {driveConnected
-                        ? 'No cloud .anchor.json files listed in Drive folder yet.'
-                        : 'Click "Connect Google Drive" inside the top-right Account menu to browse cloud files.'}
-                    </div>
-                  ) : (
-                    driveDeals.map((d) => (
-                      <div
-                        key={d.fileId}
-                        className="card-calm"
-                        style={{ marginBottom: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                      >
-                        <div>
-                          <strong>{d.name}</strong>
-                          <div className="mono-tag" style={{ fontSize: 10 }}>{d.modifiedTime}</div>
-                        </div>
-                        <button
-                          type="button"
-                          className="shell-btn"
-                          style={{ color: 'var(--anvaya-accent)' }}
-                          onClick={() => {
-                            void ensureDriveToken().then((tok) =>
-                              trashDealInVault(tok, d.fileId).then(() =>
-                                setDriveDeals((prev) => prev.filter((x) => x.fileId !== d.fileId))
-                              )
-                            );
-                          }}
-                        >
-                          Trash
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
+                <DealManagerDrawer
+                  activeDealId={activeDealId}
+                  localDeals={localDealRegistry.entries.map((e) => e.meta)}
+                  activeBranches={workspace.branches}
+                  activeBranchId={workspace.activeBranchId}
+                  driveConnected={driveConnected}
+                  driveDeals={driveDeals}
+                  driveStatus={driveStatus}
+                  onSelectLocalDeal={(dealId) => {
+                    const entry = localDealRegistryRef.current.entries.find(
+                      (e) => e.meta.dealId === dealId
+                    );
+                    if (entry) {
+                      persistRegistryAndWorkspace(
+                        { ...localDealRegistryRef.current, activeDealId: dealId },
+                        hydrateWorkspaceBackwardCompat(entry.workspace),
+                        true
+                      );
+                      setOpenDrawer('none');
+                    }
+                  }}
+                  onCreateNewDealFromScenario={(scenarioId, customName) => {
+                    const def =
+                      PURSUIT_SCENARIOS.find((s) => s.id === scenarioId) ?? PURSUIT_SCENARIOS[0];
+                    const freshWs = def.buildWorkspace();
+                    if (customName) {
+                      freshWs.branches[0].strategy.clientName = customName;
+                    }
+                    const newId = `deal-${Date.now().toString(36)}`;
+                    const nowIso = new Date().toISOString();
+                    const nextReg: LocalDealRegistryRecord = {
+                      activeDealId: newId,
+                      entries: [
+                        {
+                          meta: {
+                            dealId: newId,
+                            dealName: customName || freshWs.branches[0].strategy.clientName,
+                            scenarioId: freshWs.scenarioId,
+                            updatedAt: nowIso,
+                            pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
+                            branchCount: freshWs.branches.length,
+                          },
+                          workspace: freshWs,
+                        },
+                        ...localDealRegistryRef.current.entries,
+                      ],
+                    };
+                    persistRegistryAndWorkspace(nextReg, freshWs, true);
+                    setOpenDrawer('none');
+                  }}
+                  onRenameLocalDeal={(dealId, newName) => {
+                    const curReg = localDealRegistryRef.current;
+                    const updated = curReg.entries.map((e) => {
+                      if (e.meta.dealId !== dealId) return e;
+                      const renamedWs: PursuitWorkspaceState = {
+                        ...e.workspace,
+                        branches: e.workspace.branches.map((b) => ({
+                          ...b,
+                          strategy: { ...b.strategy, clientName: newName },
+                        })),
+                      };
+                      return {
+                        meta: { ...e.meta, dealName: newName, updatedAt: new Date().toISOString() },
+                        workspace: renamedWs,
+                      };
+                    });
+                    const activeEnt =
+                      updated.find((e) => e.meta.dealId === curReg.activeDealId) ?? updated[0];
+                    persistRegistryAndWorkspace(
+                      { ...curReg, entries: updated },
+                      activeEnt.workspace,
+                      true
+                    );
+                  }}
+                  onDeleteLocalDeal={(dealId) => {
+                    const curReg = localDealRegistryRef.current;
+                    const remaining = curReg.entries.filter((e) => e.meta.dealId !== dealId);
+                    if (remaining.length === 0) {
+                      const blankDef =
+                        PURSUIT_SCENARIOS.find((s) => s.id === 'blank_open_discovery') ??
+                        PURSUIT_SCENARIOS[0];
+                      const freshWs = blankDef.buildWorkspace();
+                      const fallbackId = `deal-${Date.now().toString(36)}`;
+                      persistRegistryAndWorkspace(
+                        {
+                          activeDealId: fallbackId,
+                          entries: [
+                            {
+                              meta: {
+                                dealId: fallbackId,
+                                dealName: freshWs.branches[0].strategy.clientName,
+                                scenarioId: freshWs.scenarioId,
+                                updatedAt: new Date().toISOString(),
+                                pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
+                                branchCount: freshWs.branches.length,
+                              },
+                              workspace: freshWs,
+                            },
+                          ],
+                        },
+                        freshWs,
+                        true
+                      );
+                      return;
+                    }
+                    const nextActive =
+                      curReg.activeDealId === dealId
+                        ? remaining[0]
+                        : remaining.find((e) => e.meta.dealId === curReg.activeDealId) ?? remaining[0];
+                    persistRegistryAndWorkspace(
+                      { activeDealId: nextActive.meta.dealId, entries: remaining },
+                      nextActive.workspace,
+                      true
+                    );
+                  }}
+                  onSwitchBranch={(branchId) => {
+                    persistWorkspace({ ...workspaceRef.current, activeBranchId: branchId }, false);
+                  }}
+                  onDeleteBranch={(branchId) => {
+                    const curWs = workspaceRef.current;
+                    if (curWs.branches.length <= 1) return;
+                    const remaining = curWs.branches.filter((b) => b.branchId !== branchId);
+                    const nextActiveId =
+                      curWs.activeBranchId === branchId
+                        ? remaining[0].branchId
+                        : curWs.activeBranchId;
+                    persistWorkspace(
+                      { ...curWs, activeBranchId: nextActiveId, branches: remaining },
+                      false
+                    );
+                  }}
+                  onRefreshDriveDeals={() => {
+                    if (session.provider === 'google' && extConfig?.drive?.dealsFolderId) {
+                      void ensureDriveToken()
+                        .then((tok) => listDealsInVault(tok, extConfig.drive!.dealsFolderId!))
+                        .then((list) => {
+                          setDriveDeals(list);
+                          setDriveStatus(`Synced ${list.length} cloud deal(s).`);
+                        })
+                        .catch((e: unknown) =>
+                          setDriveStatus(e instanceof Error ? e.message : 'Drive listing failed.')
+                        );
+                    } else {
+                      setDriveStatus('Sign in with Google and configure dealsFolderId to sync Drive deals.');
+                    }
+                  }}
+                  onTrashDriveDeal={(fileId) => {
+                    void ensureDriveToken()
+                      .then((tok) =>
+                        trashDealInVault(tok, fileId).then(() => {
+                          setDriveDeals((prev) => prev.filter((x) => x.fileId !== fileId));
+                          setDriveStatus('Moved cloud deal to Google Drive Trash.');
+                        })
+                      )
+                      .catch((e: unknown) =>
+                        setDriveStatus(e instanceof Error ? e.message : 'Trash failed.')
+                      );
+                  }}
+                />
               )}
 
               {openDrawer === 'memory' && (

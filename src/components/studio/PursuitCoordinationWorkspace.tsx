@@ -23,8 +23,10 @@ import {
   type PursuitStorylinePlan,
   type StorylineAnchorId,
 } from '../../workflow/pursuitNarrator';
+import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 import { ViewportPopover } from '../shell/ViewportPopover';
+import { ComputeStorageStudio } from './ComputeStorageStudio';
 import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
 
 export type StageViewId =
@@ -59,6 +61,7 @@ export interface PursuitCoordinationWorkspaceProps {
   onConfirmRequirement: (reqId: string) => void;
   onAddCustomRequirement: (title: string, metric: string, statement: string) => void;
   onUpdateStrategyPhysics: (patch: Partial<StrategyWorkloadInput>) => void;
+  onUpdateComputeStorage: (patch: Partial<ComputeStorageDesignInput>) => void;
   onIssuePrincipalRework: (agentId: SpecialistAgentId, directive: string) => void;
   onCompileCoSProposal: () => void;
   onDownloadProposalMd: () => void;
@@ -121,8 +124,8 @@ const STAGE_CATALOG: StageCatalogEntry[] = [
     id: 'stage_3_wave_b1',
     stepNum: 3,
     shortLabel: 'Wave B1 · Compute',
-    fullTitle: 'Stage 3 — Wave B1: Core Compute & Tiered Storage Foundation',
-    subtitle: 'Consumes Wave A workload & sovereignty constraints -> emits rack/node & storage RDMA port envelope.',
+    fullTitle: 'Stage 3 — Wave B1: Core Compute, 6-Rung Runtime Ladder & 5-Tier Storage',
+    subtitle: 'Live Phase B2 Rack Packing, U-Elevation Blueprint, Runtime Optimization & Storage RDMA Port Injection.',
     waveId: 'wave_b1',
   },
   {
@@ -179,6 +182,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onConfirmRequirement,
   onAddCustomRequirement,
   onUpdateStrategyPhysics,
+  onUpdateComputeStorage,
   onIssuePrincipalRework,
   onCompileCoSProposal,
   onDownloadProposalMd,
@@ -1318,6 +1322,13 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               <StrategyWorkloadStudio
                 physics={branch.strategyPhysics}
                 onUpdatePhysics={onUpdateStrategyPhysics}
+              />
+            )}
+            {activeStageEntry.waveId === 'wave_b1' && (
+              <ComputeStorageStudio
+                strategyPhysics={branch.strategyPhysics}
+                designInput={branch.computeStorageDesign}
+                onUpdateDesign={onUpdateComputeStorage}
               />
             )}
             <div className="stage-cards-grid">

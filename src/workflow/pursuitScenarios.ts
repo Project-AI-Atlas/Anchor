@@ -1,3 +1,4 @@
+import { createDefaultComputeStorageInput } from './computeStorageEngine';
 import {
   createCheckpointSnapshot,
   createEmptyAgentRuntimeMap,
@@ -20,9 +21,16 @@ export interface PursuitScenarioDefinition {
 
 function makeWorkspaceFromBranch(
   scenarioId: string,
-  branch: PursuitBranchPayload
+  branch: Omit<PursuitBranchPayload, 'computeStorageDesign'> & {
+    computeStorageDesign?: PursuitBranchPayload['computeStorageDesign'];
+  }
 ): PursuitWorkspaceState {
-  const synced = syncRequirementsIntoAgentMemory(branch);
+  const fullBranch: PursuitBranchPayload = {
+    ...branch,
+    computeStorageDesign:
+      branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics),
+  };
+  const synced = syncRequirementsIntoAgentMemory(fullBranch);
   const initialCheckpoint = createCheckpointSnapshot(
     synced,
     `Meeting 1 Discovery (${synced.pursuitVersionTag})`
@@ -87,7 +95,7 @@ export const PURSUIT_SCENARIOS: PursuitScenarioDefinition[] = [
     ],
     buildWorkspace: () => {
       const now = new Date().toISOString();
-      const branch: PursuitBranchPayload = {
+      const branch: Omit<PursuitBranchPayload, 'computeStorageDesign'> = {
         branchId: 'branch-baseline',
         branchLabel: 'Baseline',
         pursuitVersionTag: 'Pursuit-v0.1',
@@ -284,7 +292,7 @@ export const PURSUIT_SCENARIOS: PursuitScenarioDefinition[] = [
     ],
     buildWorkspace: () => {
       const now = new Date().toISOString();
-      const branch: PursuitBranchPayload = {
+      const branch: Omit<PursuitBranchPayload, 'computeStorageDesign'> = {
         branchId: 'branch-baseline',
         branchLabel: 'Baseline',
         pursuitVersionTag: 'Pursuit-v0.1',
@@ -468,7 +476,7 @@ export const PURSUIT_SCENARIOS: PursuitScenarioDefinition[] = [
     ],
     buildWorkspace: () => {
       const now = new Date().toISOString();
-      const branch: PursuitBranchPayload = {
+      const branch: Omit<PursuitBranchPayload, 'computeStorageDesign'> = {
         branchId: 'branch-baseline',
         branchLabel: 'Baseline',
         pursuitVersionTag: 'Pursuit-v0.1',
@@ -617,7 +625,7 @@ export const PURSUIT_SCENARIOS: PursuitScenarioDefinition[] = [
     ],
     buildWorkspace: () => {
       const now = new Date().toISOString();
-      const branch: PursuitBranchPayload = {
+      const branch: Omit<PursuitBranchPayload, 'computeStorageDesign'> = {
         branchId: 'branch-baseline',
         branchLabel: 'Baseline',
         pursuitVersionTag: 'Pursuit-v0.1',

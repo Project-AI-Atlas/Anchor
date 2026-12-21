@@ -120,9 +120,53 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
+function shallowCloneSessionSnapshot(s: LiveSessionSnapshot): LiveSessionSnapshot {
+  return {
+    ...s,
+    vaqi: { ...s.vaqi },
+    persona: { ...s.persona },
+    recentLifecycleEvents: s.recentLifecycleEvents.slice(),
+    recentTranscript: s.recentTranscript.slice(),
+    backgroundTools: s.backgroundTools.slice(),
+  };
+}
+
 function cloneSnap<T>(val: T): T {
   return JSON.parse(JSON.stringify(val)) as T;
 }
+
+const AUDIO_WORKLET_PROCESSOR_SRC = `
+class AnchorPcmCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._acc = [];
+    this._accLen = 0;
+    this._targetFrames = Math.max(512, Math.round(sampleRate * 0.032));
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0] || input[0].length === 0) return true;
+    const ch = input[0];
+    const copy = new Float32Array(ch.length);
+    copy.set(ch);
+    this._acc.push(copy);
+    this._accLen += copy.length;
+    if (this._accLen >= this._targetFrames) {
+      const merged = new Float32Array(this._accLen);
+      let off = 0;
+      for (let i = 0; i < this._acc.length; i++) {
+        merged.set(this._acc[i], off);
+        off += this._acc[i].length;
+      }
+      this._acc = [];
+      this._accLen = 0;
+      this.port.postMessage(merged, [merged.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor('anchor-pcm-capture-processor', AnchorPcmCaptureProcessor);
+`;
 
 function downsampleTo16kPcmBase64(
   input: Float32Array,
@@ -210,11 +254,19 @@ export class LiveVoiceAdapter {
   private micStream: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
   private processorNode: ScriptProcessorNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private silentSinkGain: GainNode | null = null;
   private playbackCtx: AudioContext | null = null;
   private nextPlaybackTime = 0;
   private scheduledSources = new Set<AudioBufferSourceNode>();
   private playbackDrainTimer: ReturnType<typeof setTimeout> | null = null;
+  private playbackWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private playbackEndedAtMs = 0;
+  private dropIncomingAudioUntilMs = 0;
+  private rolloverPending = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeApiKey = '';
   private speechRec: SpeechRecognitionLike | null = null;
   private pendingInputTranscript = '';
   private pendingOutputTranscript = '';
@@ -370,7 +422,7 @@ export class LiveVoiceAdapter {
   }
 
   public getSnapshot(): LiveSessionSnapshot {
-    return cloneSnap(this.state);
+    return shallowCloneSessionSnapshot(this.state);
   }
 
   public setPersona(persona: AgentPersonaConfig): void {
@@ -633,9 +685,11 @@ export class LiveVoiceAdapter {
   }
 
   public manualInterruptNow(): void {
+    this.dropIncomingAudioUntilMs = Date.now() + 500;
     this.bargeInGuard.forceManualInterrupt();
     this.epochController.cancelInFlightWork('manual_user_interrupt');
     this.stopAllScheduledPlayback();
+    this.playbackEndedAtMs = 0;
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
@@ -709,6 +763,10 @@ export class LiveVoiceAdapter {
       clearTimeout(this.playbackDrainTimer);
       this.playbackDrainTimer = null;
     }
+    if (this.playbackWatchdogTimer) {
+      clearTimeout(this.playbackWatchdogTimer);
+      this.playbackWatchdogTimer = null;
+    }
     const wasSpeaking = this.state.agentSpeaking || this.scheduledSources.size > 0;
     this.scheduledSources.forEach((src) => {
       try {
@@ -746,8 +804,33 @@ export class LiveVoiceAdapter {
     return this.playbackCtx;
   }
 
+  private armPlaybackWatchdog(): void {
+    if (this.playbackWatchdogTimer) {
+      clearTimeout(this.playbackWatchdogTimer);
+    }
+    this.playbackWatchdogTimer = setTimeout(() => {
+      this.playbackWatchdogTimer = null;
+      if (this.scheduledSources.size === 0 && this.state.agentSpeaking) {
+        this.state.agentSpeaking = false;
+        this.playbackEndedAtMs = 0;
+        this.bargeInGuard.resetPlaybackWindow();
+        this.state.turnPhase =
+          this.state.connected && this.state.listeningEnabled && !this.state.paused
+            ? 'listening'
+            : 'idle';
+        this.emitLifecycleEvent('AgentAudioDone', 'Watchdog recovered stalled playback floor');
+        this.emit();
+        this.flushPendingRolloverIfSafe();
+      }
+    }, 2500);
+  }
+
   private enqueue24kPcmPlayback(pcmBase64: string, allowWhileMicPaused = false): void {
     if (this.state.speakerMuted || (this.state.paused && !allowWhileMicPaused)) return;
+    if (!allowWhileMicPaused && Date.now() < this.dropIncomingAudioUntilMs) {
+      // Drop late in-flight server audio frames right after user barge-in so floor cannot re-lock!
+      return;
+    }
     const ctx = this.ensurePlaybackContext();
     if (!ctx) return;
 
@@ -766,10 +849,12 @@ export class LiveVoiceAdapter {
     source.buffer = audioBuffer;
     source.connect(ctx.destination);
 
-    const minHorizon = ctx.currentTime + (this.state.agentSpeaking ? 0.015 : 0.11);
+    // Steady 65ms ongoing lookahead (120ms initial onset) prevents WebAudio underrun micro-stutter
+    const minHorizon = ctx.currentTime + (this.state.agentSpeaking ? 0.065 : 0.12);
     const startAt = Math.max(minHorizon, this.nextPlaybackTime);
     this.nextPlaybackTime = startAt + audioBuffer.duration;
     this.scheduledSources.add(source);
+    this.armPlaybackWatchdog();
 
     if (!this.state.agentSpeaking) {
       this.state.agentSpeaking = true;
@@ -800,6 +885,7 @@ export class LiveVoiceAdapter {
                 : 'idle';
             this.emitLifecycleEvent('AgentAudioDone', 'Playback finished');
             this.emit();
+            this.flushPendingRolloverIfSafe();
           }
         }, 180);
       }
@@ -897,12 +983,9 @@ export class LiveVoiceAdapter {
     }
 
     const source = this.captureCtx.createMediaStreamSource(this.micStream);
-    // 2048 samples (~42-128ms) gives snappier latency and smoother VAD chunks
-    const processor = this.captureCtx.createScriptProcessor(2048, 1, 1);
-    this.processorNode = processor;
     const actualRate = this.captureCtx.sampleRate;
 
-    processor.onaudioprocess = (event) => {
+    const handleCapturedFloatFrame = (inputData: Float32Array) => {
       if (!this.state.connected || !this.state.listeningEnabled || this.state.paused) {
         if (this.state.micLevel !== 0) {
           this.emitMicLevel(0);
@@ -916,9 +999,11 @@ export class LiveVoiceAdapter {
         return;
       }
 
-      const inputData = event.inputBuffer.getChannelData(0);
       const { b64, rms } = downsampleTo16kPcmBase64(inputData, actualRate);
-      const frameDurationMs = Math.max(20, Math.round((inputData.length / Math.max(8000, actualRate)) * 1000));
+      const frameDurationMs = Math.max(
+        16,
+        Math.round((inputData.length / Math.max(8000, actualRate)) * 1000)
+      );
       const outSamples16k = Math.max(160, Math.floor(inputData.length / (actualRate / 16000)));
       const level = Math.min(1, Number((rms * 7.5).toFixed(2)));
       this.emitMicLevel(level);
@@ -941,6 +1026,7 @@ export class LiveVoiceAdapter {
       }
 
       if (guardDecision.bargeInConfirmed) {
+        this.dropIncomingAudioUntilMs = Date.now() + 500;
         this.epochController.cancelInFlightWork('verified_acoustic_barge_in');
         this.stopAllScheduledPlayback();
         this.playbackEndedAtMs = 0;
@@ -985,8 +1071,53 @@ export class LiveVoiceAdapter {
       }
     };
 
-    source.connect(processor);
-    processor.connect(this.captureCtx.destination);
+    // Prefer off-main-thread AudioWorklet (~32ms frames, zero UI stutter); fallback to ScriptProcessorNode
+    const silentGain = this.captureCtx.createGain();
+    silentGain.gain.value = 0;
+    silentGain.connect(this.captureCtx.destination);
+    this.silentSinkGain = silentGain;
+
+    let workletReady = false;
+    if (
+      typeof AudioWorkletNode !== 'undefined' &&
+      this.captureCtx.audioWorklet &&
+      typeof Blob !== 'undefined' &&
+      typeof URL !== 'undefined'
+    ) {
+      try {
+        const blob = new Blob([AUDIO_WORKLET_PROCESSOR_SRC], {
+          type: 'application/javascript',
+        });
+        const workletUrl = URL.createObjectURL(blob);
+        try {
+          await this.captureCtx.audioWorklet.addModule(workletUrl);
+        } finally {
+          URL.revokeObjectURL(workletUrl);
+        }
+        const worklet = new AudioWorkletNode(this.captureCtx, 'anchor-pcm-capture-processor');
+        worklet.port.onmessage = (ev: MessageEvent) => {
+          if (ev.data instanceof Float32Array) {
+            handleCapturedFloatFrame(ev.data);
+          }
+        };
+        source.connect(worklet);
+        worklet.connect(silentGain);
+        this.workletNode = worklet;
+        workletReady = true;
+      } catch {
+        workletReady = false;
+      }
+    }
+
+    if (!workletReady) {
+      const processor = this.captureCtx.createScriptProcessor(2048, 1, 1);
+      this.processorNode = processor;
+      processor.onaudioprocess = (event) => {
+        handleCapturedFloatFrame(event.inputBuffer.getChannelData(0));
+      };
+      source.connect(processor);
+      processor.connect(silentGain);
+    }
   }
 
   private send16kPcmFrameToActiveSocket(pcm16B64: string): void {
@@ -1363,10 +1494,47 @@ export class LiveVoiceAdapter {
     ]);
   }
 
+  private flushPendingRolloverIfSafe(): void {
+    if (!this.rolloverPending) return;
+    if (this.state.agentSpeaking || this.scheduledSources.size > 0) return;
+    if (!this.activeApiKey || this.intentionalClose || !this.state.connected) return;
+    this.rolloverPending = false;
+    void this.rolloverGeminiSocketInPlace();
+  }
+
+  /**
+   * Transparently rolls over the Gemini Live WebSocket using the latest sessionResumptionHandle
+   * WITHOUT tearing down the user's live microphone MediaStream or clearing transcripts.
+   */
+  private async rolloverGeminiSocketInPlace(): Promise<void> {
+    const apiKey = this.activeApiKey || this.resolveGoogleKey();
+    if (!apiKey || this.intentionalClose) return;
+    const oldSock = this.ws;
+    this.ws = null;
+    this.setupDone = false;
+    if (oldSock) {
+      try {
+        oldSock.onclose = null;
+        oldSock.onerror = null;
+        oldSock.close(1000);
+      } catch {
+        // ignore
+      }
+    }
+    this.emitLifecycleEvent('SettingsApplied', 'Seamless session rollover in progress');
+    await this.openGeminiLiveWebSocket(apiKey, [
+      { model: 'gemini-live-1', includeLanguageCode: true },
+      { model: 'gemini-3.8-live', includeLanguageCode: true },
+      { model: 'gemini-live-1', includeLanguageCode: false },
+      { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false },
+    ]);
+  }
+
   private async openGeminiLiveWebSocket(
     apiKey: string,
     attempts: Array<{ model: string; includeLanguageCode: boolean }>
   ): Promise<void> {
+    this.activeApiKey = apiKey;
     const current = attempts[0] || { model: 'gemini-live-1', includeLanguageCode: true };
     const useSarvamHybrid =
       this.localeConfig.voiceEngine === 'sarvam_bulbul' &&
@@ -1405,9 +1573,10 @@ export class LiveVoiceAdapter {
           contextWindowCompression: {
             slidingWindow: {},
           },
-          ...(this.sessionResumptionHandle
-            ? { sessionResumption: { handle: this.sessionResumptionHandle } }
-            : {}),
+          // Always activate sessionResumption on initial handshake so Gemini streams fresh handles
+          sessionResumption: this.sessionResumptionHandle
+            ? { handle: this.sessionResumptionHandle }
+            : {},
           systemInstruction: {
             parts: [
               {
@@ -1415,7 +1584,7 @@ export class LiveVoiceAdapter {
                   this.localeConfig.geoDictionInstruction ||
                     `You are ${this.state.persona.name}, candid executive AI infrastructure co-architect.`,
                   'Keep spoken responses natural, warm, and concise (2 to 3 sentences).',
-                  'TOOL EXECUTION REQUIREMENT: Do not merely claim you changed a project parameter, built an alternative configuration, edited the Master Catalog, or saved a standing rule—invoke the matching tool (update_anchor_deal, create_alternative_and_compare, manage_master_catalog_sku, or remember_architectural_rule) BEFORE speaking your confirmation so the visual screen and deterministic math update immediately.',
+                  'TOOL EXECUTION REQUIREMENT: Do not merely claim you captured a requirement, advanced a workflow wave, or staged a mid-pursuit change—invoke the matching declared tool (capture_pursuit_commentary, advance_agent_workflow, or stage_mid_pursuit_change) BEFORE speaking your confirmation so the studio state updates deterministically.',
                   this.systemPromptExtra,
                   this.persistentMemoryBlock
                     ? `[PERSISTENT ARCHITECT & DEAL MEMORY — HONOR ACROSS SESSIONS]: ${this.persistentMemoryBlock}`
@@ -1464,8 +1633,21 @@ export class LiveVoiceAdapter {
         this.sessionResumptionHandle = sru.newHandle;
       }
 
+      const goAway = msg.goAway as { timeLeft?: string } | undefined;
+      if (goAway) {
+        this.rolloverPending = true;
+        this.emitLifecycleEvent(
+          'AgentWarning',
+          `Server goAway (${goAway.timeLeft || 'soon'}) — scheduling silent session rollover`
+        );
+        this.flushPendingRolloverIfSafe();
+      }
+
       if (msg.setupComplete !== undefined) {
         this.setupDone = true;
+        this.reconnectAttempts = 0;
+        this.state.lastError = null;
+        this.state.metaProgressCue = null;
         this.state.connecting = false;
         this.state.connected = true;
         this.state.transportMode = useSarvamHybrid ? 'sarvam_hybrid' : 'live_socket';
@@ -1501,14 +1683,16 @@ export class LiveVoiceAdapter {
 
       if (sc) {
         if (sc.interrupted) {
-          if (this.isInProtectedPlaybackWindow() && !this.bargeInGuard.isBargeInUnlocked()) {
-            this.state.vadSuppressedFrames += 1;
-            this.vaqiTracker.recordSuppressedFalseBargeIn();
-          } else {
-            this.stopAllScheduledPlayback();
-            this.pendingOutputTranscript = '';
-            this.emit();
-          }
+          // Always release playback floor on server interrupted so client never deadlocks in digital silence!
+          this.stopAllScheduledPlayback();
+          this.playbackEndedAtMs = 0;
+          this.pendingOutputTranscript = '';
+          this.state.metaProgressCue = null;
+          this.state.turnPhase =
+            this.state.connected && this.state.listeningEnabled && !this.state.paused
+              ? 'listening'
+              : 'idle';
+          this.emit();
         }
 
         if (sc.inputTranscription?.text) {
@@ -1598,6 +1782,7 @@ export class LiveVoiceAdapter {
             note: `Live spoken turn (${this.state.persona.name} · ${this.localeConfig.bcp47LanguageCode})`,
           });
           this.emit();
+          this.flushPendingRolloverIfSafe();
         }
       }
 
@@ -1698,15 +1883,30 @@ export class LiveVoiceAdapter {
         this.startBrowserSpeechFallback(this.state.listeningEnabled);
         return;
       }
-      // If server closed idle socket after 120s while user simply had mic paused, mark disconnected cleanly
       if (this.ws === sock) {
         this.ws = null;
         this.setupDone = false;
         if (this.state.paused || !this.state.listeningEnabled) {
-          // Keep paused badge intact; resumeConversation() will auto-reconnect transparently!
           return;
         }
-        this.disconnect();
+        // Resilient automatic session rollover / reconnect with bounded exponential backoff (preserves mic + transcript!)
+        if (this.reconnectAttempts < 3 && this.activeApiKey) {
+          const backoffMs = [400, 1200, 2500][this.reconnectAttempts] || 2500;
+          this.reconnectAttempts += 1;
+          this.state.metaProgressCue = `Reconnecting live voice session (attempt ${this.reconnectAttempts}/3)...`;
+          this.emitLifecycleEvent('AgentWarning', this.state.metaProgressCue);
+          this.emit();
+          if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (!this.intentionalClose && this.state.connected) {
+              void this.rolloverGeminiSocketInPlace();
+            }
+          }, backoffMs);
+          return;
+        }
+        this.state.lastError = 'Live voice connection timed out after 3 reconnect attempts. Tap Speak to resume.';
+        this.disconnect(true);
       }
     };
   }
@@ -1747,9 +1947,32 @@ export class LiveVoiceAdapter {
     this.bargeInGuard.resetPlaybackWindow();
     this.state.metaProgressCue = null;
     this.state.turnPhase = 'idle';
+    this.rolloverPending = false;
+    this.dropIncomingAudioUntilMs = 0;
     if (this.hotSwapTimer) {
       clearTimeout(this.hotSwapTimer);
       this.hotSwapTimer = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.workletNode = null;
+    }
+    if (this.silentSinkGain) {
+      try {
+        this.silentSinkGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.silentSinkGain = null;
     }
     if (this.speechRec) {
       const r = this.speechRec;

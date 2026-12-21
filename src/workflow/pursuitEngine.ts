@@ -1,5 +1,10 @@
 import type { DealViewMode } from '../types/anchorProject';
 import {
+  createDefaultComputeStorageInput,
+  evaluateComputeStorageDesign,
+  type ComputeStorageDesignInput,
+} from './computeStorageEngine';
+import {
   evaluateStrategyWorkloadPhysics,
   type StrategyWorkloadInput,
 } from './strategyWorkloadEngine';
@@ -435,6 +440,160 @@ function buildPhaseAPlaceholderOutput(
           qtyPlaceholder: `${p.unitCount} ${p.unitLabel} (~${p.estimatedItPowerKw} kW)`,
           sourcingTier: 'Catalog Tier-1',
           phaseBModelingNote: p.rationale,
+        })),
+      },
+    };
+  }
+
+  // Phase B2 Live Deterministic Engine for Role 6a (Core Compute) & Role 5 (Runtime Ladder + 5-Tier Storage)!
+  if (
+    (spec.agentId === 'role_6a_compute' || spec.agentId === 'role_5_runtime_storage') &&
+    branch.strategyPhysics
+  ) {
+    const csInput =
+      branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics);
+    const cs = evaluateComputeStorageDesign(branch.strategyPhysics, csInput);
+
+    if (spec.agentId === 'role_6a_compute') {
+      return {
+        agentId: spec.agentId,
+        outputVersionTag: outVer,
+        basedOnStrategyVersion: strat.versionTag,
+        basedOnReqSetVersion: branch.reqSetVersionTag,
+        basedOnReqVersions: reqVerMap,
+        basedOnUpstreamVersions: upVerMap,
+        publishedAt: now,
+        macro: {
+          headline: cs.computeHeadline,
+          kpis: [
+            {
+              label: 'PROVISIONED ACCEL',
+              value: `${cs.finalProvisionedAccelerators.toLocaleString()} (${cs.acceleratorsSavedByRuntime > 0 ? `-${cs.acceleratorsSavedByRuntime} Opt` : `+${cs.spareAcceleratorsAdded} Spare`})`,
+              tag: 'CONFIRMED',
+            },
+            {
+              label: 'RACK ENVELOPE',
+              value: `${cs.totalComputeRacks} Racks · ${cs.totalComputeItKw.toLocaleString()} kW IT`,
+              tag: 'CONFIRMED',
+            },
+            {
+              label: 'MAX POINT LOAD & NICs',
+              value: `${cs.maxRackPointLoadKg} kg/rack · ${cs.totalComputeNicPorts.toLocaleString()} NICs`,
+              tag: 'CONFIRMED',
+            },
+          ],
+          primaryTradeOffPlaceholder: cs.computeTradeOff,
+          openCustomerInput: `Verify slab loading (>= ${cs.maxRackPointLoadKg} kg/rack) and cooling class across ${cs.totalComputeRacks} compute racks.`,
+          downstreamInterfaceSummary: `${cs.networkHandoffContract} | ${cs.mdcHandoffContract}`,
+        },
+        deepDive: {
+          architectureVisualSlotTitle: `Phase B2 Live Core Compute Rack Topology (${cs.computeBlocks.length} Hardware Blocks)`,
+          architectureLoremPlaceholder: [
+            `LIVE PHASE B2 OUTPUT — ${cs.computeHeadline}`,
+            '',
+            ...cs.computeBlocks.map(
+              (b, idx) =>
+                `${idx + 1}. ${b.title} [${b.coolingClass}]: ${b.rackCount} rack(s) (${b.fractionalFillPct}% fill, ${b.uUsedPerRack}U/${b.uTotalPerRack}U) | ${b.totalItPowerKw} kW IT | ${b.weightPerRackKg} kg/rack | ${b.nicPortsTotal} × ${b.nicSpeedLabel}`
+            ),
+          ].join('\n'),
+          inputProcessOutputContract: {
+            inputsConsumed: [
+              'Upstream WBS-1.2 Multi-Pool Compute Mandate + Runtime Ladder Multiplier',
+              ...mem.injectedRequirements.map((r) => `${r.reqId} (v${r.version}): ${r.title} [${r.targetMetric}]`),
+            ],
+            processEnginePhaseB: 'Phase B2 Deterministic Multi-Pool Rack Packing & U-Elevation Engine (LIVE)',
+            outputsEmitted: [cs.networkHandoffContract, cs.mdcHandoffContract],
+          },
+          calculationsLoremPlaceholder: cs.computeEquationsText,
+          tradeOffsPlaceholder: [
+            {
+              decisionArea: 'Rack Power Density & Cooling Class',
+              chosenStub: cs.computeBlocks[0]?.coolingClass || 'W40 Warm-Water DLC',
+              alternativeStub: 'Lower-Density Air-Cooled Racks (3x footprint)',
+              rationalePlaceholder: cs.computeTradeOff,
+            },
+          ],
+          bomStubs: cs.computeBomRows.map((row) => ({
+            slotCode: row.slotCode,
+            subsystem: row.subsystem,
+            placeholderSpec: row.spec,
+            qtyPlaceholder: row.qty,
+            sourcingTier: row.tier,
+            phaseBModelingNote: row.note,
+          })),
+        },
+      };
+    }
+
+    // Role 5 — Runtime Stack & 5-Tier Storage
+    return {
+      agentId: spec.agentId,
+      outputVersionTag: outVer,
+      basedOnStrategyVersion: strat.versionTag,
+      basedOnReqSetVersion: branch.reqSetVersionTag,
+      basedOnReqVersions: reqVerMap,
+      basedOnUpstreamVersions: upVerMap,
+      publishedAt: now,
+      macro: {
+        headline: cs.storageHeadline,
+        kpis: [
+          {
+            label: 'RUNTIME LIFT',
+            value: `${cs.effectiveThroughputMultiplier}x · -${cs.effectiveHbmSavingsPct}% HBM`,
+            tag: 'CONFIRMED',
+          },
+          {
+            label: 'STORAGE RACKS & KW',
+            value: `${cs.totalStorageRacks} Racks · ${cs.totalStorageItKw} kW IT`,
+            tag: 'CONFIRMED',
+          },
+          {
+            label: 'RDMA FABRIC PORTS',
+            value: `${cs.totalStorageRdmaPorts} Ports Injected`,
+            tag: 'CONFIRMED',
+          },
+        ],
+        primaryTradeOffPlaceholder: cs.storageTradeOff,
+        openCustomerInput: 'Confirm G3.5 3-DWPD KV endurance budget and sovereign G5 retention horizon.',
+        downstreamInterfaceSummary: `Injects ${cs.totalStorageRdmaPorts} RDMA storage ports into WBS-2.3 Network and ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) into WBS-3.1 MDC.`,
+      },
+      deepDive: {
+        architectureVisualSlotTitle: `Phase B2 Live 6-Rung Runtime Ladder & 5-Tier Storage (${cs.storageTiers.length} Tiers)`,
+        architectureLoremPlaceholder: [
+          `LIVE PHASE B2 OUTPUT — ${cs.storageHeadline}`,
+          '',
+          ...cs.storageTiers.map(
+            (t) =>
+              `${t.tierCode} · ${t.tierName}: ${t.usableTb.toLocaleString()} TB Usable (${t.rawTb.toLocaleString()} TB Raw) | ${t.aggregateBandwidthGbs.toLocaleString()} GB/s | ${t.enduranceSpec} | ${t.rdmaPortsRequired} RDMA ports`
+          ),
+        ].join('\n'),
+        inputProcessOutputContract: {
+          inputsConsumed: [
+            'Upstream WBS-1.2 Agentic KV Pressure & Corpus Size',
+            ...mem.injectedRequirements.map((r) => `${r.reqId} (v${r.version}): ${r.title} [${r.targetMetric}]`),
+          ],
+          processEnginePhaseB: 'Phase B2 Deterministic 6-Rung Runtime & 5-Tier Storage Engine (LIVE)',
+          outputsEmitted: [
+            `GPU CapEx Savings: ${cs.acceleratorsSavedByRuntime} GPUs avoided (${cs.effectiveThroughputMultiplier}x lift)`,
+            `Storage Fabric Injection: ${cs.totalStorageRdmaPorts} RDMA ports -> WBS-2.3 Network`,
+          ],
+        },
+        calculationsLoremPlaceholder: cs.storageEquationsText,
+        tradeOffsPlaceholder: [
+          {
+            decisionArea: 'Tiered 3-DWPD KV Offload vs Monolithic G4 Pool',
+            chosenStub: 'Dedicated G3.5 3-DWPD RDMA KV Tier + 1-DWPD G4 Parallel Corpus',
+            alternativeStub: 'Write Ephemeral KV Evictions Directly onto Corpus SSDs',
+            rationalePlaceholder: cs.storageTradeOff,
+          },
+        ],
+        bomStubs: cs.storageBomRows.map((row) => ({
+          slotCode: row.slotCode,
+          subsystem: row.subsystem,
+          placeholderSpec: row.spec,
+          qtyPlaceholder: row.qty,
+          sourcingTier: row.tier,
+          phaseBModelingNote: row.note,
         })),
       },
     };
@@ -1374,6 +1533,70 @@ export function updateStrategyPhysicsAndRipple(
         summary: 'Adjusted Strategy / Model Selector physics -> refreshed WBS-1.2 & flagged downstream tracks OUT_OF_SYNC.',
         impactedAgents: downstream,
         author: 'User / Role 4 Model Selector',
+      });
+    }
+  }
+
+  return next;
+}
+
+
+export function updateComputeStorageAndRipple(
+  branch: PursuitBranchPayload,
+  patch: Partial<ComputeStorageDesignInput>
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const baseCs =
+    next.computeStorageDesign ?? createDefaultComputeStorageInput(next.strategyPhysics);
+
+  next.computeStorageDesign = {
+    ...baseCs,
+    ...patch,
+    runtimeLadder: patch.runtimeLadder
+      ? { ...baseCs.runtimeLadder, ...patch.runtimeLadder }
+      : baseCs.runtimeLadder,
+  };
+
+  // Re-publish Role 6a & Role 5 immediately if Wave B1 already published, and flag Wave B2..D OUT_OF_SYNC!
+  const b1Ids = ['role_6a_compute', 'role_5_runtime_storage'] as const;
+  let refreshedAny = false;
+  b1Ids.forEach((aid) => {
+    const st = next.agents[aid];
+    if (st.output !== null) {
+      const spec = getAgentSpec(aid);
+      const prevNum = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
+      st.output = buildPhaseAPlaceholderOutput(spec, next, st.memory.upstreamInputsReceived, prevNum);
+      st.status = 'published';
+      st.staleReason = null;
+      refreshedAny = true;
+    }
+  });
+
+  if (refreshedAny) {
+    const downstream = getTransitiveDependentAgents(['role_6a_compute', 'role_5_runtime_storage']).filter(
+      (id) => id !== 'role_6a_compute' && id !== 'role_5_runtime_storage'
+    );
+    let invalidatedAny = false;
+    downstream.forEach((aid) => {
+      if (next.agents[aid].output !== null) {
+        next.agents[aid].status = 'out_of_sync';
+        next.agents[aid].staleReason = 'Updated Compute Rack / Runtime Ladder / Storage Tiers in Wave B1';
+        invalidatedAny = true;
+      }
+    });
+    if (invalidatedAny) {
+      next.stageStatus = 'agents_running';
+      next.designDocument.principalCoherenceStatus = 'rework_required';
+      next.designDocument.cosCompiledMarkdown = null;
+      next.changeLog.unshift({
+        id: `cl-${Date.now()}-b2`,
+        versionTag: next.pursuitVersionTag,
+        timestamp: now,
+        layer: 'design',
+        summary: 'Adjusted Wave B1 Compute Rack / Runtime Ladder / Storage Tiers -> refreshed WBS-2.1/2.2 & flagged Wave B2..D OUT_OF_SYNC.',
+        impactedAgents: downstream,
+        author: 'User / Role 6a & Role 5',
       });
     }
   }
