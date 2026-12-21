@@ -71,6 +71,7 @@ import {
   runAllPendingAgentWaves,
   stepNextAgentWave,
   syncRequirementsIntoAgentMemory,
+  updateStrategyPhysicsAndRipple,
 } from './workflow/pursuitEngine';
 import { PURSUIT_SCENARIOS } from './workflow/pursuitScenarios';
 import type {
@@ -308,8 +309,18 @@ export default function App() {
       .get<PursuitWorkspaceState>(PURSUIT_STORE_COLLECTION, ACTIVE_PURSUIT_RECORD_ID)
       .then((rec) => {
         if (rec?.data && Array.isArray(rec.data.branches) && rec.data.branches.length > 0) {
-          setWorkspace(rec.data);
-          workspaceRef.current = rec.data;
+          const fallbackDef =
+            PURSUIT_SCENARIOS.find((s) => s.id === rec.data.scenarioId) ?? PURSUIT_SCENARIOS[0];
+          const defaultPhysics = fallbackDef.buildWorkspace().branches[0].strategyPhysics;
+          const hydrated: PursuitWorkspaceState = {
+            ...rec.data,
+            branches: rec.data.branches.map((b) => ({
+              ...b,
+              strategyPhysics: b.strategyPhysics ?? JSON.parse(JSON.stringify(defaultPhysics)),
+            })),
+          };
+          setWorkspace(hydrated);
+          workspaceRef.current = hydrated;
         }
       })
       .catch(() => {})
@@ -987,6 +998,9 @@ export default function App() {
               };
               return syncRequirementsIntoAgentMemory(next);
             });
+          }}
+          onUpdateStrategyPhysics={(patch) => {
+            mutateActiveBranch((b) => updateStrategyPhysicsAndRipple(b, patch));
           }}
           onIssuePrincipalRework={(agentId: SpecialistAgentId, directive: string) => {
             mutateActiveBranch((b) => issuePrincipalReworkDirective(b, agentId, directive));

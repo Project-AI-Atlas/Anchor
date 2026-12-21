@@ -1414,3 +1414,156 @@ body {
   padding-top: 10px;
   border-top: 1px solid var(--anvaya-border);
 }
+
+
+/* =========================================================================
+   Phase B1 — Visual Model Selector, Multi-Pool Bars, Storyline Strip & Barge-In Pills
+   ========================================================================= */
+.bargein-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--anvaya-border);
+  background: var(--anvaya-bg);
+  flex: 1;
+}
+
+.bargein-pill-btn {
+  flex: 1;
+  border: none;
+  border-radius: 999px;
+  padding: 3px 6px;
+  font-family: var(--anvaya-font-mono);
+  font-size: 9.8px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--anvaya-ink-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bargein-pill-btn.active {
+  background: var(--anvaya-accent);
+  color: #FFFFFF;
+}
+
+.storyline-strip-banner {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--anvaya-accent);
+  background: rgba(216, 82, 43, 0.06);
+}
+
+.strategy-studio-canvas {
+  display: grid;
+  gap: 10px;
+}
+
+.studio-control-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--anvaya-surface-muted);
+  border: 1px solid var(--anvaya-border);
+}
+
+.studio-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.studio-kpi-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--anvaya-surface);
+  border: 1px solid var(--anvaya-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.studio-kpi-box strong {
+  font-size: 16px;
+  color: var(--anvaya-ink);
+}
+
+.visual-panel-card {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--anvaya-surface);
+  border: 1px solid var(--anvaya-border);
+  display: grid;
+  gap: 10px;
+}
+
+.model-selector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
+  gap: 8px;
+}
+
+.model-profile-tile {
+  padding: 10px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--anvaya-border);
+  background: var(--anvaya-bg);
+  display: grid;
+  gap: 6px;
+  transition: border-color 120ms ease, opacity 120ms ease;
+}
+
+.model-profile-tile.is-active {
+  border-color: rgba(216, 82, 43, 0.45);
+}
+
+.model-profile-tile.is-zero {
+  opacity: 0.62;
+}
+
+.stacked-share-bar {
+  display: flex;
+  height: 11px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--anvaya-surface-muted);
+  gap: 1px;
+}
+
+.edge-params-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.slider-metric-item {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.slider-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.pool-mandate-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--anvaya-bg);
+  border: 1px solid var(--anvaya-border);
+}

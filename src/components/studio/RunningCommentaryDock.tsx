@@ -306,17 +306,31 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
             borderTop: '1px dashed var(--anvaya-border)',
           }}
         >
-          <select
-            className="shell-input"
-            style={{ fontSize: 10.8, padding: '3px 6px', height: 26, flex: 1 }}
-            value={roomAcousticsMode}
+          <div
+            className="bargein-pill-group"
             title={ROOM_ACOUSTICS_PROFILES[roomAcousticsMode].hint}
-            onChange={(e) => onChangeRoomAcousticsMode(e.target.value as RoomAcousticsMode)}
           >
-            <option value="speakerphone_guarded">🛡 Speaker Guard (550ms Silence Tail)</option>
-            <option value="push_to_interrupt">✋ Lock Floor While Speaking (Zero Pauses)</option>
-            <option value="headset_fast_duplex">🎧 Headset / Earbuds (Fast Barge-In)</option>
-          </select>
+            <span className="mono-tag" style={{ fontSize: 9.2, opacity: 0.72, padding: '0 4px' }}>
+              Barge-In:
+            </span>
+            {(
+              [
+                { id: 'headset_fast_duplex', label: 'Easy' },
+                { id: 'speakerphone_guarded', label: 'Balanced' },
+                { id: 'push_to_interrupt', label: 'Locked' },
+              ] as Array<{ id: RoomAcousticsMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={'bargein-pill-btn ' + (roomAcousticsMode === opt.id ? 'active' : '')}
+                title={ROOM_ACOUSTICS_PROFILES[opt.id].hint}
+                onClick={() => onChangeRoomAcousticsMode(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
           <button
             type="button"

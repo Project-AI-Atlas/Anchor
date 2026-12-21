@@ -3,8 +3,8 @@ export type VoiceRuntimeDriverId =
   | 'kosh_modular_cascade';
 
 export type RoomAcousticsMode =
-  | 'speakerphone_guarded'
   | 'headset_fast_duplex'
+  | 'speakerphone_guarded'
   | 'push_to_interrupt';
 
 export type ConversationalTurnPhase =
@@ -73,7 +73,7 @@ export const KOSH_VOICE_DRIVERS: VoiceDriverDescriptor[] = [
     shortLabel: 'Native Duplex',
     title: 'Kosh Voice Agents API — Native Audio-to-Audio Duplex (Slot 1)',
     architectureNote:
-      'Low-latency S2S duplex stream wrapped in our Zero-PCM Silence Echo Guard (550ms tail + 110ms jitter cushion), AbortController turn epochs, >1.1s progress cues, and VAQI telemetry.',
+      'Low-latency S2S duplex stream wrapped in our Adaptive Leaky-Integrator Barge-In Guard, AbortController turn epochs, >1.1s progress cues, and VAQI telemetry.',
   },
   {
     id: 'kosh_modular_cascade',
@@ -92,35 +92,43 @@ export const ROOM_ACOUSTICS_PROFILES: Record<
     hint: string;
     idleSpeechRmsFloor: number;
     duringAgentSpeechRmsFloor: number;
+    snrMultiplierOverFloor: number;
     sustainMsRequiredToBargeIn: number;
+    postPlaybackTailMs: number;
     blockMicDuringPlaybackUnlessManual: boolean;
   }
 > = {
+  headset_fast_duplex: {
+    label: 'Easy',
+    shortBadge: 'Easy',
+    hint: 'Fast ~110ms interruption with leaky consonant bridge — ideal for headsets or quiet rooms.',
+    idleSpeechRmsFloor: 0.008,
+    duringAgentSpeechRmsFloor: 0.015,
+    snrMultiplierOverFloor: 1.9,
+    sustainMsRequiredToBargeIn: 110,
+    postPlaybackTailMs: 100,
+    blockMicDuringPlaybackUnlessManual: false,
+  },
   speakerphone_guarded: {
-    label: 'Speakerphone Guard (Default)',
-    shortBadge: '🛡 Speaker Guard',
-    hint: 'Streams continuous digital silence during playback + 550ms echo tail; ignores spurious server interrupts unless >=440ms close-mic speech is sustained.',
-    idleSpeechRmsFloor: 0.011,
-    duringAgentSpeechRmsFloor: 0.068,
-    sustainMsRequiredToBargeIn: 440,
+    label: 'Balanced',
+    shortBadge: 'Balanced',
+    hint: 'Natural ~200ms mid-sentence interruption using adaptive room-floor SNR (2.4x) + leaky consonant bridge while blocking speaker echo.',
+    idleSpeechRmsFloor: 0.01,
+    duringAgentSpeechRmsFloor: 0.025,
+    snrMultiplierOverFloor: 2.4,
+    sustainMsRequiredToBargeIn: 200,
+    postPlaybackTailMs: 190,
     blockMicDuringPlaybackUnlessManual: false,
   },
   push_to_interrupt: {
-    label: 'Lock Floor While Speaking (Tap to Interrupt)',
-    shortBadge: '✋ Tap-to-Interrupt',
-    hint: 'Streams pure silence while the advisor speaks so room noise cannot pause sentences; tap Interrupt anytime to take the floor.',
+    label: 'Locked',
+    shortBadge: 'Locked',
+    hint: 'Locks the floor while the advisor speaks so noisy conference rooms cannot trigger pauses; tap Interrupt anytime.',
     idleSpeechRmsFloor: 0.011,
     duringAgentSpeechRmsFloor: 0.99,
+    snrMultiplierOverFloor: 99,
     sustainMsRequiredToBargeIn: 99999,
+    postPlaybackTailMs: 240,
     blockMicDuringPlaybackUnlessManual: true,
-  },
-  headset_fast_duplex: {
-    label: 'Headset / Earbuds (Fast Duplex)',
-    shortBadge: '🎧 Headset Fast',
-    hint: 'Responsive ~150ms barge-in sensitivity when wearing headphones with isolated audio.',
-    idleSpeechRmsFloor: 0.009,
-    duringAgentSpeechRmsFloor: 0.024,
-    sustainMsRequiredToBargeIn: 150,
-    blockMicDuringPlaybackUnlessManual: false,
   },
 };

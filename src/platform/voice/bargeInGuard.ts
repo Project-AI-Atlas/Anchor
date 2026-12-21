@@ -13,9 +13,10 @@ export interface AudioFrameDecision {
 
 export class AcousticBargeInGuard {
   private mode: RoomAcousticsMode;
-  private candidateDurationMs = 0;
+  private leakySpeechMs = 0;
   private candidateFramesB64: string[] = [];
   private bargeInUnlockedForCurrentPlayback = false;
+  private ambientFloorRms = 0.008;
   private sawSpikeDuringCandidate = false;
 
   constructor(initialMode: RoomAcousticsMode = 'speakerphone_guarded') {
@@ -31,12 +32,20 @@ export class AcousticBargeInGuard {
     return this.mode;
   }
 
+  public getPostPlaybackTailMs(): number {
+    return ROOM_ACOUSTICS_PROFILES[this.mode].postPlaybackTailMs;
+  }
+
   public isBargeInUnlocked(): boolean {
     return this.bargeInUnlockedForCurrentPlayback;
   }
 
+  public getAdaptiveFloorRms(): number {
+    return this.ambientFloorRms;
+  }
+
   public resetPlaybackWindow(): void {
-    this.candidateDurationMs = 0;
+    this.leakySpeechMs = 0;
     this.candidateFramesB64 = [];
     this.bargeInUnlockedForCurrentPlayback = false;
     this.sawSpikeDuringCandidate = false;
@@ -44,7 +53,7 @@ export class AcousticBargeInGuard {
 
   public forceManualInterrupt(): void {
     this.bargeInUnlockedForCurrentPlayback = true;
-    this.candidateDurationMs = 0;
+    this.leakySpeechMs = 0;
     this.candidateFramesB64 = [];
     this.sawSpikeDuringCandidate = false;
   }
@@ -60,6 +69,9 @@ export class AcousticBargeInGuard {
     if (!params.agentSpeaking) {
       if (this.candidateFramesB64.length > 0 || this.bargeInUnlockedForCurrentPlayback) {
         this.resetPlaybackWindow();
+      }
+      if (params.rms < 0.018) {
+        this.ambientFloorRms = this.ambientFloorRms * 0.92 + Math.max(0.003, params.rms) * 0.08;
       }
       return {
         forwardUserAudio: true,
@@ -79,7 +91,7 @@ export class AcousticBargeInGuard {
     }
 
     if (profile.blockMicDuringPlaybackUnlessManual) {
-      const hadNoiseSpike = params.rms >= 0.018;
+      const hadNoiseSpike = params.rms >= 0.022;
       const reportSuppressed = hadNoiseSpike && !this.sawSpikeDuringCandidate;
       this.sawSpikeDuringCandidate = hadNoiseSpike;
       return {
@@ -90,17 +102,22 @@ export class AcousticBargeInGuard {
       };
     }
 
-    if (params.rms >= profile.duringAgentSpeechRmsFloor) {
-      this.candidateDurationMs += Math.max(10, params.frameDurationMs);
+    const dynamicThreshold = Math.max(
+      profile.duringAgentSpeechRmsFloor,
+      Math.min(0.052, this.ambientFloorRms * profile.snrMultiplierOverFloor)
+    );
+
+    if (params.rms >= dynamicThreshold) {
+      this.leakySpeechMs += Math.max(15, params.frameDurationMs);
       this.candidateFramesB64.push(params.pcmB64);
-      if (this.candidateFramesB64.length > 12) {
+      if (this.candidateFramesB64.length > 10) {
         this.candidateFramesB64.shift();
       }
 
-      if (this.candidateDurationMs >= profile.sustainMsRequiredToBargeIn) {
+      if (this.leakySpeechMs >= profile.sustainMsRequiredToBargeIn) {
         const flushed = [...this.candidateFramesB64];
         this.candidateFramesB64 = [];
-        this.candidateDurationMs = 0;
+        this.leakySpeechMs = 0;
         this.bargeInUnlockedForCurrentPlayback = true;
         this.sawSpikeDuringCandidate = false;
         return {
@@ -119,17 +136,30 @@ export class AcousticBargeInGuard {
       };
     }
 
-    const hadTransientCandidate =
-      this.candidateDurationMs > 0 || (params.rms >= 0.018 && !this.sawSpikeDuringCandidate);
-    this.candidateDurationMs = 0;
-    this.candidateFramesB64 = [];
-    this.sawSpikeDuringCandidate = params.rms >= 0.018;
+    this.ambientFloorRms = this.ambientFloorRms * 0.9 + Math.max(0.004, Math.min(0.022, params.rms)) * 0.1;
+
+    if (this.leakySpeechMs > 0) {
+      this.leakySpeechMs = Math.max(0, Math.round(this.leakySpeechMs * 0.5) - 10);
+      if (this.leakySpeechMs === 0) {
+        this.candidateFramesB64 = [];
+        return {
+          forwardUserAudio: false,
+          flushedOnsetFramesB64: [],
+          bargeInConfirmed: false,
+          falseBargeInSuppressed: true,
+        };
+      }
+      this.candidateFramesB64.push(params.pcmB64);
+      if (this.candidateFramesB64.length > 10) {
+        this.candidateFramesB64.shift();
+      }
+    }
 
     return {
       forwardUserAudio: false,
       flushedOnsetFramesB64: [],
       bargeInConfirmed: false,
-      falseBargeInSuppressed: hadTransientCandidate,
+      falseBargeInSuppressed: false,
     };
   }
 }

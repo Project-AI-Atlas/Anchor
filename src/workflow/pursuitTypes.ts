@@ -1,4 +1,5 @@
 import type { DealViewMode } from '../types/anchorProject';
+import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
 
 export type PursuitStageStatus =
   | 'discovery'
@@ -271,6 +272,7 @@ export interface PursuitBranchPayload {
   stageStatus: PursuitStageStatus;
   provisionalMomentumMode: boolean;
   strategy: VisionStrategyBrief;
+  strategyPhysics: StrategyWorkloadInput;
   requirements: PursuitRequirementItem[];
   agents: Record<SpecialistAgentId, AgentRuntimeState>;
   commentary: CommentaryEntry[];

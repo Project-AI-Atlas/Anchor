@@ -647,9 +647,10 @@ export class LiveVoiceAdapter {
   }
 
   private isInProtectedPlaybackWindow(): boolean {
+    const tailMs = this.bargeInGuard.getPostPlaybackTailMs();
     return (
       this.state.agentSpeaking ||
-      (this.playbackEndedAtMs > 0 && Date.now() - this.playbackEndedAtMs < 550)
+      (this.playbackEndedAtMs > 0 && Date.now() - this.playbackEndedAtMs < tailMs)
     );
   }
 

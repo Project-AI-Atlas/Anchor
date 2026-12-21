@@ -1,4 +1,8 @@
 import type { DealViewMode } from '../types/anchorProject';
+import {
+  evaluateStrategyWorkloadPhysics,
+  type StrategyWorkloadInput,
+} from './strategyWorkloadEngine';
 import type {
   AgentComponentOutput,
   AgentRuntimeState,
@@ -33,8 +37,8 @@ export const AGENT_DAG_SPECS: AgentSpecDefinition[] = [
     wave: 'wave_a',
     waveLabel: 'Wave A · Immediate Intake',
     dependsOn: [],
-    responsibilitySummary: 'Models classical ML, SLM, 2x2 LLM/MoE, Agentic multi-step, or aaS workload demand & latency physics.',
-    phaseBTargetBrief: 'Per-workload & 2x2 quadrant calculator (sub-ms jitter, token physics, agentic KV dwell, aaS split).',
+    responsibilitySummary: 'Models classical ML, SLM, Model Selector LLM/MoE, Agentic multi-step, or aaS workload demand & latency physics.',
+    phaseBTargetBrief: 'Phase B1 Live Deterministic Engine: Model Selector, Agentic KV dwell, aaS envelope split & sub-ms edge fleet physics.',
   },
   {
     agentId: 'role_3_sovereignty',
@@ -341,7 +345,7 @@ function buildPhaseAPlaceholderOutput(
     ? 'Deterministic Sub-ms Classical ML / Rugged Fleet Pod Lens'
     : isAif
       ? 'Multi-Tenant aaS Pod & MW Envelope Yield Lens'
-      : 'Sovereign Use-Case & 2x2 Model Matrix Lens';
+      : 'Sovereign Use-Case & Model Selector Lens';
 
   const downstreamDependents = AGENT_DAG_SPECS.filter((s) =>
     s.dependsOn.includes(spec.agentId)
@@ -350,6 +354,91 @@ function buildPhaseAPlaceholderOutput(
   const hasAssumed = mem.injectedRequirements.some(
     (r) => r.provenance === 'provisional_assumed' || r.provenance === 'open_clarification'
   );
+
+  if (spec.agentId === 'role_4_workload' && branch.strategyPhysics) {
+    const phys = evaluateStrategyWorkloadPhysics(branch.strategyPhysics);
+    return {
+      agentId: spec.agentId,
+      outputVersionTag: outVer,
+      basedOnStrategyVersion: strat.versionTag,
+      basedOnReqSetVersion: branch.reqSetVersionTag,
+      basedOnReqVersions: reqVerMap,
+      basedOnUpstreamVersions: upVerMap,
+      publishedAt: now,
+      macro: {
+        headline: phys.headlineSummary,
+        kpis: [
+          {
+            label: 'MULTI-POOL COMPUTE',
+            value: `${phys.totalAccelerators.toLocaleString()} Accel · ${phys.pools.length} Pool(s)`,
+            tag: hasAssumed ? 'ASSUMED' : 'CONFIRMED',
+          },
+          {
+            label: phys.throughputLabel.includes('ACTUATION') ? 'DETERMINISTIC SLA' : 'GOODPUT / BENCHMARK',
+            value: phys.throughputValue,
+            tag: phys.throughputHonestyBadge === 'WORKLOAD_DERIVED' || phys.throughputHonestyBadge === 'REALTIME_DETERMINISTIC' ? 'CONFIRMED' : 'ASSUMED',
+          },
+          {
+            label: 'POWER & KV OFFLOAD',
+            value: `${phys.totalEstimatedItKw} kW IT · ${phys.recommendedG35KvStorageTb > 0 ? `${phys.recommendedG35KvStorageTb} TB KV` : `${phys.recommendedG4CorpusStorageTb} TB Buffer`}`,
+            tag: 'CONFIRMED',
+          },
+        ],
+        primaryTradeOffPlaceholder: phys.primaryTradeOff,
+        openCustomerInput:
+          phys.openAssumptions[0] ||
+          'Model Selector and workload mix confirmed for Wave B1 compute sizing.',
+        downstreamInterfaceSummary: phys.handoffBriefForWaveB1,
+      },
+      deepDive: {
+        architectureVisualSlotTitle: `Phase B1 Live Multi-Pool Hardware Mandate (${phys.pools.length} Specialized Pools)`,
+        architectureLoremPlaceholder: [
+          `LIVE PHASE B1 OUTPUT — ${phys.headlineSummary}`,
+          '',
+          ...phys.pools.map(
+            (p, idx) =>
+              `${idx + 1}. ${p.poolLabel}: ${p.unitCount} ${p.unitLabel} | ${p.targetHardwareClass} | ${p.estimatedItPowerKw} kW IT | ${p.estimatedHbmOrRamTb} TB Memory | Fabric: ${p.recommendedFabricClass}\n   Why: ${p.rationale}`
+          ),
+        ].join('\n'),
+        inputProcessOutputContract: {
+          inputsConsumed: [
+            `Sizing Direction: ${phys.sizingDirection} | Regime: ${phys.workloadRegime}`,
+            ...mem.injectedRequirements.map((r) => `${r.reqId} (v${r.version}): ${r.title} [${r.targetMetric}]`),
+          ],
+          processEnginePhaseB: 'Deterministic Strategy & Model Selector Physics Engine (LIVE)',
+          outputsEmitted: [
+            phys.handoffBriefForWaveB1,
+            `Disaggregated P/D: ${phys.requiresDisaggregatedPrefillDecode ? 'Required' : 'Optional'} | Warm G3.5 KV Offload: ${phys.recommendedG35KvStorageTb} TB`,
+          ],
+        },
+        calculationsLoremPlaceholder: phys.deepDiveEquationsText,
+        tradeOffsPlaceholder: [
+          {
+            decisionArea: 'Heterogeneous Multi-Pool Allocation vs Single Monolithic SKU',
+            chosenStub: `${phys.pools.length} Specialized Compute Pools (${phys.totalAccelerators} Accel)`,
+            alternativeStub: 'Single Uniform Flagship GPU SKU Across All Traffic',
+            rationalePlaceholder: phys.primaryTradeOff,
+          },
+          {
+            decisionArea: 'KV-Cache Offload & Agentic Dwell Strategy',
+            chosenStub: phys.requiresWarmKvOffloadTier
+              ? `G3.5 RDMA NVMe Warm KV Tier (${phys.recommendedG35KvStorageTb} TB) + Disaggregated P/D`
+              : 'Local On-Node Memory / NVMe Ring Buffer',
+            alternativeStub: 'Pin All Idle Tool-Wait Context in GPU HBM',
+            rationalePlaceholder: `Agentic amplification (${phys.agenticKvAmplificationFactor}x) produces ${phys.totalResidentKvCacheGb.toLocaleString()} GB resident KV pressure; offloading prevents GPU HBM exhaustion.`,
+          },
+        ],
+        bomStubs: phys.pools.map((p, idx) => ({
+          slotCode: `WBS-1.2-POOL-0${idx + 1}`,
+          subsystem: p.poolLabel,
+          placeholderSpec: `${p.targetHardwareClass} (${p.recommendedFabricClass})`,
+          qtyPlaceholder: `${p.unitCount} ${p.unitLabel} (~${p.estimatedItPowerKw} kW)`,
+          sourcingTier: 'Catalog Tier-1',
+          phaseBModelingNote: p.rationale,
+        })),
+      },
+    };
+  }
 
   return {
     agentId: spec.agentId,
@@ -1222,4 +1311,72 @@ export function forkBranchWithStagedChange(
     createCheckpointSnapshot(applied, `Forked ${applied.branchLabel}`)
   );
   return nextWs;
+}
+
+
+export function updateStrategyPhysicsAndRipple(
+  branch: PursuitBranchPayload,
+  patch: Partial<StrategyWorkloadInput>
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+
+  next.strategyPhysics = {
+    ...next.strategyPhysics,
+    ...patch,
+    modelSelector: patch.modelSelector
+      ? { ...next.strategyPhysics.modelSelector, ...patch.modelSelector }
+      : next.strategyPhysics.modelSelector,
+    aasMix: patch.aasMix
+      ? { ...next.strategyPhysics.aasMix, ...patch.aasMix }
+      : next.strategyPhysics.aasMix,
+    edgeFleet: patch.edgeFleet
+      ? { ...next.strategyPhysics.edgeFleet, ...patch.edgeFleet }
+      : next.strategyPhysics.edgeFleet,
+  };
+
+  next.strategy.sizingDirection = next.strategyPhysics.sizingDirection;
+  next.strategy.workloadRegime = next.strategyPhysics.workloadRegime;
+  next.strategy.spatialTopology = next.strategyPhysics.spatialTopology;
+  next.strategy.contractDurationLabel = `${next.strategyPhysics.contractHorizonYears}-Year Program Horizon`;
+
+  if (next.agents.role_4_workload.output !== null) {
+    const role4Spec = getAgentSpec('role_4_workload');
+    const prevNum = Number(next.agents.role_4_workload.output.outputVersionTag.split('.').pop() || '0') + 1;
+    next.agents.role_4_workload.output = buildPhaseAPlaceholderOutput(
+      role4Spec,
+      next,
+      [],
+      prevNum
+    );
+    next.agents.role_4_workload.status = 'published';
+
+    const downstream = getTransitiveDependentAgents(['role_4_workload']).filter(
+      (id) => id !== 'role_4_workload'
+    );
+    let invalidatedAny = false;
+    downstream.forEach((aid) => {
+      if (next.agents[aid].output !== null) {
+        next.agents[aid].status = 'out_of_sync';
+        next.agents[aid].staleReason = 'Updated Model Selector / Strategy Physics in Wave A';
+        invalidatedAny = true;
+      }
+    });
+    if (invalidatedAny) {
+      next.stageStatus = 'agents_running';
+      next.designDocument.principalCoherenceStatus = 'rework_required';
+      next.designDocument.cosCompiledMarkdown = null;
+      next.changeLog.unshift({
+        id: `cl-${Date.now()}-phys`,
+        versionTag: next.pursuitVersionTag,
+        timestamp: now,
+        layer: 'strategy',
+        summary: 'Adjusted Strategy / Model Selector physics -> refreshed WBS-1.2 & flagged downstream tracks OUT_OF_SYNC.',
+        impactedAgents: downstream,
+        author: 'User / Role 4 Model Selector',
+      });
+    }
+  }
+
+  return next;
 }

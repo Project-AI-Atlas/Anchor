@@ -16,7 +16,16 @@ import type {
   SpecialistAgentId,
   StagedChangeProposal,
 } from '../../workflow/pursuitTypes';
+import {
+  buildCheckpointRangeStoryline,
+  buildStageRangeStoryline,
+  listStorylineAnchors,
+  type PursuitStorylinePlan,
+  type StorylineAnchorId,
+} from '../../workflow/pursuitNarrator';
+import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 import { ViewportPopover } from '../shell/ViewportPopover';
+import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
 
 export type StageViewId =
   | 'stage_1_reqs'
@@ -49,6 +58,7 @@ export interface PursuitCoordinationWorkspaceProps {
   onDiscardStagedChange: () => void;
   onConfirmRequirement: (reqId: string) => void;
   onAddCustomRequirement: (title: string, metric: string, statement: string) => void;
+  onUpdateStrategyPhysics: (patch: Partial<StrategyWorkloadInput>) => void;
   onIssuePrincipalRework: (agentId: SpecialistAgentId, directive: string) => void;
   onCompileCoSProposal: () => void;
   onDownloadProposalMd: () => void;
@@ -103,8 +113,8 @@ const STAGE_CATALOG: StageCatalogEntry[] = [
     id: 'stage_2_wave_a',
     stepNum: 2,
     shortLabel: 'Wave A · Strategy',
-    fullTitle: 'Stage 2 — Wave A: Domain Research, Workload Physics & Sovereignty',
-    subtitle: 'Zero hardware prerequisites — runs immediately once requirements freeze.',
+    fullTitle: 'Stage 2 — Wave A: Strategy, Model Selector Physics & Sovereignty',
+    subtitle: 'Live Model Selector & Multi-Pool Compute Mandate — runs immediately once requirements freeze.',
     waveId: 'wave_a',
   },
   {
@@ -168,6 +178,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onDiscardStagedChange,
   onConfirmRequirement,
   onAddCustomRequirement,
+  onUpdateStrategyPhysics,
   onIssuePrincipalRework,
   onCompileCoSProposal,
   onDownloadProposalMd,
@@ -177,6 +188,14 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [activeStageId, setActiveStageId] = useState<StageViewId>('stage_1_reqs');
   const [inspectingAgentId, setInspectingAgentId] = useState<SpecialistAgentId | null>(null);
   const [deepDiveTab, setDeepDiveTab] = useState<DeepDiveSubTab>('memory');
+  const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
+
+  const [storyMenuOpen, setStoryMenuOpen] = useState<boolean>(false);
+  const storyBtnRef = useRef<HTMLButtonElement>(null);
+  const [storyFromAnchor, setStoryFromAnchor] = useState<StorylineAnchorId>('stage_1_reqs');
+  const [storyToAnchor, setStoryToAnchor] = useState<StorylineAnchorId>('stage_7_dossier');
+  const [activeStoryPlan, setActiveStoryPlan] = useState<PursuitStorylinePlan | null>(null);
+  const [activeStoryBeatIdx, setActiveStoryBeatIdx] = useState<number>(0);
 
   useEffect(() => {
     setInspectingAgentId(null);
@@ -389,6 +408,28 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     return `Deal Design Document ${branch.designDocument.documentVersionTag}. Principal Architect status is ${branch.designDocument.principalCoherenceStatus.replace(/_/g, ' ')}.`;
   }
 
+  function launchStorylinePlan(plan: PursuitStorylinePlan): void {
+    setActiveStoryPlan(plan);
+    setActiveStoryBeatIdx(0);
+    setInspectingAgentId(null);
+    if (plan.beats[0]) {
+      setActiveStageId(plan.beats[0].stageId);
+    }
+    onVoiceNarrate(plan.combinedScript);
+  }
+
+  function stepStoryBeat(nextIdx: number): void {
+    if (!activeStoryPlan) return;
+    const bounded = Math.max(0, Math.min(activeStoryPlan.beats.length - 1, nextIdx));
+    setActiveStoryBeatIdx(bounded);
+    const beat = activeStoryPlan.beats[bounded];
+    if (beat) {
+      setInspectingAgentId(null);
+      setActiveStageId(beat.stageId);
+      onVoiceNarrate(beat.spokenText);
+    }
+  }
+
   return (
     <section className="pursuit-workspace">
       <nav className="stage-navigator-bar" aria-label="Pursuit Stages">
@@ -448,12 +489,30 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
           <button
             type="button"
-            className={'shell-btn ' + (agentSpeaking ? 'accent' : '')}
-            style={{ padding: '4px 9px', fontSize: 11 }}
-            title="Narrate active stage through Kosh Voice Agents API (click again to stop)"
-            onClick={() => onVoiceNarrate(buildStageNarrationText())}
+            className={'shell-btn ' + (agentSpeaking ? 'accent' : 'primary')}
+            style={{ padding: '4px 10px', fontSize: 11 }}
+            title="Play a coherent voice catch-up from Start to Current Stage (click again to stop)"
+            onClick={() => {
+              if (agentSpeaking) {
+                onVoiceNarrate('');
+                return;
+              }
+              const plan = buildStageRangeStoryline(branch, 'stage_1_reqs', activeStageId);
+              launchStorylinePlan(plan);
+            }}
           >
-            {agentSpeaking ? '⏹ Stop Voice' : '🔊 Voice Summary'}
+            {agentSpeaking ? '⏹ Stop Voice' : '▶ Catch-Up'}
+          </button>
+
+          <button
+            ref={storyBtnRef}
+            type="button"
+            className="shell-btn"
+            style={{ padding: '4px 9px', fontSize: 11 }}
+            title="Summarize pursuit flow by voice from any stage or checkpoint to any point"
+            onClick={() => setStoryMenuOpen((o) => !o)}
+          >
+            From → To ▾
           </button>
 
           <button
@@ -492,6 +551,79 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           </label>
         </div>
       </div>
+
+      <ViewportPopover
+        isOpen={storyMenuOpen}
+        onClose={() => setStoryMenuOpen(false)}
+        triggerRef={storyBtnRef}
+        preferredAlign="right"
+        width={340}
+      >
+        <div className="mono-tag" style={{ padding: '4px 6px', opacity: 0.78 }}>
+          VOICE FLOW SUMMARIZER (FROM ANY POINT → TO ANY POINT)
+        </div>
+        <div style={{ display: 'grid', gap: 7, padding: '4px 4px' }}>
+          <label style={{ display: 'grid', gap: 3, fontSize: 11.5 }}>
+            <strong>From Stage</strong>
+            <select
+              className="shell-input"
+              style={{ fontSize: 11.5, padding: '5px 7px' }}
+              value={storyFromAnchor}
+              onChange={(e) => setStoryFromAnchor(e.target.value as StorylineAnchorId)}
+            >
+              {listStorylineAnchors().map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={{ display: 'grid', gap: 3, fontSize: 11.5 }}>
+            <strong>To Stage</strong>
+            <select
+              className="shell-input"
+              style={{ fontSize: 11.5, padding: '5px 7px' }}
+              value={storyToAnchor}
+              onChange={(e) => setStoryToAnchor(e.target.value as StorylineAnchorId)}
+            >
+              {listStorylineAnchors().map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            className="shell-btn accent"
+            onClick={() => {
+              const plan = buildStageRangeStoryline(branch, storyFromAnchor, storyToAnchor);
+              setStoryMenuOpen(false);
+              launchStorylinePlan(plan);
+            }}
+          >
+            🔊 Narrate Selected Range →
+          </button>
+
+          {checkpoints.length >= 2 && (
+            <button
+              type="button"
+              className="shell-btn"
+              onClick={() => {
+                const earlier = checkpoints[checkpoints.length - 1];
+                const later = checkpoints[0];
+                const plan = buildCheckpointRangeStoryline(earlier, later);
+                setStoryMenuOpen(false);
+                launchStorylinePlan(plan);
+              }}
+            >
+              🔊 Narrate Checkpoint Delta ({checkpoints[checkpoints.length - 1].pursuitVersionTag} → {checkpoints[0].pursuitVersionTag})
+            </button>
+          )}
+        </div>
+      </ViewportPopover>
 
       <ViewportPopover
         isOpen={changeMenuOpen}
@@ -626,6 +758,52 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
       </ViewportPopover>
 
       <div className="pursuit-scroll-pane">
+        {activeStoryPlan && (
+          <div className="storyline-strip-banner">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className="mono-tag" style={{ color: 'var(--anvaya-accent)', fontWeight: 700 }}>
+                  STORYLINE CATCH-UP ({activeStoryPlan.fromLabel} → {activeStoryPlan.toLabel})
+                </span>
+                <span className="mono-tag" style={{ fontSize: 10 }}>
+                  Beat {activeStoryBeatIdx + 1} / {activeStoryPlan.beats.length}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '2px 7px', fontSize: 10.5 }}
+                  disabled={activeStoryBeatIdx <= 0}
+                  onClick={() => stepStoryBeat(activeStoryBeatIdx - 1)}
+                >
+                  ‹ Prev Beat
+                </button>
+                <button
+                  type="button"
+                  className="shell-btn primary"
+                  style={{ padding: '2px 7px', fontSize: 10.5 }}
+                  disabled={activeStoryBeatIdx >= activeStoryPlan.beats.length - 1}
+                  onClick={() => stepStoryBeat(activeStoryBeatIdx + 1)}
+                >
+                  Next Beat ›
+                </button>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '2px 7px', fontSize: 10.5 }}
+                  onClick={() => setActiveStoryPlan(null)}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div style={{ fontSize: 12.2, lineHeight: 1.45, marginTop: 4 }}>
+              <strong>{activeStoryPlan.beats[activeStoryBeatIdx]?.title}:</strong>{' '}
+              {activeStoryPlan.beats[activeStoryBeatIdx]?.spokenText}
+            </div>
+          </div>
+        )}
         {branch.stagedImpactReport && (
           <div
             className="card-calm"
@@ -961,150 +1139,188 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           </div>
         ) : activeStageId === 'stage_1_reqs' ? (
           <div style={{ display: 'grid', gap: 12 }}>
-            <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div className="visual-panel-card" style={{ display: 'grid', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <div>
-                  <span className="mono-tag" style={{ opacity: 0.72 }}>
-                    {branch.strategy.versionTag} &middot; {branch.strategy.contractDurationLabel}
+                  <span className="mono-tag" style={{ fontSize: 10, opacity: 0.72 }}>
+                    {branch.strategy.clientName} &middot; {branch.strategy.versionTag} &middot; {branch.strategy.contractDurationLabel}
                   </span>
-                  <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>
+                  <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 1 }}>
                     {branch.strategy.pursuitArchetypeLabel}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="shell-btn"
-                  style={{ padding: '4px 10px', fontSize: 11 }}
-                  onClick={() => setAddingReq((a) => !a)}
-                >
-                  {addingReq ? 'Cancel' : '+ Add Requirement'}
-                </button>
-              </div>
-              <p style={{ margin: 0, fontSize: 12.8, lineHeight: 1.52, opacity: 0.88 }}>
-                {branch.strategy.narrativeVision}
-              </p>
-            </div>
-
-            {addingReq && (
-              <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
-                <div className="form-grid-2">
-                  <input
-                    className="shell-input"
-                    placeholder="Requirement Title (e.g. Sub-ms Jitter / Grid Cap)"
-                    value={newReqTitle}
-                    onChange={(e) => setNewReqTitle(e.target.value)}
-                  />
-                  <input
-                    className="shell-input"
-                    placeholder="Target Metric (e.g. <= 1.2 ms p99.9 / 80 Pods)"
-                    value={newReqMetric}
-                    onChange={(e) => setNewReqMetric(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input
-                    className="shell-input"
-                    placeholder="Requirement statement..."
-                    value={newReqStmt}
-                    onChange={(e) => setNewReqStmt(e.target.value)}
-                  />
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    className="shell-btn accent"
-                    disabled={!newReqTitle.trim()}
+                    className={'shell-btn ' + (showReqsDrawer ? 'primary' : '')}
+                    style={{ padding: '4px 10px', fontSize: 11 }}
+                    onClick={() => setShowReqsDrawer((s) => !s)}
+                  >
+                    {showReqsDrawer
+                      ? `▴ Hide Requirements (${branch.requirements.length})`
+                      : `▾ Requirements Register (${branch.requirements.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    className="shell-btn"
+                    style={{ padding: '4px 9px', fontSize: 11 }}
                     onClick={() => {
-                      onAddCustomRequirement(
-                        newReqTitle.trim(),
-                        newReqMetric.trim() || 'Confirmed Target',
-                        newReqStmt.trim() || newReqTitle.trim()
-                      );
-                      setNewReqTitle('');
-                      setNewReqMetric('');
-                      setNewReqStmt('');
-                      setAddingReq(false);
+                      setShowReqsDrawer(true);
+                      setAddingReq((a) => !a);
                     }}
                   >
-                    Add &amp; Route
+                    + Add REQ
                   </button>
                 </div>
               </div>
-            )}
 
-            <div className="stage-cards-grid">
-              {branch.requirements.length === 0 ? (
-                <div className="card-calm mono-tag" style={{ marginBottom: 0 }}>
-                  Speak or type in the Running Commentary on the left to synthesize itemized REQ-* records from scratch.
+              <div style={{ fontSize: 12.4, lineHeight: 1.48, opacity: 0.86 }}>
+                {branch.strategy.narrativeVision}
+              </div>
+
+              {addingReq && (
+                <div style={{ display: 'grid', gap: 7, paddingTop: 8, borderTop: '1px dashed var(--anvaya-border)' }}>
+                  <div className="form-grid-2">
+                    <input
+                      className="shell-input"
+                      placeholder="Requirement Title (e.g. Sub-ms Jitter / Grid Cap)"
+                      value={newReqTitle}
+                      onChange={(e) => setNewReqTitle(e.target.value)}
+                    />
+                    <input
+                      className="shell-input"
+                      placeholder="Target Metric (e.g. <= 1.2 ms p99.9 / 80 Pods)"
+                      value={newReqMetric}
+                      onChange={(e) => setNewReqMetric(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="shell-input"
+                      placeholder="Requirement statement..."
+                      value={newReqStmt}
+                      onChange={(e) => setNewReqStmt(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="shell-btn accent"
+                      disabled={!newReqTitle.trim()}
+                      onClick={() => {
+                        onAddCustomRequirement(
+                          newReqTitle.trim(),
+                          newReqMetric.trim() || 'Confirmed Target',
+                          newReqStmt.trim() || newReqTitle.trim()
+                        );
+                        setNewReqTitle('');
+                        setNewReqMetric('');
+                        setNewReqStmt('');
+                        setAddingReq(false);
+                      }}
+                    >
+                      Add &amp; Route
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                branch.requirements.map((r) => {
-                  const pBadge = REQ_PROV_BADGE[r.provenance];
-                  return (
-                    <div key={r.reqId} className="calm-stage-card">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span className="mono-tag" style={{ fontWeight: 700 }}>
-                            {r.reqId} · v{r.version}
-                          </span>
-                          <span
-                            className="mono-tag"
-                            style={{
-                              fontSize: 9.5,
-                              padding: '1px 7px',
-                              borderRadius: 99,
-                              fontWeight: 700,
-                              color: pBadge.color,
-                              background: pBadge.bg,
-                            }}
-                          >
-                            {pBadge.label}
-                          </span>
-                        </div>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          {r.provenance !== 'confirmed_user' && (
-                            <button
-                              type="button"
-                              className="shell-btn"
-                              style={{ padding: '3px 8px', fontSize: 10.5 }}
-                              onClick={() => onConfirmRequirement(r.reqId)}
-                            >
-                              ✓ Confirm
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="shell-btn"
-                            style={{ padding: '3px 8px', fontSize: 10.5 }}
-                            onClick={() => {
-                              setCustomLayer('requirement');
-                              setCustomTargetReqId(r.reqId);
-                              setCustomTitle(`Revise ${r.reqId}: ${r.title}`);
-                              setCustomMetric(r.targetMetric);
-                              setChangeMenuOpen(true);
-                            }}
-                          >
-                            ✎ Revise
-                          </button>
-                        </div>
-                      </div>
+              )}
 
-                      <strong style={{ fontSize: 13.8 }}>{r.title}</strong>
-                      <div className="mono-tag" style={{ fontSize: 11, color: 'var(--anvaya-accent)' }}>
-                        {r.targetMetric}
-                      </div>
-                      <div style={{ fontSize: 12.2, lineHeight: 1.46, opacity: 0.85 }}>
-                        {r.statement}
-                      </div>
-                      <div className="mono-tag" style={{ fontSize: 10, opacity: 0.68, paddingTop: 4, borderTop: '1px dashed var(--anvaya-border)' }}>
-                        Routed to: {r.assignedAgentIds.map((aid) => getAgentSpec(aid).wbsCode).join(', ')}
-                      </div>
+              {showReqsDrawer && (
+                <div style={{ overflowX: 'auto', paddingTop: 6, borderTop: '1px solid var(--anvaya-border)' }}>
+                  {branch.requirements.length === 0 ? (
+                    <div className="mono-tag" style={{ opacity: 0.78 }}>
+                      No requirements yet — speak or post in Running Commentary to synthesize them dynamically.
                     </div>
-                  );
-                })
+                  ) : (
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Requirement</th>
+                          <th>Target Metric</th>
+                          <th>State</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {branch.requirements.map((r) => {
+                          const pBadge = REQ_PROV_BADGE[r.provenance];
+                          return (
+                            <tr key={r.reqId}>
+                              <td className="mono-tag" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                {r.reqId} v{r.version}
+                              </td>
+                              <td>
+                                <strong>{r.title}</strong>
+                                <div style={{ fontSize: 11.2, opacity: 0.78 }}>{r.statement}</div>
+                              </td>
+                              <td className="mono-tag" style={{ color: 'var(--anvaya-accent)' }}>
+                                {r.targetMetric}
+                              </td>
+                              <td>
+                                <span
+                                  className="mono-tag"
+                                  style={{
+                                    fontSize: 9.5,
+                                    padding: '1px 6px',
+                                    borderRadius: 99,
+                                    fontWeight: 700,
+                                    color: pBadge.color,
+                                    background: pBadge.bg,
+                                  }}
+                                >
+                                  {pBadge.label}
+                                </span>
+                              </td>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                {r.provenance !== 'confirmed_user' && (
+                                  <button
+                                    type="button"
+                                    className="shell-btn"
+                                    style={{ padding: '2px 6px', fontSize: 10, marginRight: 4 }}
+                                    onClick={() => onConfirmRequirement(r.reqId)}
+                                  >
+                                    ✓ Confirm
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="shell-btn"
+                                  style={{ padding: '2px 6px', fontSize: 10 }}
+                                  onClick={() => {
+                                    setCustomLayer('requirement');
+                                    setCustomTargetReqId(r.reqId);
+                                    setCustomTitle(`Revise ${r.reqId}: ${r.title}`);
+                                    setCustomMetric(r.targetMetric);
+                                    setChangeMenuOpen(true);
+                                  }}
+                                >
+                                  ✎ Revise
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
               )}
             </div>
+
+            <StrategyWorkloadStudio
+              physics={branch.strategyPhysics}
+              onUpdatePhysics={onUpdateStrategyPhysics}
+              compactMode
+            />
           </div>
         ) : activeStageEntry.waveId ? (
-          <div className="stage-cards-grid">
+          <div style={{ display: 'grid', gap: 12 }}>
+            {activeStageEntry.waveId === 'wave_a' && (
+              <StrategyWorkloadStudio
+                physics={branch.strategyPhysics}
+                onUpdatePhysics={onUpdateStrategyPhysics}
+              />
+            )}
+            <div className="stage-cards-grid">
             {AGENT_DAG_SPECS.filter((s) => s.wave === activeStageEntry.waveId).map((spec) => {
               const st = branch.agents[spec.agentId];
               const badge = STATUS_STYLE[st.status];
@@ -1243,6 +1459,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 </article>
               );
             })}
+            </div>
           </div>
         ) : (
           <div style={{ display: 'grid', gap: 12 }}>
