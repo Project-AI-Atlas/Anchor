@@ -266,6 +266,9 @@ export class LiveVoiceAdapter {
   private rolloverPending = false;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private noReplyPromptTimer: ReturnType<typeof setTimeout> | null = null;
+  private noReplyRecoverTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingRecoveryUtterance: string | null = null;
   private activeApiKey = '';
   private speechRec: SpeechRecognitionLike | null = null;
   private pendingInputTranscript = '';
@@ -455,6 +458,7 @@ export class LiveVoiceAdapter {
    * AND stops playing advisor audio immediately while keeping the conversation warm.
    */
   public pauseConversation(): void {
+    this.clearNoReplyWatchdog();
     if (!this.state.connected) return;
     this.state.paused = true;
     this.state.listeningEnabled = false;
@@ -685,6 +689,7 @@ export class LiveVoiceAdapter {
   }
 
   public manualInterruptNow(): void {
+    this.clearNoReplyWatchdog();
     this.dropIncomingAudioUntilMs = Date.now() + 500;
     this.bargeInGuard.forceManualInterrupt();
     this.epochController.cancelInFlightWork('manual_user_interrupt');
@@ -856,6 +861,7 @@ export class LiveVoiceAdapter {
     this.scheduledSources.add(source);
     this.armPlaybackWatchdog();
 
+    this.clearNoReplyWatchdog();
     if (!this.state.agentSpeaking) {
       this.state.agentSpeaking = true;
       this.state.metaProgressCue = null;
@@ -1052,6 +1058,7 @@ export class LiveVoiceAdapter {
 
       const nowActive = rms >= 0.009;
       if (nowActive && !this.userSpeechDetectedInCurrentTurn && !this.state.agentSpeaking) {
+        this.clearNoReplyWatchdog();
         this.userSpeechDetectedInCurrentTurn = true;
         this.state.turnPhase = 'user_speaking';
         this.epochController.startNewTurnEpoch();
@@ -1060,6 +1067,9 @@ export class LiveVoiceAdapter {
       } else if (!nowActive && this.userSpeechDetectedInCurrentTurn && !this.state.agentSpeaking) {
         this.userSpeechDetectedInCurrentTurn = false;
         this.vaqiTracker.markUserEndOfTurn();
+        if (this.pendingInputTranscript.trim().length > 0) {
+          this.armNoReplyWatchdog(this.pendingInputTranscript.trim());
+        }
       }
 
       if (nowActive !== this.state.micTransmitting) {
@@ -1488,10 +1498,77 @@ export class LiveVoiceAdapter {
 
     await this.openGeminiLiveWebSocket(apiKey, [
       { model: 'gemini-live-1', includeLanguageCode: true },
-      { model: 'gemini-3.8-live', includeLanguageCode: true },
       { model: 'gemini-live-1', includeLanguageCode: false },
       { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false },
     ]);
+  }
+
+  private clearNoReplyWatchdog(): void {
+    if (this.noReplyPromptTimer) {
+      clearTimeout(this.noReplyPromptTimer);
+      this.noReplyPromptTimer = null;
+    }
+    if (this.noReplyRecoverTimer) {
+      clearTimeout(this.noReplyRecoverTimer);
+      this.noReplyRecoverTimer = null;
+    }
+  }
+
+  /**
+   * Silent-Stall Recovery Watchdog:
+   * Guards against upstream Live WebSocket silent hangs while the user is explaining context.
+   *  - At 4.0s of dead air: sends explicit audioStreamEnd flush and displays a gentle status cue.
+   *  - At 7.5s if still silent: rolls over socket cleanly with sessionResumptionHandle and replays
+   *    the captured utterance so the advisor recovers automatically instead of going mute.
+   */
+  private armNoReplyWatchdog(fallbackTextHint?: string): void {
+    this.clearNoReplyWatchdog();
+    if (!this.state.connected || this.state.paused) return;
+    if (
+      this.state.transportMode !== 'live_socket' &&
+      this.state.transportMode !== 'sarvam_hybrid'
+    ) {
+      return;
+    }
+
+    this.noReplyPromptTimer = setTimeout(() => {
+      this.noReplyPromptTimer = null;
+      if (
+        !this.state.connected ||
+        this.state.paused ||
+        this.state.agentSpeaking ||
+        this.userSpeechDetectedInCurrentTurn
+      ) {
+        return;
+      }
+      this.sendAudioStreamEndSignal();
+      this.state.metaProgressCue = `${this.state.persona.name} is processing your points...`;
+      this.vaqiTracker.recordMetaProgressCue();
+      this.emitLifecycleEvent('MetaProgressCue', 'Sent audioStreamEnd flush after 4s silence');
+      this.emit();
+    }, 4000);
+
+    this.noReplyRecoverTimer = setTimeout(() => {
+      this.noReplyRecoverTimer = null;
+      if (
+        !this.state.connected ||
+        this.state.paused ||
+        this.state.agentSpeaking ||
+        this.userSpeechDetectedInCurrentTurn
+      ) {
+        return;
+      }
+      const captured =
+        this.pendingInputTranscript.trim() ||
+        (fallbackTextHint || '').trim() ||
+        'Please respond concisely to the context I just shared.';
+      this.pendingRecoveryUtterance = captured;
+      this.state.metaProgressCue = 'Recovering stalled voice stream...';
+      this.vaqiTracker.recordMissedTurn();
+      this.emitLifecycleEvent('AgentWarning', 'Silent stall detected (>7.5s) — rolling over session');
+      this.emit();
+      void this.rolloverGeminiSocketInPlace();
+    }, 7500);
   }
 
   private flushPendingRolloverIfSafe(): void {
@@ -1524,7 +1601,6 @@ export class LiveVoiceAdapter {
     this.emitLifecycleEvent('SettingsApplied', 'Seamless session rollover in progress');
     await this.openGeminiLiveWebSocket(apiKey, [
       { model: 'gemini-live-1', includeLanguageCode: true },
-      { model: 'gemini-3.8-live', includeLanguageCode: true },
       { model: 'gemini-live-1', includeLanguageCode: false },
       { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false },
     ]);
@@ -1548,7 +1624,7 @@ export class LiveVoiceAdapter {
     this.setupDone = false;
 
     sock.onopen = () => {
-      // gemini-live-1 & gemini-3.8-live require responseModalities: ['AUDIO'].
+      // gemini-live-1 requires responseModalities: ['AUDIO'].
       // Even in Sarvam Bulbul hybrid mode we request AUDIO + outputAudioTranscription (muting raw Gemini PCM on client).
       const generationConfig: Record<string, unknown> = {
         responseModalities: ['AUDIO'],
@@ -1662,6 +1738,22 @@ export class LiveVoiceAdapter {
           this.state.silentSeededTokens += tokens;
           this.pendingSilentContext = null;
         }
+        if (this.pendingRecoveryUtterance) {
+          const replayText = this.pendingRecoveryUtterance;
+          this.pendingRecoveryUtterance = null;
+          try {
+            sock.send(
+              JSON.stringify({
+                clientContent: {
+                  turns: [{ role: 'user', parts: [{ text: replayText }] }],
+                  turnComplete: true,
+                },
+              })
+            );
+          } catch {
+            // ignore
+          }
+        }
         this.emit();
         return;
       }
@@ -1699,6 +1791,7 @@ export class LiveVoiceAdapter {
           this.pendingInputTranscript += sc.inputTranscription.text;
         }
         if (sc.outputTranscription?.text) {
+          this.clearNoReplyWatchdog();
           this.pendingOutputTranscript += sc.outputTranscription.text;
         }
 
@@ -1717,6 +1810,7 @@ export class LiveVoiceAdapter {
         }
 
         if (sc.turnComplete) {
+          this.clearNoReplyWatchdog();
           const capturedUserIn = this.pendingInputTranscript.trim();
           if (capturedUserIn) {
             this.pendingInputTranscript = '';
@@ -1797,6 +1891,7 @@ export class LiveVoiceAdapter {
         | undefined;
 
       if (tc && Array.isArray(tc.functionCalls) && tc.functionCalls.length > 0) {
+        this.clearNoReplyWatchdog();
         this.turnHadToolCall = true;
         const { signal } = this.epochController.startNewTurnEpoch();
         this.state.turnPhase = 'tool_executing';
@@ -1947,6 +2042,8 @@ export class LiveVoiceAdapter {
     this.bargeInGuard.resetPlaybackWindow();
     this.state.metaProgressCue = null;
     this.state.turnPhase = 'idle';
+    this.clearNoReplyWatchdog();
+    this.pendingRecoveryUtterance = null;
     this.rolloverPending = false;
     this.dropIncomingAudioUntilMs = 0;
     if (this.hotSwapTimer) {
@@ -2058,6 +2155,7 @@ export class LiveVoiceAdapter {
           },
         })
       );
+      this.armNoReplyWatchdog(text);
       return true;
     }
     return false;

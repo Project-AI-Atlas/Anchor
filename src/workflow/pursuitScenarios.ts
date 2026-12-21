@@ -1,3 +1,4 @@
+import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale';
 import { createDefaultComputeStorageInput } from './computeStorageEngine';
 import {
   createCheckpointSnapshot,
@@ -707,3 +708,51 @@ export const PURSUIT_SCENARIOS: PursuitScenarioDefinition[] = [
     },
   },
 ];
+
+
+/**
+ * Creates a 100% clean, unpopulated blank deal workspace with zero pre-baked archetype data,
+ * preserving the user's selected Principal Agent persona & locale.
+ */
+export function createBlankDealWorkspace(
+  customClientName?: string,
+  advisorProfile?: DealAdvisorProfileConfig
+): PursuitWorkspaceState {
+  const blankDef =
+    PURSUIT_SCENARIOS.find((s) => s.id === 'blank_open_discovery') ??
+    PURSUIT_SCENARIOS[PURSUIT_SCENARIOS.length - 1];
+  const ws = blankDef.buildWorkspace();
+  const cleanName = (customClientName || '').trim() || 'Untitled Pursuit';
+  ws.branches[0].strategy.clientName = cleanName;
+  ws.branches[0].strategy.mandateTitle =
+    cleanName === 'Untitled Pursuit' ? 'New Architecture Pursuit' : `${cleanName} — AI Infrastructure Pursuit`;
+  ws.branches[0].strategy.narrativeVision =
+    'Start speaking or typing in the Running Commentary on the left to define the customer mandate, workload mix, topology, and timeline.';
+  ws.branches[0].commentary = [
+    {
+      id: `cm-blank-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      pursuitVersionTag: 'Pursuit-v0.1',
+      kind: 'agent_consultative',
+      fromActor: 'Role 1 · Vision Partner & Principal Architect',
+      toActor: 'User',
+      message:
+        'Clean blank pursuit ready — zero pre-populated assumptions. Tell me about the customer, what workloads or outcomes they need, and any site or timeline constraints.',
+    },
+  ];
+  ws.checkpoints = [
+    createCheckpointSnapshot(ws.branches[0], 'Blank Deal Created (Pursuit-v0.1)'),
+  ];
+  if (advisorProfile) {
+    ws.advisorProfile = JSON.parse(JSON.stringify(advisorProfile)) as DealAdvisorProfileConfig;
+  }
+  return ws;
+}
+
+/**
+ * Reference sample archetypes tucked away inside the "Load Sample Template" menu
+ * so they never clutter or distort real blank deal creation.
+ */
+export const SAMPLE_TEMPLATE_SCENARIOS: PursuitScenarioDefinition[] = PURSUIT_SCENARIOS.filter(
+  (s) => s.id !== 'blank_open_discovery'
+);

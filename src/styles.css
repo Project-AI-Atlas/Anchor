@@ -1635,3 +1635,43 @@ body {
 .runtime-rung-row.is-off {
   opacity: 0.72;
 }
+
+
+/* =========================================================================
+   Phase B2.1 — Clickable Brand Home Button & Graceful Exit Modal
+   ========================================================================= */
+.brand-home-btn {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.brand-home-btn:hover {
+  background: rgba(216, 82, 43, 0.08);
+}
+
+.exit-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(28, 30, 33, 0.48);
+  backdrop-filter: blur(3px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 1500;
+}
+
+.exit-modal-card {
+  width: min(440px, 100%);
+  background: var(--anvaya-surface);
+  color: var(--anvaya-ink);
+  border: 1.5px solid var(--anvaya-border);
+  border-radius: 14px;
+  padding: 20px 22px;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.25);
+}

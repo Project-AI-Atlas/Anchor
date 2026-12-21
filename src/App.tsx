@@ -8,7 +8,10 @@ import {
 import { MasterCatalogModal } from './components/MasterCatalogModal';
 import { TopShellBar } from './components/shell/TopShellBar';
 import { DealManagerDrawer, type SavedLocalDealEntry } from './components/studio/DealManagerDrawer';
-import { PursuitCoordinationWorkspace } from './components/studio/PursuitCoordinationWorkspace';
+import {
+  PursuitCoordinationWorkspace,
+  type StageViewId,
+} from './components/studio/PursuitCoordinationWorkspace';
 import { RunningCommentaryDock } from './components/studio/RunningCommentaryDock';
 import { STARTER_MASTER_CATALOG } from './data/starterCatalog';
 import {
@@ -76,7 +79,10 @@ import {
   updateStrategyPhysicsAndRipple,
 } from './workflow/pursuitEngine';
 import { createDefaultComputeStorageInput } from './workflow/computeStorageEngine';
-import { PURSUIT_SCENARIOS } from './workflow/pursuitScenarios';
+import {
+  createBlankDealWorkspace,
+  PURSUIT_SCENARIOS,
+} from './workflow/pursuitScenarios';
 import type {
   PursuitBranchPayload,
   PursuitCheckpointSnapshot,
@@ -100,9 +106,37 @@ interface ExternalAppConfig {
 }
 
 const SHELL_PREFS_KEY = 'anchor_phase_a_shell_prefs_v1';
+const LAST_ADVISOR_PROFILE_KEY = 'anchor_last_advisor_profile_v1';
 const PURSUIT_STORE_COLLECTION = 'pursuit_workspaces_v1';
 const ACTIVE_PURSUIT_RECORD_ID = 'active_phase_a_workspace';
 const LOCAL_DEAL_REGISTRY_ID = 'local_deal_registry_v1';
+
+interface InAppViewPoint {
+  stageId: StageViewId;
+  inspectingAgentId: SpecialistAgentId | null;
+}
+
+function loadSavedLastAdvisorProfile(): DealAdvisorProfileConfig {
+  const fallback = createDefaultDealAdvisorProfile('Guwahati');
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(LAST_ADVISOR_PROFILE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<DealAdvisorProfileConfig>;
+    return { ...fallback, ...parsed };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveLastAdvisorProfile(profile: DealAdvisorProfileConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_ADVISOR_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 interface LocalDealRegistryRecord {
   activeDealId: string;
@@ -260,25 +294,32 @@ export default function App() {
   const [driveStatus, setDriveStatus] = useState<string>('');
   const [gate3Results, setGate3Results] = useState<Array<{ name: string; ok: boolean; detail: string }>>([]);
 
-  // Advisor Locale Profile
-  const [advisorProfile, setAdvisorProfile] = useState<DealAdvisorProfileConfig>(() =>
-    createDefaultDealAdvisorProfile('Guwahati')
+  // Per-Deal Principal Agent Profile (persisted per deal + cached as default for new blank deals)
+  const initialAdvisorProfile = useMemo(() => loadSavedLastAdvisorProfile(), []);
+  const [advisorProfile, setAdvisorProfile] = useState<DealAdvisorProfileConfig>(
+    initialAdvisorProfile
   );
+  const advisorProfileRef = useRef<DealAdvisorProfileConfig>(advisorProfile);
+  advisorProfileRef.current = advisorProfile;
 
-  // Multi-Deal Local Registry + Active Pursuit Workspace State
-  const initialDefaultWs = useMemo(() => PURSUIT_SCENARIOS[0].buildWorkspace(), []);
-  const [activeDealId, setActiveDealId] = useState<string>('deal-default-1');
-  const activeDealIdRef = useRef<string>('deal-default-1');
+  // Clean Blank Deal as Default Fresh Session (zero pre-baked archetype distortion!)
+  const initialDefaultWs = useMemo(
+    () => createBlankDealWorkspace('Untitled Pursuit', initialAdvisorProfile),
+    [initialAdvisorProfile]
+  );
+  const [activeDealId, setActiveDealId] = useState<string>('deal-blank-1');
+  const activeDealIdRef = useRef<string>('deal-blank-1');
   activeDealIdRef.current = activeDealId;
 
   const [localDealRegistry, setLocalDealRegistry] = useState<LocalDealRegistryRecord>(() => ({
-    activeDealId: 'deal-default-1',
+    activeDealId: 'deal-blank-1',
     entries: [
       {
         meta: {
-          dealId: 'deal-default-1',
+          dealId: 'deal-blank-1',
           dealName: initialDefaultWs.branches[0].strategy.clientName,
           scenarioId: initialDefaultWs.scenarioId,
+          advisorName: resolveEffectivePersonaAndLocale(initialAdvisorProfile, 'Guwahati').persona.name,
           updatedAt: new Date().toISOString(),
           pursuitVersionTag: initialDefaultWs.branches[0].pursuitVersionTag,
           branchCount: initialDefaultWs.branches.length,
@@ -287,6 +328,13 @@ export default function App() {
       },
     ],
   }));
+
+  // Safe In-App Navigation Stack + Graceful Exit Confirmation Modal State
+  const [activeStageId, setActiveStageId] = useState<StageViewId>('stage_1_reqs');
+  const [inspectingAgentId, setInspectingAgentId] = useState<SpecialistAgentId | null>(null);
+  const [navStack, setNavStack] = useState<InAppViewPoint[]>([]);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
+  const allowBrowserExitRef = useRef<boolean>(false);
   const localDealRegistryRef = useRef<LocalDealRegistryRecord>(localDealRegistry);
   localDealRegistryRef.current = localDealRegistry;
 
@@ -380,6 +428,10 @@ export default function App() {
           setActiveDealId(activeEntry.meta.dealId);
           workspaceRef.current = activeEntry.workspace;
           setWorkspace(activeEntry.workspace);
+          if (activeEntry.workspace.advisorProfile) {
+            advisorProfileRef.current = activeEntry.workspace.advisorProfile;
+            setAdvisorProfile(activeEntry.workspace.advisorProfile);
+          }
         } else if (legacyRec?.data && Array.isArray(legacyRec.data.branches) && legacyRec.data.branches.length > 0) {
           const hydrated = hydrateWorkspaceBackwardCompat(legacyRec.data);
           const migratedReg: LocalDealRegistryRecord = {
@@ -402,6 +454,10 @@ export default function App() {
           setLocalDealRegistry(migratedReg);
           workspaceRef.current = hydrated;
           setWorkspace(hydrated);
+          if (hydrated.advisorProfile) {
+            advisorProfileRef.current = hydrated.advisorProfile;
+            setAdvisorProfile(hydrated.advisorProfile);
+          }
         }
       })
       .finally(() => setIsHydrated(true));
@@ -446,6 +502,12 @@ export default function App() {
       const curId = activeDealIdRef.current;
       const activeB =
         nextWs.branches.find((b) => b.branchId === nextWs.activeBranchId) ?? nextWs.branches[0];
+      const effectiveProfile = nextWs.advisorProfile ?? advisorProfileRef.current;
+      const stampedWs: PursuitWorkspaceState = {
+        ...nextWs,
+        advisorProfile: effectiveProfile,
+      };
+      const resolvedName = resolveEffectivePersonaAndLocale(effectiveProfile, 'Guwahati').persona.name;
       const nowIso = new Date().toISOString();
       const exists = curReg.entries.some((e) => e.meta.dealId === curId);
       const updatedEntries = exists
@@ -455,12 +517,13 @@ export default function App() {
                   meta: {
                     ...e.meta,
                     dealName: e.meta.dealName || activeB.strategy.clientName,
-                    scenarioId: nextWs.scenarioId,
+                    scenarioId: stampedWs.scenarioId,
+                    advisorName: resolvedName,
                     updatedAt: nowIso,
                     pursuitVersionTag: activeB.pursuitVersionTag,
-                    branchCount: nextWs.branches.length,
+                    branchCount: stampedWs.branches.length,
                   },
-                  workspace: nextWs,
+                  workspace: stampedWs,
                 }
               : e
           )
@@ -469,18 +532,19 @@ export default function App() {
               meta: {
                 dealId: curId,
                 dealName: activeB.strategy.clientName,
-                scenarioId: nextWs.scenarioId,
+                scenarioId: stampedWs.scenarioId,
+                advisorName: resolvedName,
                 updatedAt: nowIso,
                 pursuitVersionTag: activeB.pursuitVersionTag,
-                branchCount: nextWs.branches.length,
+                branchCount: stampedWs.branches.length,
               },
-              workspace: nextWs,
+              workspace: stampedWs,
             },
             ...curReg.entries,
           ];
       persistRegistryAndWorkspace(
         { activeDealId: curId, entries: updatedEntries },
-        nextWs,
+        stampedWs,
         markClean
       );
     },
@@ -497,6 +561,229 @@ export default function App() {
     },
     [persistWorkspace]
   );
+
+
+  const updateDealAdvisorProfile = useCallback(
+    (updater: (prev: DealAdvisorProfileConfig) => DealAdvisorProfileConfig) => {
+      const nextProfile = updater(advisorProfileRef.current);
+      advisorProfileRef.current = nextProfile;
+      setAdvisorProfile(nextProfile);
+      saveLastAdvisorProfile(nextProfile);
+      const curWs = workspaceRef.current;
+      persistWorkspace({ ...curWs, advisorProfile: nextProfile }, false);
+    },
+    [persistWorkspace]
+  );
+
+  const openDealById = useCallback(
+    (dealId: string) => {
+      const entry = localDealRegistryRef.current.entries.find((e) => e.meta.dealId === dealId);
+      if (!entry) return;
+      const hydratedWs = hydrateWorkspaceBackwardCompat(entry.workspace);
+      if (hydratedWs.advisorProfile) {
+        advisorProfileRef.current = hydratedWs.advisorProfile;
+        setAdvisorProfile(hydratedWs.advisorProfile);
+      }
+      persistRegistryAndWorkspace(
+        { ...localDealRegistryRef.current, activeDealId: dealId },
+        hydratedWs,
+        true
+      );
+      setActiveStageId('stage_1_reqs');
+      setInspectingAgentId(null);
+      setNavStack([]);
+      setOpenDrawer('none');
+    },
+    [persistRegistryAndWorkspace]
+  );
+
+  const createNewBlankDeal = useCallback(
+    (customName?: string) => {
+      const currentProfile = advisorProfileRef.current;
+      const freshWs = createBlankDealWorkspace(customName, currentProfile);
+      const newId = `deal-${Date.now().toString(36)}`;
+      const nowIso = new Date().toISOString();
+      const agentName = resolveEffectivePersonaAndLocale(currentProfile, 'Guwahati').persona.name;
+      const nextReg: LocalDealRegistryRecord = {
+        activeDealId: newId,
+        entries: [
+          {
+            meta: {
+              dealId: newId,
+              dealName: freshWs.branches[0].strategy.clientName,
+              scenarioId: freshWs.scenarioId,
+              advisorName: agentName,
+              updatedAt: nowIso,
+              pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
+              branchCount: freshWs.branches.length,
+            },
+            workspace: freshWs,
+          },
+          ...localDealRegistryRef.current.entries,
+        ],
+      };
+      persistRegistryAndWorkspace(nextReg, freshWs, true);
+      setActiveStageId('stage_1_reqs');
+      setInspectingAgentId(null);
+      setNavStack([]);
+      setOpenDrawer('none');
+    },
+    [persistRegistryAndWorkspace]
+  );
+
+  const createDealFromSampleTemplate = useCallback(
+    (scenarioId: string, customName?: string) => {
+      const def = PURSUIT_SCENARIOS.find((s) => s.id === scenarioId) ?? PURSUIT_SCENARIOS[0];
+      const currentProfile = advisorProfileRef.current;
+      const freshWs = def.buildWorkspace();
+      freshWs.advisorProfile = JSON.parse(JSON.stringify(currentProfile)) as DealAdvisorProfileConfig;
+      if (customName) {
+        freshWs.branches[0].strategy.clientName = customName;
+      }
+      const newId = `deal-${Date.now().toString(36)}`;
+      const nowIso = new Date().toISOString();
+      const agentName = resolveEffectivePersonaAndLocale(currentProfile, 'Guwahati').persona.name;
+      const nextReg: LocalDealRegistryRecord = {
+        activeDealId: newId,
+        entries: [
+          {
+            meta: {
+              dealId: newId,
+              dealName: freshWs.branches[0].strategy.clientName,
+              scenarioId: freshWs.scenarioId,
+              advisorName: agentName,
+              updatedAt: nowIso,
+              pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
+              branchCount: freshWs.branches.length,
+            },
+            workspace: freshWs,
+          },
+          ...localDealRegistryRef.current.entries,
+        ],
+      };
+      persistRegistryAndWorkspace(nextReg, freshWs, true);
+      setActiveStageId('stage_1_reqs');
+      setInspectingAgentId(null);
+      setNavStack([]);
+      setOpenDrawer('none');
+    },
+    [persistRegistryAndWorkspace]
+  );
+
+  const handleNavigateView = useCallback(
+    (nextStageId: StageViewId, nextInspectingAgentId: SpecialistAgentId | null) => {
+      if (nextStageId === activeStageId && nextInspectingAgentId === inspectingAgentId) return;
+      setNavStack((prev) => [
+        ...prev.slice(-19),
+        { stageId: activeStageId, inspectingAgentId },
+      ]);
+      setActiveStageId(nextStageId);
+      setInspectingAgentId(nextInspectingAgentId);
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.pushState(
+            { anchorInApp: true, stageId: nextStageId, inspectingAgentId: nextInspectingAgentId },
+            ''
+          );
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [activeStageId, inspectingAgentId]
+  );
+
+  const handleNavigateHome = useCallback(() => {
+    setOpenDrawer('none');
+    setCatalogModalOpen(false);
+    setAdvisorModalOpen(false);
+    setExitConfirmOpen(false);
+    if (activeStageId !== 'stage_1_reqs' || inspectingAgentId !== null) {
+      setNavStack([]);
+      setActiveStageId('stage_1_reqs');
+      setInspectingAgentId(null);
+    }
+  }, [activeStageId, inspectingAgentId]);
+
+  const handleNavigateBack = useCallback((): boolean => {
+    if (advisorModalOpen) {
+      setAdvisorModalOpen(false);
+      return true;
+    }
+    if (catalogModalOpen) {
+      setCatalogModalOpen(false);
+      return true;
+    }
+    if (openDrawer !== 'none') {
+      setOpenDrawer('none');
+      return true;
+    }
+    if (inspectingAgentId !== null) {
+      setInspectingAgentId(null);
+      return true;
+    }
+    if (navStack.length > 0) {
+      const prev = navStack[navStack.length - 1];
+      setNavStack((s) => s.slice(0, -1));
+      setActiveStageId(prev.stageId);
+      setInspectingAgentId(prev.inspectingAgentId);
+      return true;
+    }
+    if (activeStageId !== 'stage_1_reqs') {
+      setActiveStageId('stage_1_reqs');
+      return true;
+    }
+    return false;
+  }, [activeStageId, advisorModalOpen, catalogModalOpen, inspectingAgentId, navStack, openDrawer]);
+
+  const handleNavigateBackRef = useRef(handleNavigateBack);
+  handleNavigateBackRef.current = handleNavigateBack;
+
+  // Browser / OS Back Button Guard: steps backward inside Anchor; prompts gracefully at root instead of killing app!
+  useEffect(() => {
+    if (typeof window === 'undefined' || !session) return;
+    try {
+      window.history.replaceState({ anchorRoot: true }, '');
+      window.history.pushState({ anchorSentinel: true }, '');
+    } catch {
+      // ignore
+    }
+
+    const onPopState = () => {
+      if (allowBrowserExitRef.current) return;
+      const handledInside = handleNavigateBackRef.current();
+      if (!handledInside) {
+        setExitConfirmOpen(true);
+      }
+      // Re-arm root guard asynchronously so Chrome/PWA history stack never corrupts
+      setTimeout(() => {
+        if (!allowBrowserExitRef.current) {
+          try {
+            window.history.pushState({ anchorSentinel: true }, '');
+          } catch {
+            // ignore
+          }
+        }
+      }, 0);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [session]);
+
+  // Tab Close / Reload Graceful Exit Guard whenever unsaved changes or live voice are active
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (allowBrowserExitRef.current) return;
+      if (isDirty || liveSnapRef.current?.connected) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
 
   const refreshMemoryLedgers = useCallback(
     async (scopeId: string) => {
@@ -923,40 +1210,37 @@ export default function App() {
         canvasTheme={canvasTheme}
         driveConnected={driveConnected}
         logos={logos}
+        activeDealId={activeDealId}
+        localDeals={localDealRegistry.entries.map((e) => e.meta)}
         clientName={activeBranch.strategy.clientName}
         mandateTitle={activeBranch.strategy.mandateTitle}
-        activeScenarioId={workspace.scenarioId}
         pursuitVersionTag={activeBranch.pursuitVersionTag}
         stageStatus={activeBranch.stageStatus}
+        canNavigateBack={
+          openDrawer !== 'none' ||
+          inspectingAgentId !== null ||
+          activeStageId !== 'stage_1_reqs' ||
+          navStack.length > 0
+        }
+        backLabel={
+          openDrawer !== 'none'
+            ? 'Close Drawer'
+            : inspectingAgentId !== null
+              ? 'Back to Wave Overview'
+              : 'Back to Previous Stage'
+        }
+        onNavigateHome={handleNavigateHome}
+        onNavigateBack={() => {
+          void handleNavigateBack();
+        }}
         dealViewMode={dealViewMode}
         onChangeDealViewMode={setDealViewMode}
         isDirty={isDirty}
         lastSavedAt={lastSavedAt}
         onSaveCheckpoint={handleSaveCheckpoint}
-        onSelectScenario={(scenarioId) => {
-          const def = PURSUIT_SCENARIOS.find((s) => s.id === scenarioId);
-          if (def) {
-            const freshWs = def.buildWorkspace();
-            const curReg = localDealRegistryRef.current;
-            const curId = activeDealIdRef.current;
-            const updatedEntries = curReg.entries.map((e) =>
-              e.meta.dealId === curId
-                ? {
-                    meta: {
-                      ...e.meta,
-                      dealName: freshWs.branches[0].strategy.clientName,
-                      scenarioId: freshWs.scenarioId,
-                      updatedAt: new Date().toISOString(),
-                      pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
-                      branchCount: freshWs.branches.length,
-                    },
-                    workspace: freshWs,
-                  }
-                : e
-            );
-            persistRegistryAndWorkspace({ ...curReg, entries: updatedEntries }, freshWs, true);
-          }
-        }}
+        onSelectLocalDeal={openDealById}
+        onCreateBlankDeal={() => createNewBlankDeal()}
+        onLoadSampleTemplate={(scenarioId) => createDealFromSampleTemplate(scenarioId)}
         walletDisplaySpent={vault.formatUsdInWalletCurrency(vaultSnap.spentUsd, 2)}
         walletDisplayCap={vault.formatUsdInWalletCurrency(vaultSnap.walletCapUsd, 0)}
         walletPct={walletPct}
@@ -1078,6 +1362,9 @@ export default function App() {
             liveLlmMode={liveLlmMode}
             onToggleLiveLlmMode={setLiveLlmMode}
             agentSpeaking={Boolean(liveSnap?.agentSpeaking)}
+            activeStageId={activeStageId}
+            inspectingAgentId={inspectingAgentId}
+            onNavigateView={handleNavigateView}
             onSwitchBranch={(branchId) => {
             persistWorkspace({ ...workspaceRef.current, activeBranchId: branchId }, false);
           }}
@@ -1202,7 +1489,7 @@ export default function App() {
         activeGeo={activeGeo}
         persona={persona}
         siteCity="Guwahati"
-        onUpdateProfile={(patch) => setAdvisorProfile((prev) => ({ ...prev, ...patch }))}
+        onUpdateProfile={(patch) => updateDealAdvisorProfile((prev) => ({ ...prev, ...patch }))}
       />
 
       {/* MASTER CATALOG STUDIO MODAL (PHASE B HARDWARE REFERENCE) */}
@@ -1278,7 +1565,7 @@ export default function App() {
                   onSelectPersona={(pid) => {
                     const found = findPersonaInGlobalRegistry(pid);
                     if (found) {
-                      setAdvisorProfile((prev) => ({
+                      updateDealAdvisorProfile((prev) => ({
                         ...prev,
                         countryCode: found.countryCode,
                         countryAutoFromCity: false,
@@ -1309,48 +1596,9 @@ export default function App() {
                   driveConnected={driveConnected}
                   driveDeals={driveDeals}
                   driveStatus={driveStatus}
-                  onSelectLocalDeal={(dealId) => {
-                    const entry = localDealRegistryRef.current.entries.find(
-                      (e) => e.meta.dealId === dealId
-                    );
-                    if (entry) {
-                      persistRegistryAndWorkspace(
-                        { ...localDealRegistryRef.current, activeDealId: dealId },
-                        hydrateWorkspaceBackwardCompat(entry.workspace),
-                        true
-                      );
-                      setOpenDrawer('none');
-                    }
-                  }}
-                  onCreateNewDealFromScenario={(scenarioId, customName) => {
-                    const def =
-                      PURSUIT_SCENARIOS.find((s) => s.id === scenarioId) ?? PURSUIT_SCENARIOS[0];
-                    const freshWs = def.buildWorkspace();
-                    if (customName) {
-                      freshWs.branches[0].strategy.clientName = customName;
-                    }
-                    const newId = `deal-${Date.now().toString(36)}`;
-                    const nowIso = new Date().toISOString();
-                    const nextReg: LocalDealRegistryRecord = {
-                      activeDealId: newId,
-                      entries: [
-                        {
-                          meta: {
-                            dealId: newId,
-                            dealName: customName || freshWs.branches[0].strategy.clientName,
-                            scenarioId: freshWs.scenarioId,
-                            updatedAt: nowIso,
-                            pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
-                            branchCount: freshWs.branches.length,
-                          },
-                          workspace: freshWs,
-                        },
-                        ...localDealRegistryRef.current.entries,
-                      ],
-                    };
-                    persistRegistryAndWorkspace(nextReg, freshWs, true);
-                    setOpenDrawer('none');
-                  }}
+                  onSelectLocalDeal={openDealById}
+                  onCreateBlankDeal={createNewBlankDeal}
+                  onCreateDealFromTemplate={createDealFromSampleTemplate}
                   onRenameLocalDeal={(dealId, newName) => {
                     const curReg = localDealRegistryRef.current;
                     const updated = curReg.entries.map((e) => {
@@ -1379,11 +1627,10 @@ export default function App() {
                     const curReg = localDealRegistryRef.current;
                     const remaining = curReg.entries.filter((e) => e.meta.dealId !== dealId);
                     if (remaining.length === 0) {
-                      const blankDef =
-                        PURSUIT_SCENARIOS.find((s) => s.id === 'blank_open_discovery') ??
-                        PURSUIT_SCENARIOS[0];
-                      const freshWs = blankDef.buildWorkspace();
+                      const curProf = advisorProfileRef.current;
+                      const freshWs = createBlankDealWorkspace('Untitled Pursuit', curProf);
                       const fallbackId = `deal-${Date.now().toString(36)}`;
+                      const agentName = resolveEffectivePersonaAndLocale(curProf, 'Guwahati').persona.name;
                       persistRegistryAndWorkspace(
                         {
                           activeDealId: fallbackId,
@@ -1393,6 +1640,7 @@ export default function App() {
                                 dealId: fallbackId,
                                 dealName: freshWs.branches[0].strategy.clientName,
                                 scenarioId: freshWs.scenarioId,
+                                advisorName: agentName,
                                 updatedAt: new Date().toISOString(),
                                 pursuitVersionTag: freshWs.branches[0].pursuitVersionTag,
                                 branchCount: freshWs.branches.length,
@@ -1404,12 +1652,19 @@ export default function App() {
                         freshWs,
                         true
                       );
+                      setActiveStageId('stage_1_reqs');
+                      setInspectingAgentId(null);
+                      setNavStack([]);
                       return;
                     }
                     const nextActive =
                       curReg.activeDealId === dealId
                         ? remaining[0]
                         : remaining.find((e) => e.meta.dealId === curReg.activeDealId) ?? remaining[0];
+                    if (nextActive.workspace.advisorProfile) {
+                      advisorProfileRef.current = nextActive.workspace.advisorProfile;
+                      setAdvisorProfile(nextActive.workspace.advisorProfile);
+                    }
                     persistRegistryAndWorkspace(
                       { activeDealId: nextActive.meta.dealId, entries: remaining },
                       nextActive.workspace,
@@ -1524,6 +1779,47 @@ export default function App() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GRACEFUL EXIT CONFIRMATION MODAL (NEVER KILLS APP SILENTLY ON BACK) */}
+      {exitConfirmOpen && (
+        <div className="exit-modal-overlay" onClick={() => setExitConfirmOpen(false)}>
+          <div className="exit-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="editorial-title" style={{ fontSize: 22, margin: 0 }}>
+              Leave ANCHOR Studio?
+            </h3>
+            <p style={{ fontSize: 13, lineHeight: 1.5, opacity: 0.85, margin: '8px 0 14px 0' }}>
+              You are at the main screen of <strong>{activeBranch.strategy.clientName}</strong>.
+              {liveSnap?.connected
+                ? ' Your live voice session is still active.'
+                : ' All recent pursuit updates can be saved cleanly before leaving.'}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="shell-btn primary"
+                onClick={() => setExitConfirmOpen(false)}
+              >
+                Stay in Studio
+              </button>
+              <button
+                type="button"
+                className="shell-btn accent"
+                onClick={() => {
+                  handleSaveCheckpoint();
+                  liveVoice.disconnect(true);
+                  allowBrowserExitRef.current = true;
+                  setExitConfirmOpen(false);
+                  if (typeof window !== 'undefined') {
+                    window.history.go(-2);
+                  }
+                }}
+              >
+                Save &amp; Exit Gracefully
+              </button>
             </div>
           </div>
         </div>

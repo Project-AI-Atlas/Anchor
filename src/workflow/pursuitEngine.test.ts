@@ -13,7 +13,8 @@ import {
   runAllPendingAgentWaves,
   stepNextAgentWave,
 } from './pursuitEngine';
-import { PURSUIT_SCENARIOS } from './pursuitScenarios';
+import { createDefaultDealAdvisorProfile } from '../platform/locale/geoVoiceLocale';
+import { createBlankDealWorkspace, PURSUIT_SCENARIOS, SAMPLE_TEMPLATE_SCENARIOS } from './pursuitScenarios';
 
 describe('Phase A — Pursuit Coordination Spine, Prerequisite DAG, Versioning & Blast-Radius Engine', () => {
   it('captures unstructured classical-ML mobile container inputs without LLM form rigidity', () => {
@@ -155,5 +156,20 @@ describe('Phase A — Pursuit Coordination Spine, Prerequisite DAG, Versioning &
     expect(forked.stageStatus).toBe('proposal_finalized');
     expect(AGENT_DAG_SPECS.every((s) => forked.agents[s.agentId].status === 'finalized')).toBe(true);
     expect(forked.designDocument.cosCompiledMarkdown).toContain('EXTERNAL CLIENT-SAFE MASK');
+  });
+
+  it('creates a 100% clean blank deal with zero pre-populated requirements and preserves per-deal Principal Agent', () => {
+    const customAgent = {
+      ...createDefaultDealAdvisorProfile('Mumbai'),
+      presetId: 'in-f-ananya',
+      customName: 'Ananya',
+      voiceId: 'Aoede',
+    };
+    const blank = createBlankDealWorkspace('Acme Grid AI', customAgent);
+    expect(blank.branches[0].strategy.clientName).toBe('Acme Grid AI');
+    expect(blank.branches[0].requirements.length).toBe(0);
+    expect(blank.advisorProfile?.customName).toBe('Ananya');
+    expect(blank.advisorProfile?.voiceId).toBe('Aoede');
+    expect(SAMPLE_TEMPLATE_SCENARIOS.length).toBe(3);
   });
 });

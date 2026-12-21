@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import type { DriveDealSummary } from '../../types/anchorProject';
-import { PURSUIT_SCENARIOS } from '../../workflow/pursuitScenarios';
+import { SAMPLE_TEMPLATE_SCENARIOS } from '../../workflow/pursuitScenarios';
 import type { PursuitBranchPayload } from '../../workflow/pursuitTypes';
 
 export interface SavedLocalDealEntry {
   dealId: string;
   dealName: string;
   scenarioId: string;
+  advisorName?: string;
   updatedAt: string;
   pursuitVersionTag: string;
   branchCount: number;
@@ -21,7 +22,8 @@ export interface DealManagerDrawerProps {
   driveDeals: DriveDealSummary[];
   driveStatus: string;
   onSelectLocalDeal: (dealId: string) => void;
-  onCreateNewDealFromScenario: (scenarioId: string, customName?: string) => void;
+  onCreateBlankDeal: (customName?: string) => void;
+  onCreateDealFromTemplate: (scenarioId: string, customName?: string) => void;
   onRenameLocalDeal: (dealId: string, newName: string) => void;
   onDeleteLocalDeal: (dealId: string) => void;
   onSwitchBranch: (branchId: string) => void;
@@ -39,7 +41,8 @@ export const DealManagerDrawer: React.FC<DealManagerDrawerProps> = ({
   driveDeals,
   driveStatus,
   onSelectLocalDeal,
-  onCreateNewDealFromScenario,
+  onCreateBlankDeal,
+  onCreateDealFromTemplate,
   onRenameLocalDeal,
   onDeleteLocalDeal,
   onSwitchBranch,
@@ -48,54 +51,94 @@ export const DealManagerDrawer: React.FC<DealManagerDrawerProps> = ({
   onTrashDriveDeal,
 }) => {
   const [newDealName, setNewDealName] = useState<string>('');
-  const [newDealScenarioId, setNewDealScenarioId] = useState<string>(PURSUIT_SCENARIOS[0].id);
+  const [showTemplates, setShowTemplates] = useState<boolean>(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
+    SAMPLE_TEMPLATE_SCENARIOS[0]?.id || 'sovereign_dc_mission'
+  );
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<string>('');
   const [confirmDeleteDealId, setConfirmDeleteDealId] = useState<string | null>(null);
 
   return (
     <div className="drawer-scroll-region" style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
-      {/* 1. CREATE NEW LOCAL PURSUIT */}
+      {/* 1. START A CLEAN BLANK DEAL (DEFAULT PRIMARY ACTION) */}
       <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
-        <strong style={{ fontSize: 13.5 }}>Start a New Pursuit</strong>
-        <div style={{ display: 'grid', gap: 6 }}>
+        <div>
+          <strong style={{ fontSize: 13.5 }}>Start a Brand-New Blank Deal</strong>
+          <div style={{ fontSize: 11.2, opacity: 0.78, marginTop: 2 }}>
+            Zero pre-populated requirements or archetype assumptions — inherits your chosen Principal Agent.
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
           <input
             className="shell-input"
-            placeholder="Deal / Client Name (optional, e.g. Maharashtra Sovereign AI Hub)"
+            style={{ flex: 1 }}
+            placeholder="Client / Deal Name (optional, e.g. National Grid AI)"
             value={newDealName}
             onChange={(e) => setNewDealName(e.target.value)}
-          />
-          <div style={{ display: 'flex', gap: 6 }}>
-            <select
-              className="shell-input"
-              style={{ flex: 1 }}
-              value={newDealScenarioId}
-              onChange={(e) => setNewDealScenarioId(e.target.value)}
-            >
-              {PURSUIT_SCENARIOS.map((sc) => (
-                <option key={sc.id} value={sc.id}>
-                  {sc.title}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="shell-btn accent"
-              onClick={() => {
-                onCreateNewDealFromScenario(newDealScenarioId, newDealName.trim() || undefined);
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                onCreateBlankDeal(newDealName.trim() || undefined);
                 setNewDealName('');
-              }}
-            >
-              + Create
-            </button>
-          </div>
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="shell-btn accent"
+            onClick={() => {
+              onCreateBlankDeal(newDealName.trim() || undefined);
+              setNewDealName('');
+            }}
+          >
+            + New Blank Deal
+          </button>
+        </div>
+
+        <div style={{ paddingTop: 4, borderTop: '1px dashed var(--anvaya-border)' }}>
+          <button
+            type="button"
+            className="shell-btn"
+            style={{ padding: '3px 8px', fontSize: 10.8 }}
+            onClick={() => setShowTemplates((s) => !s)}
+          >
+            {showTemplates ? '▾ Hide Sample Templates' : '▸ Or Load a Reference Sample Template'}
+          </button>
+
+          {showTemplates && (
+            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+              <select
+                className="shell-input"
+                style={{ flex: 1, fontSize: 11.8 }}
+                value={selectedTemplateId}
+                onChange={(e) => setSelectedTemplateId(e.target.value)}
+              >
+                {SAMPLE_TEMPLATE_SCENARIOS.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.title}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="shell-btn primary"
+                onClick={() => {
+                  onCreateDealFromTemplate(selectedTemplateId, newDealName.trim() || undefined);
+                  setNewDealName('');
+                  setShowTemplates(false);
+                }}
+              >
+                Load Sample
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       {/* 2. SAVED LOCAL DEALS (BROWSER INDEXEDDB) WITH RENAME & DELETE */}
       <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 13.5 }}>Saved Local Deals ({localDeals.length})</strong>
+          <strong style={{ fontSize: 13.5 }}>Your Saved Local Deals ({localDeals.length})</strong>
           <span className="mono-tag" style={{ fontSize: 9.8, opacity: 0.72 }}>
             Stored on this device
           </span>
@@ -163,7 +206,8 @@ export const DealManagerDrawer: React.FC<DealManagerDrawerProps> = ({
                         {d.dealName}
                       </div>
                       <div className="mono-tag" style={{ fontSize: 9.8, opacity: 0.72 }}>
-                        {d.pursuitVersionTag} · {d.branchCount} branch{d.branchCount > 1 ? 'es' : ''} · {d.updatedAt.slice(0, 16).replace('T', ' ')}
+                        {d.pursuitVersionTag}
+                        {d.advisorName ? ` · Agent: ${d.advisorName}` : ''} · {d.branchCount} branch{d.branchCount > 1 ? 'es' : ''} · {d.updatedAt.slice(0, 16).replace('T', ' ')}
                       </div>
                     </div>
 
@@ -231,7 +275,7 @@ export const DealManagerDrawer: React.FC<DealManagerDrawerProps> = ({
         </div>
       </div>
 
-      {/* 3. ACTIVE DEAL PARALLEL BID BRANCHES (DELETE OLD OPTION FORKS) */}
+      {/* 3. ACTIVE DEAL PARALLEL BID BRANCHES */}
       <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
         <strong style={{ fontSize: 13.5 }}>Active Deal Branches ({activeBranches.length})</strong>
         <div style={{ display: 'grid', gap: 6 }}>

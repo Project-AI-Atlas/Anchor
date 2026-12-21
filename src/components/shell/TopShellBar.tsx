@@ -6,9 +6,10 @@ import type {
   StoredBrandLogo,
 } from '../../platform/canvas/multiCanvasEngine';
 import type { DealViewMode } from '../../types/anchorProject';
-import { PURSUIT_SCENARIOS } from '../../workflow/pursuitScenarios';
+import { SAMPLE_TEMPLATE_SCENARIOS } from '../../workflow/pursuitScenarios';
 import type { PursuitStageStatus } from '../../workflow/pursuitTypes';
 import { BrandMark } from '../BrandMark';
+import type { SavedLocalDealEntry } from '../studio/DealManagerDrawer';
 import { ViewportPopover } from './ViewportPopover';
 
 export interface TopShellBarProps {
@@ -16,17 +17,24 @@ export interface TopShellBarProps {
   canvasTheme: CanvasSurfaceThemeId;
   driveConnected: boolean;
   logos: Partial<Record<BrandLogoSlot, StoredBrandLogo>>;
+  activeDealId: string;
+  localDeals: SavedLocalDealEntry[];
   clientName: string;
   mandateTitle: string;
-  activeScenarioId: string;
   pursuitVersionTag: string;
   stageStatus: PursuitStageStatus;
+  canNavigateBack: boolean;
+  backLabel: string;
+  onNavigateHome: () => void;
+  onNavigateBack: () => void;
   dealViewMode: DealViewMode;
   onChangeDealViewMode: (mode: DealViewMode) => void;
   isDirty: boolean;
   lastSavedAt: string | null;
   onSaveCheckpoint: (customLabel?: string) => void;
-  onSelectScenario: (scenarioId: string) => void;
+  onSelectLocalDeal: (dealId: string) => void;
+  onCreateBlankDeal: () => void;
+  onLoadSampleTemplate: (scenarioId: string) => void;
   walletDisplaySpent: string;
   walletDisplayCap: string;
   walletPct: number;
@@ -51,16 +59,23 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
   canvasTheme,
   driveConnected,
   logos,
+  activeDealId,
+  localDeals,
   clientName,
   mandateTitle,
-  activeScenarioId,
   pursuitVersionTag,
+  canNavigateBack,
+  backLabel,
+  onNavigateHome,
+  onNavigateBack,
   dealViewMode,
   onChangeDealViewMode,
   isDirty,
   lastSavedAt,
   onSaveCheckpoint,
-  onSelectScenario,
+  onSelectLocalDeal,
+  onCreateBlankDeal,
+  onLoadSampleTemplate,
   walletDisplaySpent,
   walletDisplayCap,
   walletPct,
@@ -80,6 +95,7 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
   onSignOut,
 }) => {
   const [openMenu, setOpenMenu] = useState<'none' | 'pursuit' | 'save' | 'account'>('none');
+  const [showSampleTemplates, setShowSampleTemplates] = useState<boolean>(false);
   const [checkpointDraft, setCheckpointDraft] = useState<string>('');
 
   const pursuitBtnRef = useRef<HTMLButtonElement>(null);
@@ -91,25 +107,54 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
 
   return (
     <header className={'top-shell-bar ' + (isDarkTheme ? 'theme-dark' : 'theme-light')}>
+      {/* LEFT: Clickable Home Logo + Safe In-App Back + Saved Deals Switcher */}
       <div className="top-shell-zone">
-        <BrandMark
-          title="ANCHOR"
-          size="sm"
-          inverted={isDarkTheme}
-          logoDataUrl={logos.corporate?.dataUrl}
-          clientLogoDataUrl={logos.client?.dataUrl}
-        />
+        <button
+          type="button"
+          className="brand-home-btn"
+          title="Return to Deal Home (Stage 1 · Brief & Reqs)"
+          onClick={() => {
+            setOpenMenu('none');
+            onNavigateHome();
+          }}
+        >
+          <BrandMark
+            title="ANCHOR"
+            size="sm"
+            inverted={isDarkTheme}
+            logoDataUrl={logos.corporate?.dataUrl}
+            clientLogoDataUrl={logos.client?.dataUrl}
+          />
+        </button>
+
+        {canNavigateBack && (
+          <button
+            type="button"
+            className="header-chip"
+            style={{ fontWeight: 600 }}
+            title={backLabel}
+            onClick={() => {
+              setOpenMenu('none');
+              onNavigateBack();
+            }}
+          >
+            ← Back
+          </button>
+        )}
 
         <button
           ref={pursuitBtnRef}
           type="button"
           className="header-chip"
           title={`${clientName} — ${mandateTitle}`}
-          onClick={() => setOpenMenu((m) => (m === 'pursuit' ? 'none' : 'pursuit'))}
+          onClick={() => {
+            setShowSampleTemplates(false);
+            setOpenMenu((m) => (m === 'pursuit' ? 'none' : 'pursuit'));
+          }}
         >
           <span
             style={{
-              maxWidth: 165,
+              maxWidth: 155,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               display: 'inline-block',
@@ -126,6 +171,7 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         </button>
       </div>
 
+      {/* CENTER: Clean 3-View Governance */}
       <nav className="top-shell-zone" aria-label="View Governance">
         <div className="header-segmented">
           {(
@@ -147,6 +193,7 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         </div>
       </nav>
 
+      {/* RIGHT: Save, Wallet, Key Vault & Account */}
       <div className="top-shell-zone">
         <div style={{ display: 'inline-flex', gap: 2 }}>
           <button
@@ -203,39 +250,60 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         </button>
       </div>
 
+      {/* POPOVER 1: CLEAN REAL DEALS + NEW BLANK DEAL + TUCKED SAMPLE TEMPLATES */}
       <ViewportPopover
         isOpen={openMenu === 'pursuit'}
         onClose={() => setOpenMenu('none')}
         triggerRef={pursuitBtnRef}
         preferredAlign="left"
-        width={345}
+        width={335}
       >
-        <div className="mono-tag" style={{ padding: '4px 8px', opacity: 0.72 }}>
-          PURSUIT SCENARIOS
+        <button
+          type="button"
+          className="shell-btn accent"
+          style={{ width: '100%', padding: '8px 10px', fontSize: 12.2 }}
+          onClick={() => {
+            setOpenMenu('none');
+            onCreateBlankDeal();
+          }}
+        >
+          + Start Brand-New Blank Deal
+        </button>
+
+        <div className="mono-tag" style={{ padding: '6px 8px 2px 8px', opacity: 0.72 }}>
+          YOUR SAVED DEALS ({localDeals.length})
         </div>
-        {PURSUIT_SCENARIOS.map((sc) => {
-          const isAct = sc.id === activeScenarioId;
-          return (
-            <button
-              key={sc.id}
-              type="button"
-              className="popover-item-btn"
-              onClick={() => {
-                setOpenMenu('none');
-                onSelectScenario(sc.id);
-              }}
-            >
-              <div style={{ textAlign: 'left' }}>
-                <div style={{ fontWeight: 700, fontSize: 12.5 }}>
-                  {isAct ? '● ' : ''}
-                  {sc.title}
+
+        <div style={{ maxHeight: 210, overflowY: 'auto', display: 'grid', gap: 2 }}>
+          {localDeals.map((d) => {
+            const isAct = d.dealId === activeDealId;
+            return (
+              <button
+                key={d.dealId}
+                type="button"
+                className="popover-item-btn"
+                onClick={() => {
+                  setOpenMenu('none');
+                  onSelectLocalDeal(d.dealId);
+                }}
+              >
+                <div style={{ textAlign: 'left', minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12.3 }}>
+                    {isAct ? '● ' : ''}
+                    {d.dealName}
+                  </div>
+                  <div className="mono-tag" style={{ fontSize: 9.8, opacity: 0.7 }}>
+                    {d.pursuitVersionTag}
+                    {d.advisorName ? ` · Agent: ${d.advisorName}` : ''}
+                  </div>
                 </div>
-                <div style={{ fontSize: 11, opacity: 0.75, marginTop: 2 }}>{sc.subtitle}</div>
-              </div>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
+
         <div style={{ borderTop: '1px solid var(--anvaya-border)', margin: '4px 0' }} />
+
         <button
           type="button"
           className="popover-item-btn"
@@ -244,10 +312,42 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
             onOpenDealsDrawer();
           }}
         >
-          <span>🗂 Manage &amp; Delete Local / Cloud Deals</span>
+          <span>🗂 Manage, Rename &amp; Delete Deals</span>
         </button>
+
+        <button
+          type="button"
+          className="popover-item-btn"
+          onClick={() => setShowSampleTemplates((s) => !s)}
+        >
+          <span>{showSampleTemplates ? '▾ Hide Reference Sample Templates' : '▸ Load Reference Sample Template'}</span>
+        </button>
+
+        {showSampleTemplates && (
+          <div style={{ paddingLeft: 6, display: 'grid', gap: 2 }}>
+            {SAMPLE_TEMPLATE_SCENARIOS.map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                className="popover-item-btn"
+                style={{ padding: '6px 8px' }}
+                onClick={() => {
+                  setOpenMenu('none');
+                  setShowSampleTemplates(false);
+                  onLoadSampleTemplate(sc.id);
+                }}
+              >
+                <div style={{ textAlign: 'left' }}>
+                  <div style={{ fontWeight: 600, fontSize: 11.8 }}>{sc.shortBadge}</div>
+                  <div style={{ fontSize: 10.4, opacity: 0.72 }}>{sc.subtitle}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
       </ViewportPopover>
 
+      {/* POPOVER 2: STAMP CHECKPOINT */}
       <ViewportPopover
         isOpen={openMenu === 'save'}
         onClose={() => setOpenMenu('none')}
@@ -304,6 +404,7 @@ export const TopShellBar: React.FC<TopShellBarProps> = ({
         ))}
       </ViewportPopover>
 
+      {/* POPOVER 3: ACCOUNT, KOSH ROUTER, CATALOG & SIGN-OUT */}
       <ViewportPopover
         isOpen={openMenu === 'account'}
         onClose={() => setOpenMenu('none')}

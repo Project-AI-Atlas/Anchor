@@ -1,3 +1,4 @@
+import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale';
 import type { DealViewMode } from '../types/anchorProject';
 import type { ComputeStorageDesignInput } from './computeStorageEngine';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
@@ -321,4 +322,6 @@ export interface PursuitWorkspaceState {
   activeBranchId: string;
   branches: PursuitBranchPayload[];
   checkpoints: PursuitCheckpointSnapshot[];
+  /** Per-deal Principal Agent persona, voice & locale persisted with the deal */
+  advisorProfile?: DealAdvisorProfileConfig;
 }

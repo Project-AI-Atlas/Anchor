@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { DealViewMode } from '../../types/anchorProject';
 import {
   AGENT_DAG_SPECS,
@@ -49,6 +49,9 @@ export interface PursuitCoordinationWorkspaceProps {
   liveLlmMode: boolean;
   onToggleLiveLlmMode: (live: boolean) => void;
   agentSpeaking: boolean;
+  activeStageId: StageViewId;
+  inspectingAgentId: SpecialistAgentId | null;
+  onNavigateView: (nextStageId: StageViewId, nextInspectingAgentId: SpecialistAgentId | null) => void;
   onSwitchBranch: (branchId: string) => void;
   onRestoreCheckpoint: (chk: PursuitCheckpointSnapshot) => void;
   onFreezeRequirements: (allowProvisional: boolean) => void;
@@ -170,6 +173,9 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   liveLlmMode,
   onToggleLiveLlmMode,
   agentSpeaking,
+  activeStageId,
+  inspectingAgentId,
+  onNavigateView,
   onSwitchBranch,
   onRestoreCheckpoint,
   onFreezeRequirements,
@@ -189,8 +195,9 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onDownloadPursuitJson,
   onVoiceNarrate,
 }) => {
-  const [activeStageId, setActiveStageId] = useState<StageViewId>('stage_1_reqs');
-  const [inspectingAgentId, setInspectingAgentId] = useState<SpecialistAgentId | null>(null);
+  const setActiveStageId = (nextStage: StageViewId) => onNavigateView(nextStage, null);
+  const setInspectingAgentId = (nextAgent: SpecialistAgentId | null) =>
+    onNavigateView(activeStageId, nextAgent);
   const [deepDiveTab, setDeepDiveTab] = useState<DeepDiveSubTab>('memory');
   const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
 
@@ -201,9 +208,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [activeStoryPlan, setActiveStoryPlan] = useState<PursuitStorylinePlan | null>(null);
   const [activeStoryBeatIdx, setActiveStoryBeatIdx] = useState<number>(0);
 
-  useEffect(() => {
-    setInspectingAgentId(null);
-  }, [branch.branchId]);
+
 
   const [changeMenuOpen, setChangeMenuOpen] = useState<boolean>(false);
   const changeBtnRef = useRef<HTMLButtonElement>(null);
@@ -313,8 +318,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           label: 'Freeze Reqs & Advance to Wave A →',
           run: () => {
             onFreezeRequirements(true);
-            setInspectingAgentId(null);
-            setActiveStageId('stage_2_wave_a');
+            onNavigateView('stage_2_wave_a', null);
           },
         };
       }
@@ -428,8 +432,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     setActiveStoryBeatIdx(bounded);
     const beat = activeStoryPlan.beats[bounded];
     if (beat) {
-      setInspectingAgentId(null);
-      setActiveStageId(beat.stageId);
+      onNavigateView(beat.stageId, null);
       onVoiceNarrate(beat.spokenText);
     }
   }
@@ -450,8 +453,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   `badge-${st.state}`
                 }
                 onClick={() => {
-                  setInspectingAgentId(null);
-                  setActiveStageId(st.id);
+                  onNavigateView(st.id, null);
                 }}
               >
                 <span className="stage-nav-dot">
@@ -1598,8 +1600,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           disabled={!prevStageEntry}
           onClick={() => {
             if (prevStageEntry) {
-              setInspectingAgentId(null);
-              setActiveStageId(prevStageEntry.id);
+              onNavigateView(prevStageEntry.id, null);
             }
           }}
         >
