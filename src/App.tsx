@@ -683,7 +683,6 @@ export default function App() {
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
-      return freshWs;
     },
     [persistRegistryAndWorkspace]
   );
@@ -721,6 +720,7 @@ export default function App() {
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
+      return freshWs;
     },
     [persistRegistryAndWorkspace]
   );
