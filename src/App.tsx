@@ -80,6 +80,11 @@ import {
 } from './workflow/pursuitEngine';
 import { createDefaultComputeStorageInput } from './workflow/computeStorageEngine';
 import {
+  buildLiveTelemetryDigest,
+  parseStructuredComputeToolArgs,
+  parseStructuredStrategyToolArgs,
+} from './workflow/voiceTelemetryDigest';
+import {
   createBlankDealWorkspace,
   PURSUIT_SCENARIOS,
 } from './workflow/pursuitScenarios';
@@ -196,17 +201,102 @@ function loadShellPreferences(): SavedShellPreferences {
   }
 }
 
-const PHASE_A_LIVE_TOOLS: LiveToolDeclaration[] = [
+const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
+  {
+    name: 'start_new_blank_deal',
+    description:
+      'Starts a brand-new clean blank deal workspace with zero pre-populated requirements and returns its live baseline telemetry.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        clientName: {
+          type: 'STRING',
+          description: 'Customer or deal name (e.g. GridCo, State AI Mission, Apex Neocloud).',
+        },
+        mandateTitle: {
+          type: 'STRING',
+          description: 'Optional short title for the pursuit mandate.',
+        },
+      },
+      required: ['clientName'],
+    },
+  },
+  {
+    name: 'update_strategy_and_model_selector',
+    description:
+      'Updates the active deal strategy, sizing path, contract horizon, Model Selector weights, AI Factory MW & aaS split, or Real-Time Classical-ML fleet pods, immediately refreshing the UI and returning authoritative computed GPU, kW, rack, and KV-offload telemetry.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        clientName: { type: 'STRING', description: 'Client or deal name.' },
+        mandateTitle: { type: 'STRING', description: 'Short mandate title.' },
+        narrativeVision: { type: 'STRING', description: 'Concise executive vision summary.' },
+        sizingDirection: {
+          type: 'STRING',
+          description: 'One of: bottom_up_demand (Sovereign DC), top_down_envelope (AI Factory), fleet_unit_x_sites (Mobile Classical ML).',
+        },
+        workloadRegime: {
+          type: 'STRING',
+          description: 'One of: classical_ml_realtime, slm_specialized, llm_moe_frontier, agentic_multistep, multi_tenant_aas, hybrid_mixed.',
+        },
+        spatialTopology: {
+          type: 'STRING',
+          description: 'One of: single_campus, hub_and_spoke, distributed_fixed_containers, mobile_relocatable_fleet.',
+        },
+        contractHorizonYears: { type: 'NUMBER', description: 'Contract duration in years (e.g. 3, 4, 5, 7, 10).' },
+        totalPeakConcurrentSessions: { type: 'NUMBER', description: 'Peak concurrent interactive/agentic sessions (Demand-Up mode).' },
+        targetItEnvelopeMw: { type: 'NUMBER', description: 'Target IT power envelope in MW (Envelope-Down AI Factory mode).' },
+        targetUtilizationPct: { type: 'NUMBER', description: 'Target factory utilization % (10-100).' },
+        requiresCoherentSmpMemory: { type: 'BOOLEAN', description: 'True if workload requires 16-socket 64 TB Coherent SMP memory.' },
+        avgAgentStepsPerTask: { type: 'NUMBER', description: 'Average multi-step agent turns per task (1-40).' },
+        toolWaitDwellSec: { type: 'NUMBER', description: 'Average tool-call dwell seconds holding KV cache (0-15).' },
+        corpusSizeTb: { type: 'NUMBER', description: 'Sovereign data corpus size in TB.' },
+        fastStructuredPct: { type: 'NUMBER', description: 'Model Selector % for Fast Structured & Edge SLMs.' },
+        conversationalRagPct: { type: 'NUMBER', description: 'Model Selector % for Conversational & Standard RAG.' },
+        longContextAuditPct: { type: 'NUMBER', description: 'Model Selector % for Long-Context Audit & Analytics.' },
+        deepReasoningAgenticPct: { type: 'NUMBER', description: 'Model Selector % for Deep Reasoning & Multi-Step Agents.' },
+        bareMetalGpuAasPct: { type: 'NUMBER', description: 'AI Factory % allocated to Bare-Metal GPUaaS.' },
+        fineTuningAasPct: { type: 'NUMBER', description: 'AI Factory % allocated to Fine-Tuning-aaS.' },
+        serverlessMaasPct: { type: 'NUMBER', description: 'AI Factory % allocated to Serverless MaaS.' },
+        agenticRagAasPct: { type: 'NUMBER', description: 'AI Factory % allocated to Managed Agentic & RAG-aaS.' },
+        fleetContainerCount: { type: 'NUMBER', description: 'Number of mobile/distributed Classical-ML containers.' },
+        latencyCeilingMs: { type: 'NUMBER', description: 'Deterministic p99.9 latency ceiling in milliseconds (e.g. 1.5).' },
+        sensorIngressGbpsPerPod: { type: 'NUMBER', description: 'Local sensor ingest bandwidth in Gbps per pod.' },
+        offlineRingBufferHours: { type: 'NUMBER', description: 'Disconnected autonomous operation hours per pod.' },
+      },
+    },
+  },
+  {
+    name: 'update_compute_and_storage',
+    description:
+      'Updates Wave B1 Core Compute rack architecture, N+k spares, 6-rung Runtime Optimization Ladder toggles, or G4 storage bandwidth, navigates to Wave B1, and returns authoritative rack, GPU, kW, and RDMA port telemetry.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        rackArchitecture: {
+          type: 'STRING',
+          description: 'One of: flagship_265kw_w40_cdu, nvl72_135kw_liquid, rdhx_65kw_modular.',
+        },
+        spareReservePct: { type: 'NUMBER', description: 'Hardware spare reserve % (0, 5, or 10).' },
+        g4BandwidthGbPerGpu: { type: 'NUMBER', description: 'G4 parallel storage bandwidth per GPU in GB/s (e.g. 1.0, 1.8, 3.0).' },
+        fp8Fp4Quantization: { type: 'BOOLEAN', description: 'Enable Rung 2 FP8/FP4 quantization.' },
+        prefixRadixCaching: { type: 'BOOLEAN', description: 'Enable Rung 3 Prefix/RadixAttention caching.' },
+        speculativeDecoding: { type: 'BOOLEAN', description: 'Enable Rung 4 Speculative Decoding.' },
+        disaggregatedPrefillDecode: { type: 'BOOLEAN', description: 'Enable Rung 5 Disaggregated Prefill/Decode.' },
+        warmKvRdmaOffload: { type: 'BOOLEAN', description: 'Enable Rung 6 G3.5 RDMA NVMe Warm KV offload.' },
+      },
+    },
+  },
   {
     name: 'capture_pursuit_commentary',
     description:
-      'Captures unstructured user ideation, workload/latency/mobility constraints, or answers to swing clarifications into the Running Commentary and Itemized Requirements Register.',
+      'Captures unstructured user ideation, constraints, or clarification answers into Running Commentary & Itemized Requirements, extracts any numeric cues into live physics, and returns updated telemetry.',
     parameters: {
       type: 'OBJECT',
       properties: {
         summaryStatement: {
           type: 'STRING',
-          description: 'Concise requirement or clarification statement captured from the user.',
+          description: 'Concise requirement, vision statement, or clarification captured from the user.',
         },
       },
       required: ['summaryStatement'],
@@ -215,7 +305,7 @@ const PHASE_A_LIVE_TOOLS: LiveToolDeclaration[] = [
   {
     name: 'advance_agent_workflow',
     description:
-      'Advances the Phase A inter-agent coordination DAG: freeze_requirements, step_next_wave, run_all_waves, or compile_cos_proposal.',
+      'Advances the inter-agent coordination DAG and navigates the screen to the active wave: freeze_requirements, step_next_wave, run_all_waves, or compile_cos_proposal.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -516,7 +606,7 @@ export default function App() {
               ? {
                   meta: {
                     ...e.meta,
-                    dealName: e.meta.dealName || activeB.strategy.clientName,
+                    dealName: (!e.meta.dealName || e.meta.dealName === 'Untitled Pursuit' || e.meta.dealName === 'New Customer Pursuit') ? activeB.strategy.clientName : e.meta.dealName,
                     scenarioId: stampedWs.scenarioId,
                     advisorName: resolvedName,
                     updatedAt: nowIso,
@@ -593,14 +683,18 @@ export default function App() {
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
+      return freshWs;
     },
     [persistRegistryAndWorkspace]
   );
 
   const createNewBlankDeal = useCallback(
-    (customName?: string) => {
+    (customName?: string, customMandateTitle?: string): PursuitWorkspaceState => {
       const currentProfile = advisorProfileRef.current;
       const freshWs = createBlankDealWorkspace(customName, currentProfile);
+      if (customMandateTitle && customMandateTitle.trim()) {
+        freshWs.branches[0].strategy.mandateTitle = customMandateTitle.trim();
+      }
       const newId = `deal-${Date.now().toString(36)}`;
       const nowIso = new Date().toISOString();
       const agentName = resolveEffectivePersonaAndLocale(currentProfile, 'Guwahati').persona.name;
@@ -813,7 +907,7 @@ export default function App() {
         vaultManager: vault,
         appId: 'anchor',
         initialPersona: GLOBAL_PERSONA_REGISTRY[0],
-        toolDeclarations: PHASE_A_LIVE_TOOLS,
+        toolDeclarations: ANCHOR_LIVE_TOOLS,
         initialAcousticsMode: roomAcousticsMode,
         transcriptNormalizer: (raw, spk) =>
           vault.normalizeTranscriptTurnToEnglish(raw, spk),
@@ -843,37 +937,142 @@ export default function App() {
     });
   }, [voiceRuntime, persona, vaultSnap.activeVoiceDriver, roomAcousticsMode, isHydrated]);
 
-  // Keep Voice Agent grounded in the active Phase A Pursuit & Agent Statuses
+  const getLatestActiveBranch = (): PursuitBranchPayload => {
+    const ws = workspaceRef.current;
+    return ws.branches.find((b) => b.branchId === ws.activeBranchId) ?? ws.branches[0];
+  };
+
+  // Keep Voice Agent grounded in LIVE Phase B1/B2 Deterministic Telemetry & UI Sync
   const voiceToolHandlerRef = useRef<(name: string, args: Record<string, unknown>) => Promise<string>>(
     async () => 'OK'
   );
   voiceToolHandlerRef.current = async (toolName, args) => {
+    if (toolName === 'start_new_blank_deal') {
+      const cName = typeof args.clientName === 'string' && args.clientName.trim()
+        ? args.clientName.trim()
+        : 'Untitled Pursuit';
+      const mTitle = typeof args.mandateTitle === 'string' ? args.mandateTitle.trim() : undefined;
+      const freshWs = createNewBlankDeal(cName, mTitle);
+      const digest = buildLiveTelemetryDigest(freshWs.branches[0], 'stage_1_reqs');
+      return `Created brand-new blank deal "${freshWs.branches[0].strategy.clientName}" and switched screen to Stage 1 (Brief & Reqs). ${digest}`;
+    }
+
+    if (toolName === 'update_strategy_and_model_selector') {
+      const beforeBranch = getLatestActiveBranch();
+      const { strategyMetaPatch, physicsPatch, clientNameUpdated } =
+        parseStructuredStrategyToolArgs(args, beforeBranch);
+
+      mutateActiveBranch((b) => {
+        let updated: PursuitBranchPayload = {
+          ...b,
+          strategy: { ...b.strategy, ...strategyMetaPatch },
+        };
+        if (Object.keys(physicsPatch).length > 0) {
+          updated = updateStrategyPhysicsAndRipple(updated, physicsPatch);
+        }
+        return updated;
+      });
+
+      // Keep Local Deal Registry name in sync when clientName changes via voice!
+      if (clientNameUpdated) {
+        const curReg = localDealRegistryRef.current;
+        const curId = activeDealIdRef.current;
+        const syncedReg: LocalDealRegistryRecord = {
+          ...curReg,
+          entries: curReg.entries.map((e) =>
+            e.meta.dealId === curId
+              ? { ...e, meta: { ...e.meta, dealName: clientNameUpdated }, workspace: workspaceRef.current }
+              : e
+          ),
+        };
+        persistRegistryAndWorkspace(syncedReg, workspaceRef.current, false);
+      }
+
+      const targetStage: StageViewId =
+        activeStageId === 'stage_1_reqs' ? 'stage_1_reqs' : 'stage_2_wave_a';
+      handleNavigateView(targetStage, null);
+      const freshBranch = getLatestActiveBranch();
+      const digest = buildLiveTelemetryDigest(freshBranch, targetStage);
+      return `Updated Strategy & Model Selector on screen and recalculated live physics. ${digest}`;
+    }
+
+    if (toolName === 'update_compute_and_storage') {
+      const beforeBranch = getLatestActiveBranch();
+      const csPatch = parseStructuredComputeToolArgs(args, beforeBranch);
+      mutateActiveBranch((b) => updateComputeStorageAndRipple(b, csPatch));
+      handleNavigateView('stage_3_wave_b1', null);
+      const freshBranch = getLatestActiveBranch();
+      const digest = buildLiveTelemetryDigest(freshBranch, 'stage_3_wave_b1');
+      return `Updated Wave B1 Core Compute, Runtime Ladder & Storage Tiers on screen. ${digest}`;
+    }
+
     if (toolName === 'capture_pursuit_commentary') {
       const stmt = String(args.summaryStatement || '').trim();
       if (stmt) {
         mutateActiveBranch((b) => processUnstructuredCommentaryTurn(b, stmt));
+        const afterB = getLatestActiveBranch();
+        const curReg = localDealRegistryRef.current;
+        const curId = activeDealIdRef.current;
+        const syncedReg: LocalDealRegistryRecord = {
+          ...curReg,
+          entries: curReg.entries.map((e) =>
+            e.meta.dealId === curId
+              ? {
+                  ...e,
+                  meta: { ...e.meta, dealName: afterB.strategy.clientName },
+                  workspace: workspaceRef.current,
+                }
+              : e
+          ),
+        };
+        persistRegistryAndWorkspace(syncedReg, workspaceRef.current, false);
       }
-      return `Captured into Running Commentary & Itemized Requirements.`;
+      const freshBranch = getLatestActiveBranch();
+      const digest = buildLiveTelemetryDigest(freshBranch, activeStageId);
+      return `Captured into Running Commentary, Requirements Register & live physics. ${digest}`;
     }
+
     if (toolName === 'advance_agent_workflow') {
       const act = String(args.action || '').toLowerCase();
+      let nextStage: StageViewId = activeStageId;
+      let summary = 'Advanced workflow.';
+
       if (act === 'freeze_requirements') {
         mutateActiveBranch((b) => freezeRequirementsAndInjectMemory(b, true));
-        return 'Requirements frozen and WBS packets injected into all 11 agent memories.';
-      }
-      if (act === 'step_next_wave') {
-        mutateActiveBranch((b) => stepNextAgentWave(b).nextBranch);
-        return 'Executed next unblocked specialist agent wave.';
-      }
-      if (act === 'run_all_waves') {
+        nextStage = 'stage_2_wave_a';
+        summary = 'Requirements frozen & WBS memory injected across all 11 agents; switched to Wave A.';
+      } else if (act === 'step_next_wave') {
+        let executedList: SpecialistAgentId[] = [];
+        mutateActiveBranch((b) => {
+          const stepRes = stepNextAgentWave(b);
+          executedList = stepRes.executedAgents;
+          return stepRes.nextBranch;
+        });
+        if (executedList.includes('role_4_workload')) nextStage = 'stage_2_wave_a';
+        else if (executedList.includes('role_6a_compute')) nextStage = 'stage_3_wave_b1';
+        else if (executedList.includes('role_6b_network')) nextStage = 'stage_4_wave_b2';
+        else if (executedList.includes('role_7_mdc')) nextStage = 'stage_5_wave_c';
+        else if (executedList.includes('role_10_finance')) nextStage = 'stage_6_wave_d';
+        summary =
+          executedList.length > 0
+            ? `Executed ${executedList.length} specialist agent(s) (${executedList.join(', ')}) and switched screen to ${nextStage}.`
+            : 'All unblocked waves are already published.';
+      } else if (act === 'run_all_waves') {
         mutateActiveBranch((b) => runAllPendingAgentWaves(b));
-        return 'Cascaded all 11 specialist agents through Wave D and ran Principal Architect coherence audit.';
-      }
-      if (act === 'compile_cos_proposal') {
+        nextStage = 'stage_7_dossier';
+        summary = 'Cascaded Waves A through D across all 11 specialist tracks and ran Principal Architect audit.';
+      } else if (act === 'compile_cos_proposal') {
         mutateActiveBranch((b) => finalizeProposalWithCoS(b, dealViewMode));
-        return 'Chief of Staff compiled the Deal Design Document.';
+        nextStage = 'stage_7_dossier';
+        summary = 'Chief of Staff compiled the Deal Design Document.';
       }
+
+      handleNavigateView(nextStage, null);
+      const freshBranch = getLatestActiveBranch();
+      const digest = buildLiveTelemetryDigest(freshBranch, nextStage);
+      return `${summary} ${digest}`;
     }
+
     if (toolName === 'stage_mid_pursuit_change') {
       const layerRaw = String(args.layer || 'requirement').toLowerCase();
       const layer =
@@ -890,9 +1089,12 @@ export default function App() {
           newStatement: detail,
         })
       );
-      return `Staged ${layer} change "${title}" with Principal System Architect blast-radius preview.`;
+      const freshBranch = getLatestActiveBranch();
+      const digest = buildLiveTelemetryDigest(freshBranch, activeStageId);
+      return `Staged ${layer} change "${title}" with blast-radius preview on screen. ${digest}`;
     }
-    return 'Executed.';
+
+    return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
   };
 
   const handleCommentarySubmit = useCallback(
@@ -976,9 +1178,9 @@ export default function App() {
       (s) => `${s.wbsCode} ${s.shortTitle}=${activeBranch.agents[s.agentId].status}`
     ).join(', ');
 
+    const liveTelemetry = buildLiveTelemetryDigest(activeBranch, activeStageId);
     const contextSummary = [
-      `Active Pursuit: ${activeBranch.strategy.clientName} — ${activeBranch.strategy.mandateTitle} (${activeBranch.pursuitVersionTag}, Stage: ${activeBranch.stageStatus}).`,
-      `Archetype: ${activeBranch.strategy.pursuitArchetypeLabel} | Topology: ${activeBranch.strategy.spatialTopology} | Horizon: ${activeBranch.strategy.contractDurationLabel}.`,
+      liveTelemetry,
       `Requirements (${activeBranch.requirements.length}): ${activeBranch.requirements.map((r) => `${r.reqId} ${r.title} [${r.targetMetric}, ${r.provenance}]`).join(' ; ')}.`,
       `11-Agent DAG States: ${agentSummary}.`,
     ].join(' ');
@@ -987,7 +1189,8 @@ export default function App() {
       toolHandler: (name, args) => voiceToolHandlerRef.current(name, args),
       fallbackHandler: async (spoken) => {
         await handleCommentarySubmit(spoken);
-        return `${persona.name}: Logged into Running Commentary and updated the requirement & agent coordination board.`;
+        const latestB = getLatestActiveBranch();
+        return `${persona.name}: Updated the workspace. ${buildLiveTelemetryDigest(latestB, activeStageId)}`;
       },
       spokenTurnCompletedHandler: ({ userText, hadToolCall }) => {
         if (!hadToolCall && userText && userText.trim().length >= 5) {
@@ -995,7 +1198,7 @@ export default function App() {
         }
       },
       transcriptNormalizer: (raw, spk) => vault.normalizeTranscriptTurnToEnglish(raw, spk),
-      toolDeclarations: PHASE_A_LIVE_TOOLS,
+      toolDeclarations: ANCHOR_LIVE_TOOLS,
       systemContext: contextSummary,
       localeConfig: {
         bcp47LanguageCode: resolvedAdvisor.effectiveBcp47,
@@ -1008,6 +1211,7 @@ export default function App() {
   }, [
     activeBranch,
     activeGeo,
+    activeStageId,
     advisorCfg,
     dealViewMode,
     handleCommentarySubmit,

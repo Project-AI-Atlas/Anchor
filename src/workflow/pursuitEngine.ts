@@ -8,6 +8,7 @@ import {
   evaluateStrategyWorkloadPhysics,
   type StrategyWorkloadInput,
 } from './strategyWorkloadEngine';
+import { extractPhysicsPatchFromUtterance } from './voiceTelemetryDigest';
 import type {
   AgentComponentOutput,
   AgentRuntimeState,
@@ -1260,32 +1261,18 @@ export function processUnstructuredCommentaryTurn(
 
   const extractedIds: string[] = [];
 
-  if (
-    low.includes('classical ml') ||
-    low.includes('sub-ms') ||
-    low.includes('real-time') ||
-    low.includes('1.5 ms') ||
-    low.includes('2 ms') ||
-    low.includes('moving') ||
-    low.includes('mobile')
-  ) {
-    next.strategy.workloadRegime = 'classical_ml_realtime';
-    next.strategy.pursuitArchetypeLabel = 'Distributed / Mobile Real-Time Classical-ML System';
-    if (low.includes('container') || low.includes('mobile') || low.includes('moving') || low.includes('country')) {
-      next.strategy.spatialTopology = 'mobile_relocatable_fleet';
-      next.strategy.sizingDirection = 'fleet_unit_x_sites';
+  const extracted = extractPhysicsPatchFromUtterance(clean, next);
+  if (extracted.hasPhysicsChange) {
+    next.strategy = { ...next.strategy, ...extracted.strategyMetaPatch };
+    if (
+      next.strategy.narrativeVision.startsWith('Start speaking or typing') ||
+      next.strategy.narrativeVision.startsWith('Speak or type')
+    ) {
+      next.strategy.narrativeVision = clean;
     }
-  } else if (low.includes('ai factory') || low.includes('aas') || low.includes('maas') || low.includes('gpuaas')) {
-    next.strategy.workloadRegime = 'multi_tenant_aas';
-    next.strategy.pursuitArchetypeLabel = 'Commercial Multi-Tenant AI Factory';
-    next.strategy.sizingDirection = 'top_down_envelope';
-  } else if (low.includes('agentic') || low.includes('multi-step')) {
-    next.strategy.workloadRegime = 'agentic_multistep';
-  }
-
-  const durMatch = clean.match(/(\d+)\s*[- ]?\s*year/i);
-  if (durMatch) {
-    next.strategy.contractDurationLabel = `${durMatch[1]}-Year Program Horizon`;
+    if (Object.keys(extracted.physicsPatch).length > 0) {
+      next = updateStrategyPhysicsAndRipple(next, extracted.physicsPatch);
+    }
   }
 
   const openClarifyIdx = next.requirements.findIndex(
@@ -1333,10 +1320,11 @@ export function processUnstructuredCommentaryTurn(
     (r) => r.provenance === 'open_clarification'
   );
 
+  const livePhys = evaluateStrategyWorkloadPhysics(next.strategyPhysics);
   const consultativeReply =
     remainingOpen.length > 0
-      ? `Captured into ${extractedIds.join(', ')} under [${next.strategy.pursuitArchetypeLabel}]. Before we freeze requirements and wake Wave A specialists, one high-leverage question on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement} (Or click "Freeze w/ Provisional Assumptions" to start design immediately.)`
-      : `Captured into ${extractedIds.join(', ')}. All current high-leverage swing questions are clarified for [${next.strategy.pursuitArchetypeLabel} · ${next.strategy.contractDurationLabel}]. Ready to Freeze Requirements and trigger the Wave A -> D agent DAG whenever you say go.`;
+      ? `Captured into ${extractedIds.join(', ')} (${livePhys.headlineSummary}). Before freezing requirements, one swing clarification on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement}`
+      : `Captured into ${extractedIds.join(', ')} — live physics updated: ${livePhys.headlineSummary} (${livePhys.throughputValue}). Ready to Freeze Requirements and run Wave A → D whenever you say go.`;
 
   next.commentary.push({
     id: `cm-${Date.now()}-reply`,

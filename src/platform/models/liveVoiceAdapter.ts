@@ -1660,7 +1660,7 @@ export class LiveVoiceAdapter {
                   this.localeConfig.geoDictionInstruction ||
                     `You are ${this.state.persona.name}, candid executive AI infrastructure co-architect.`,
                   'Keep spoken responses natural, warm, and concise (2 to 3 sentences).',
-                  'TOOL EXECUTION REQUIREMENT: Do not merely claim you captured a requirement, advanced a workflow wave, or staged a mid-pursuit change—invoke the matching declared tool (capture_pursuit_commentary, advance_agent_workflow, or stage_mid_pursuit_change) BEFORE speaking your confirmation so the studio state updates deterministically.',
+                  'STRICT GROUNDING & TOOL EXECUTION RULE: Whenever the user asks to start a new deal, gives client/workload/MW/session/Model Selector/aaS/fleet/rack/storage inputs, asks to run waves, or requests a mid-pursuit change, you MUST call the matching declared tool (start_new_blank_deal, update_strategy_and_model_selector, update_compute_and_storage, capture_pursuit_commentary, advance_agent_workflow, or stage_mid_pursuit_change) BEFORE replying. NEVER invent, guess, or iterate on imagined GPU counts, rack counts, power kW/MW, or storage TB—ONLY cite the exact numbers returned in the [LIVE DETERMINISTIC TELEMETRY] digest from tool responses or session context. Always refer to the workload profile matrix as "Model Selector".',
                   this.systemPromptExtra,
                   this.persistentMemoryBlock
                     ? `[PERSISTENT ARCHITECT & DEAL MEMORY — HONOR ACROSS SESSIONS]: ${this.persistentMemoryBlock}`
