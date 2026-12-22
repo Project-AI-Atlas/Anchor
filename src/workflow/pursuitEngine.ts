@@ -2280,7 +2280,7 @@ export function toggleOptionalSpecialist(
     const newReqId = `REQ-00${next.requirements.length + 1}`;
     next.requirements.push({
       reqId: newReqId,
-      category: agentId === 'role_3_sovereignty' ? 'security_sovereignty' : 'strategy',
+      category: agentId === 'role_3_sovereignty' ? 'sovereignty_security' : 'strategy',
       title:
         agentId === 'role_3_sovereignty'
           ? 'Explicit Sovereign Enclave Mandate'
