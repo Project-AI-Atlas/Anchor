@@ -6,7 +6,7 @@ import {
   mergeIntakeLedgerPatch,
 } from './calculationLedger';
 import { evaluateComputeStorageDesign } from './computeStorageEngine';
-import { finalizeProposalWithCoS, runAllPendingAgentWaves, updateIntakeLedgerAndSync } from './pursuitEngine';
+import { evaluateSystemSyncRag, finalizeProposalWithCoS, recalculateAllQueuedWaves, runAllPendingAgentWaves, updateIntakeLedgerAndSync } from './pursuitEngine';
 import { createBlankDealWorkspace } from './pursuitScenarios';
 import {
   buildCanonicalDealMemoryPacket,
@@ -156,18 +156,22 @@ describe('Phase B2.4 — Gated Zero-Assumption Step-by-Step Calculation Ledger &
     expect(branch.agents.role_6a_compute.output?.macro.headline).toContain('2,160');
     expect(branch.designDocument.cosCompiledMarkdown).not.toBeNull();
 
-    // 2. Refine Total MW from 10 MW -> 5 MW: MUST waterfall immediately to Wave A, B1, B2, C, D & clear stale proposal!
+    // 2. Refine Total MW from 10 MW -> 5 MW in default Manual Queue mode:
+    //    Wave A updates immediately, downstream marks out_of_sync (RAG RED), then Recalculate All Waves cascades cleanly!
     branch = updateIntakeLedgerAndSync(branch, { totalFacilityMw: 5 });
     const eval5 = evaluateCalculationLedger(branch.intakeLedger!);
     expect(eval5.computed!.wholeRacks).toBe(13);
     expect(eval5.computed!.totalGpus).toBe(1040);
     expect(branch.agents.role_4_workload.output?.macro.headline).toContain('13 Racks');
+    expect(evaluateSystemSyncRag(branch).level).toBe('red');
+    expect(branch.designDocument.cosCompiledMarkdown).toBeNull();
+
+    branch = recalculateAllQueuedWaves(branch);
     expect(branch.agents.role_6a_compute.output?.macro.headline).toContain('13 Racks');
     expect(branch.agents.role_6a_compute.output?.macro.headline).toContain('1,040');
     expect(branch.agents.role_6b_network.status).toBe('published');
     expect(branch.agents.role_7_mdc.status).toBe('published');
     expect(branch.agents.role_10_finance.status).toBe('published');
-    expect(branch.designDocument.cosCompiledMarkdown).toBeNull();
 
     // 3. Clear Total MW (null): Gate drops back to awaiting_inputs & ALL old calculated outputs are wiped!
     branch = updateIntakeLedgerAndSync(branch, { totalFacilityMw: null });

@@ -1,7 +1,8 @@
 import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale';
 import type { LiveTranscriptTurn } from '../platform/models/liveVoiceAdapter';
-import type { AiFactoryIntakeLedger, CalculationStepRow } from './calculationLedger';
+import type { AiFactoryIntakeLedger, CalculationStepRow, IntakeFieldKey } from './calculationLedger';
 import type { NetworkFabricDesignInput } from './networkFabricEngine';
+import type { SiteMdcDesignInput } from './siteGeographyAshraeEngine';
 import type { DealViewMode } from '../types/anchorProject';
 import type { ComputeStorageDesignInput } from './computeStorageEngine';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
@@ -218,7 +219,29 @@ export interface CommentaryEntry {
   toActor?: string;
   message: string;
   relatedReqIds?: string[];
+  linkedFieldKeys?: IntakeFieldKey[];
+  linkedReqIds?: string[];
+  isDecisionSummary?: boolean;
   quickReplies?: string[];
+}
+
+export interface PendingDesignMutation {
+  id: string;
+  timestamp: string;
+  summary: string;
+  severity: 'minor' | 'high_impact';
+  impactedWaves: AgentWaveId[];
+}
+
+export type DesignSyncMode = 'manual_queue' | 'auto_cascade';
+
+export interface SystemSyncRagStatus {
+  level: 'green' | 'amber' | 'red';
+  label: string;
+  reasons: string[];
+  queuedCount: number;
+  needsPueDecision: boolean;
+  canExportCleanly: boolean;
 }
 
 export interface StagedChangeProposal {
@@ -288,7 +311,10 @@ export interface PursuitBranchPayload {
   strategyPhysics: StrategyWorkloadInput;
   computeStorageDesign: ComputeStorageDesignInput;
   networkFabricDesign?: NetworkFabricDesignInput;
+  siteMdcDesign?: SiteMdcDesignInput;
   enabledOptionalSpecialists?: SpecialistAgentId[];
+  syncMode?: DesignSyncMode;
+  pendingSyncQueue?: PendingDesignMutation[];
   requirements: PursuitRequirementItem[];
   agents: Record<SpecialistAgentId, AgentRuntimeState>;
   commentary: CommentaryEntry[];

@@ -8,6 +8,7 @@ import {
 import type {
   AgentTrackStatus,
   AgentWaveId,
+  DesignSyncMode,
   ChangeEntryLayer,
   MidPursuitChangePreset,
   PursuitBranchPayload,
@@ -15,6 +16,7 @@ import type {
   RequirementProvenance,
   SpecialistAgentId,
   StagedChangeProposal,
+  SystemSyncRagStatus,
 } from '../../workflow/pursuitTypes';
 import {
   buildCheckpointRangeStoryline,
@@ -26,11 +28,18 @@ import {
 import type { IntakeLedgerPatch } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import type { NetworkFabricDesignInput } from '../../workflow/networkFabricEngine';
+import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
+import {
+  createDefaultSiteMdcInput,
+  evaluateSiteThermalAndPue,
+  type SiteMdcDesignInput,
+} from '../../workflow/siteGeographyAshraeEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 import { ViewportPopover } from '../shell/ViewportPopover';
 import { CalculationLedgerStudio } from './CalculationLedgerStudio';
 import { ComputeStorageStudio } from './ComputeStorageStudio';
 import { NetworkFabricStudio } from './NetworkFabricStudio';
+import { SiteAshraeStudio } from './SiteAshraeStudio';
 import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
 
 export type StageViewId =
@@ -75,6 +84,13 @@ export interface PursuitCoordinationWorkspaceProps {
   onToggleOptionalSpecialist: (agentId: SpecialistAgentId, enabled: boolean, prompt?: string) => void;
   activeVoiceSpecialistId: SpecialistAgentId | null;
   onHandoffToSpecialistVoice: (agentId: SpecialistAgentId) => void;
+  playbook: AnchorPlaybookSet;
+  systemRag: SystemSyncRagStatus;
+  onOpenPlaybooksModal: () => void;
+  onRecalculateAllQueuedWaves: () => void;
+  onChangeSyncMode: (mode: DesignSyncMode) => void;
+  onUpdateSiteMdc: (patch: Partial<SiteMdcDesignInput>) => void;
+  onApplyPueChoice: (choice: 'keep_contractual' | 'adopt_engineered') => void;
   onIssuePrincipalRework: (agentId: SpecialistAgentId, directive: string) => void;
   onCompileCoSProposal: () => void;
   onDownloadProposalMd: () => void;
@@ -206,6 +222,13 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onToggleOptionalSpecialist,
   activeVoiceSpecialistId,
   onHandoffToSpecialistVoice,
+  playbook,
+  systemRag,
+  onOpenPlaybooksModal,
+  onRecalculateAllQueuedWaves,
+  onChangeSyncMode,
+  onUpdateSiteMdc,
+  onApplyPueChoice,
   onIssuePrincipalRework,
   onCompileCoSProposal,
   onDownloadProposalMd,
@@ -215,7 +238,9 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const setActiveStageId = (nextStage: StageViewId) => onNavigateView(nextStage, null);
   const setInspectingAgentId = (nextAgent: SpecialistAgentId | null) =>
     onNavigateView(activeStageId, nextAgent);
-  const [deepDiveTab, setDeepDiveTab] = useState<DeepDiveSubTab>('memory');
+  const [deepDiveTab, setDeepDiveTab] = useState<DeepDiveSubTab>('contract_calc');
+  const [ragPopoverOpen, setRagPopoverOpen] = useState<boolean>(false);
+  const [siteModalOpen, setSiteModalOpen] = useState<boolean>(false);
   const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
 
   const [storyMenuOpen, setStoryMenuOpen] = useState<boolean>(false);
@@ -310,6 +335,20 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   }, [branch, isDiscoveryOrClarify, staleOrConflictTotal]);
 
   const activeStageIndex = STAGE_CATALOG.findIndex((s) => s.id === activeStageId);
+  const liveSiteSummary = useMemo(
+    () =>
+      evaluateSiteThermalAndPue({
+        locationCity: branch.intakeLedger?.locationCity,
+        intakeLedger: branch.intakeLedger,
+        strategyPhysics: branch.strategyPhysics,
+        computeDesign: branch.computeStorageDesign,
+        networkDesign: branch.networkFabricDesign,
+        siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+        playbook,
+      }),
+    [branch, playbook]
+  );
+
   const activeStageEntry = STAGE_CATALOG[activeStageIndex] ?? STAGE_CATALOG[0];
   const prevStageEntry = activeStageIndex > 0 ? STAGE_CATALOG[activeStageIndex - 1] : null;
   const nextStageEntry =
@@ -483,6 +522,124 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           })}
         </div>
       </nav>
+
+      {/* SYSTEM RAG SYNC BAR + SITE ASHRAE CHIP + PLAYBOOKS STUDIO */}
+      <div className="system-governance-strip">
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            className={'rag-sync-pill rag-' + systemRag.level}
+            onClick={() => setRagPopoverOpen((o) => !o)}
+            title="System-level sync status across Waves A–D, PUE reconciliation & Playbooks"
+          >
+            <span className="rag-dot" />
+            <strong>{systemRag.label}</strong>
+          </button>
+
+          {ragPopoverOpen && (
+            <div className="rag-popover-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 12.6 }}>System Sync &amp; Change Queue</strong>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '2px 7px', fontSize: 10 }}
+                  onClick={() => setRagPopoverOpen(false)}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ display: 'grid', gap: 4, fontSize: 11.4 }}>
+                {systemRag.reasons.map((r, i) => (
+                  <div key={i}>• {r}</div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', paddingTop: 6, borderTop: '1px dashed var(--anvaya-border)' }}>
+                <span className="mono-tag" style={{ fontSize: 10, fontWeight: 700 }}>Cascade Mode:</span>
+                <button
+                  type="button"
+                  className={'shell-btn ' + ((branch.syncMode ?? 'manual_queue') === 'manual_queue' ? 'primary' : '')}
+                  style={{ padding: '2px 8px', fontSize: 10.2 }}
+                  onClick={() => onChangeSyncMode('manual_queue')}
+                >
+                  Manual Queue
+                </button>
+                <button
+                  type="button"
+                  className={'shell-btn ' + (branch.syncMode === 'auto_cascade' ? 'primary' : '')}
+                  style={{ padding: '2px 8px', fontSize: 10.2 }}
+                  onClick={() => onChangeSyncMode('auto_cascade')}
+                >
+                  Auto-Cascade
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {systemRag.level !== 'green' && (
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    style={{ padding: '4px 10px', fontSize: 11 }}
+                    onClick={() => {
+                      onRecalculateAllQueuedWaves();
+                      setRagPopoverOpen(false);
+                    }}
+                  >
+                    ⚡ Recalculate All Waves Now
+                  </button>
+                )}
+                {systemRag.needsPueDecision && (
+                  <button
+                    type="button"
+                    className="shell-btn primary"
+                    style={{ padding: '4px 10px', fontSize: 11 }}
+                    onClick={() => {
+                      setRagPopoverOpen(false);
+                      setSiteModalOpen(true);
+                    }}
+                  >
+                    Review Site PUE Choice →
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {systemRag.level === 'red' && (
+          <button
+            type="button"
+            className="shell-btn accent"
+            style={{ padding: '3px 9px', fontSize: 10.8 }}
+            onClick={onRecalculateAllQueuedWaves}
+          >
+            ⚡ Recalculate All Waves
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{
+            padding: '3px 9px',
+            fontSize: 10.8,
+            borderColor: liveSiteSummary.pueDriftExceedsThreshold ? '#F59E0B' : 'var(--anvaya-border)',
+          }}
+          onClick={() => setSiteModalOpen(true)}
+          title="Open Site Geography, ASHRAE 12-Month Climate Charts & Bottom-Up PUE Reconciliation"
+        >
+          📍 {liveSiteSummary.siteProfile.displayName.split(',')[0]} · ASHRAE {liveSiteSummary.effectiveDesignDryBulbC}°C · Eng. PUE {liveSiteSummary.engineeredAnnualPue}
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={onOpenPlaybooksModal}
+          title="View & edit Engineering Playbook rules (DAC/AEC reach, AC/DLC thermal separation, PUE governance)"
+        >
+          📘 Playbooks ({playbook.rules.filter((r) => r.enabled).length})
+        </button>
+      </div>
 
       <div className="stage-context-header">
         <div style={{ minWidth: 0 }}>
@@ -899,7 +1056,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
         {inspectingSpec && inspectingRuntime ? (
           <div style={{ display: 'grid', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="deepdive-sticky-bar">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="shell-btn"
@@ -941,26 +1099,27 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', borderBottom: '1px solid var(--anvaya-border)', paddingBottom: 8 }}>
-              {(
-                [
-                  { id: 'memory', label: '1. Memory & Upstream Handoffs' },
-                  { id: 'architecture', label: '2. Visual Blueprint Slot' },
-                  { id: 'contract_calc', label: '3. Input → Process → Output & Math' },
-                  { id: 'tradeoffs_rework', label: '4. Trade-Offs & Rework' },
-                  { id: 'bom', label: '5. Component BOM Slot' },
-                ] as Array<{ id: DeepDiveSubTab; label: string }>
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={'shell-btn ' + (deepDiveTab === t.id ? 'accent' : '')}
-                  style={{ padding: '5px 10px', fontSize: 11.3 }}
-                  onClick={() => setDeepDiveTab(t.id)}
-                >
-                  {t.label}
-                </button>
-              ))}
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', paddingTop: 6, borderTop: '1px solid var(--anvaya-border)' }}>
+                {(
+                  [
+                    { id: 'contract_calc', label: '1. Step-by-Step Math & Formulas' },
+                    { id: 'architecture', label: '2. Visual Blueprint' },
+                    { id: 'bom', label: '3. Pricing-Ready BOM' },
+                    { id: 'tradeoffs_rework', label: '4. Trade-Offs & Rework' },
+                    { id: 'memory', label: `5. Memory & Reqs (${inspectingRuntime.memory.injectedRequirements.length})` },
+                  ] as Array<{ id: DeepDiveSubTab; label: string }>
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={'shell-btn ' + (deepDiveTab === t.id ? 'accent' : '')}
+                    style={{ padding: '5px 10px', fontSize: 11.2 }}
+                    onClick={() => setDeepDiveTab(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {deepDiveTab === 'memory' && (
@@ -1433,6 +1592,21 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 onHandoffToNetworkSpecialist={() => onHandoffToSpecialistVoice('role_6b_network')}
               />
             )}
+            {activeStageEntry.waveId === 'wave_c' && (
+              <SiteAshraeStudio
+                locationCity={branch.intakeLedger?.locationCity}
+                intakeLedger={branch.intakeLedger}
+                strategyPhysics={branch.strategyPhysics}
+                computeDesign={branch.computeStorageDesign}
+                networkDesign={branch.networkFabricDesign}
+                siteMdcDesign={branch.siteMdcDesign}
+                playbook={playbook}
+                onUpdateLocationCity={(city) => onUpdateIntakeLedger({ locationCity: city })}
+                onUpdateSiteMdc={onUpdateSiteMdc}
+                onApplyPueChoice={onApplyPueChoice}
+                onHandoffToMdcSpecialist={() => onHandoffToSpecialistVoice('role_7_mdc')}
+              />
+            )}
             <div className="stage-cards-grid">
             {AGENT_DAG_SPECS.filter((s) => s.wave === activeStageEntry.waveId).map((spec) => {
               const st = branch.agents[spec.agentId];
@@ -1493,7 +1667,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   key={spec.agentId}
                   className="calm-stage-card clickable-card"
                   onClick={() => {
-                    setDeepDiveTab('memory');
+                    setDeepDiveTab('contract_calc');
                     setInspectingAgentId(spec.agentId);
                   }}
                 >
@@ -1635,7 +1809,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                       style={{ padding: '4px 10px', fontSize: 10.8 }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setDeepDiveTab('memory');
+                        setDeepDiveTab('contract_calc');
                         setInspectingAgentId(spec.agentId);
                       }}
                     >
@@ -1793,6 +1967,48 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           {primaryFooter.label}
         </button>
       </footer>
+
+      {siteModalOpen && (
+        <div
+          className="drawer-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSiteModalOpen(false);
+          }}
+        >
+          <div className="drawer-panel" style={{ width: 'min(920px, 96vw)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <strong style={{ fontSize: 15.5 }}>
+                📍 Site Geography, ASHRAE Climate Charts &amp; Evolving PUE Dossier
+              </strong>
+              <button
+                type="button"
+                className="shell-btn primary"
+                onClick={() => setSiteModalOpen(false)}
+              >
+                Done
+              </button>
+            </div>
+            <div style={{ overflowY: 'auto', paddingRight: 2 }}>
+              <SiteAshraeStudio
+                locationCity={branch.intakeLedger?.locationCity}
+                intakeLedger={branch.intakeLedger}
+                strategyPhysics={branch.strategyPhysics}
+                computeDesign={branch.computeStorageDesign}
+                networkDesign={branch.networkFabricDesign}
+                siteMdcDesign={branch.siteMdcDesign}
+                playbook={playbook}
+                onUpdateLocationCity={(city) => onUpdateIntakeLedger({ locationCity: city })}
+                onUpdateSiteMdc={onUpdateSiteMdc}
+                onApplyPueChoice={onApplyPueChoice}
+                onHandoffToMdcSpecialist={() => {
+                  setSiteModalOpen(false);
+                  onHandoffToSpecialistVoice('role_7_mdc');
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

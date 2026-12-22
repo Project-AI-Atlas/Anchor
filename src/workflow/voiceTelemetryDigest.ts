@@ -17,6 +17,10 @@ import {
   type SpinePlacementMode,
 } from './networkFabricEngine';
 import {
+  createDefaultSiteMdcInput,
+  evaluateSiteThermalAndPue,
+} from './siteGeographyAshraeEngine';
+import {
   createDefaultComputeStorageInput,
   evaluateComputeStorageDesign,
   type ComputeRackArchitectureId,
@@ -153,6 +157,17 @@ export function buildLiveTelemetryDigest(
     `STEP-BY-STEP MATH: ${stepLines}.`,
     `FINAL VERIFIED COMPUTE & STORAGE (WAVE B1): ${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} ${ledger.acceleratorLabel || 'GPUs'} (${c.actualComputeKwConsumed.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw.toLocaleString()} kW Headroom · Cooling: ${c.coolingClass}) | Storage: ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) · Ports: ${cs.totalComputeNicPorts} Compute NICs + ${cs.totalStorageRdmaPorts} Storage RDMA.`,
     `FINAL VERIFIED NETWORK & CABLING (WAVE B2 · WBS-2.3): ${net.headlineSummary} | Copper Cables: ${net.totalCopperCables.toLocaleString()} (${net.copperSharePct}%) | Fiber Cables: ${net.totalFiberCables.toLocaleString()} (${net.fiberSharePct}%) | Optical Modules: ${net.totalOpticalTransceivers.toLocaleString()} | Total Linear Cable: ${net.totalCableLinearMeters.toLocaleString()} m | Optics+AEC Draw: ${net.opticsAndCablePowerKw} kW | AllReduce Hop Latency: ~${net.estimatedAllReduceHopLatencyUs} us | Spine Placement: ${netInput.spinePlacement.replace(/_/g, ' ')}.`,
+    `SITE ASHRAE & EVOLVING PUE (WBS-3.1 MDC): ${(() => {
+      const siteEval = evaluateSiteThermalAndPue({
+        locationCity: ledger.locationCity,
+        intakeLedger: ledger,
+        strategyPhysics: branch.strategyPhysics,
+        computeDesign: csInput,
+        networkDesign: netInput,
+        siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+      });
+      return `${siteEval.siteProfile.displayName} (Elev ${siteEval.effectiveElevationMeters}m, ASHRAE 0.4% ${siteEval.effectiveDesignDryBulbC}C DB / ${siteEval.effectiveDesignWetBulbC}C WB, ${siteEval.siteProfile.seismicZone}, ${siteEval.freeCoolingHoursPct}% Free Cooling) | Expected PUE=${c.effectivePueRatio} vs Site-Engineered Annual PUE=${siteEval.engineeredAnnualPue} (Peak ${siteEval.engineeredPeakSummerPue})${siteEval.pueDriftExceedsThreshold ? ` [PUE DRIFT ALERT: ${siteEval.recommendationHeadline} — Ask user whether to keep Expected PUE or adopt Site-Engineered PUE!]` : ''}`;
+    })()}.`,
   ].join(' ');
 }
 
@@ -272,10 +287,15 @@ export function parseStructuredIntakeToolArgs(
   const pueRatio = asFiniteNumber(args.pueRatio);
   const puePct = asFiniteNumber(args.pueDeductionPct);
   const pueMw = asFiniteNumber(args.pueDeductionMw);
+  // Strict Playbook GOV-01: if pueRatio is provided (1.0..3.0), ALWAYS lock pue_ratio (÷ PUE) and never conflate with %!
   if (pueRatio !== undefined && pueRatio >= 1.0 && pueRatio <= 3.0) {
     ledgerPatch.pueMode = 'pue_ratio';
     ledgerPatch.pueValue = pueRatio;
-  } else if (puePct !== undefined && puePct > 0 && puePct < 80) {
+  } else if (puePct !== undefined && puePct >= 1.0 && puePct <= 2.99) {
+    // Defensive guard: if a model mistakenly passed a ratio like 1.2 inside pueDeductionPct, treat as pue_ratio!
+    ledgerPatch.pueMode = 'pue_ratio';
+    ledgerPatch.pueValue = puePct;
+  } else if (puePct !== undefined && puePct >= 3 && puePct < 80) {
     ledgerPatch.pueMode = 'deduct_pct';
     ledgerPatch.pueValue = puePct;
   } else if (pueMw !== undefined && pueMw > 0) {
@@ -391,7 +411,7 @@ export function extractIntakeLedgerPatchFromUtterance(
   const knownCities = [
     'Mumbai', 'Navi Mumbai', 'Thane', 'Pune', 'Bengaluru', 'Bangalore', 'Hyderabad',
     'Chennai', 'Delhi', 'New Delhi', 'Noida', 'Gurugram', 'Gurgaon', 'Guwahati',
-    'Kolkata', 'Ahmedabad', 'Jaipur', 'Kochi', 'Shimla', 'Himachal', 'Nagpur',
+    'Kolkata', 'Ahmedabad', 'Jaipur', 'Kochi', 'Dharamshala', 'Dharamsala', 'Shimla', 'Himachal', 'Nagpur',
     'Singapore', 'Dubai', 'Abu Dhabi', 'Frankfurt', 'London', 'Paris', 'Tokyo', 'Zurich',
   ];
   for (let i = 0; i < knownCities.length; i++) {
@@ -436,20 +456,20 @@ export function extractIntakeLedgerPatchFromUtterance(
     patch.totalFacilityMw = Number(totalMwMatch[1]);
   }
 
-  // 3. PUE Ratio or Percentage
+  // 3. PUE Ratio or Percentage (Playbook GOV-01: ALWAYS check explicit ratio 1.x/2.x FIRST!)
   if (!pueMwMatch) {
-    const puePctMatch =
-      clean.match(/(\d+(?:\.\d+)?)\s*%\s*(?:removed\s*|deducted\s*)?(?:for\s*)?pue\b/i) ||
-      clean.match(/pue\s*(?:deduction|allowance|overhead|is|at|of)?\s*(\d+(?:\.\d+)?)\s*%/i);
     const pueRatioMatch =
-      clean.match(/\bpue\s*(?:of|is|at|=|:)?\s*(1\.\d{1,3}|2\.\d{1,3})\b/i) ||
+      clean.match(/\bpue\s*(?:ratio\s*)?(?:of|is|at|=|:)?\s*(1\.\d{1,3}|2\.\d{1,3})\b/i) ||
       clean.match(/\b(1\.\d{1,3}|2\.\d{1,3})\s*pue\b/i);
-    if (puePctMatch) {
-      patch.pueMode = 'deduct_pct';
-      patch.pueValue = Number(puePctMatch[1]);
-    } else if (pueRatioMatch) {
+    const puePctMatch =
+      clean.match(/(\d+(?:\.\d+)?)\s*%\s*(?:removed\s*|deducted\s*|for\s*)?pue\b/i) ||
+      clean.match(/pue\s*(?:deduction|allowance|overhead|removal)\s*(?:of|is|at)?\s*(\d+(?:\.\d+)?)\s*%/i);
+    if (pueRatioMatch) {
       patch.pueMode = 'pue_ratio';
       patch.pueValue = Number(pueRatioMatch[1]);
+    } else if (puePctMatch) {
+      patch.pueMode = 'deduct_pct';
+      patch.pueValue = Number(puePctMatch[1]);
     }
   }
 
@@ -777,8 +797,8 @@ export const KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT = [
   '  "locationCity": string,',
   '  "contractHorizonYears": number,',
   '  "totalFacilityMw": number,',
-  '  "pueRatio": number (e.g. 1.2 if user gave PUE ratio),',
-  '  "pueDeductionPct": number (e.g. 15 if user said remove 15% for PUE),',
+  '  "pueRatio": number (CRITICAL: if user says "PUE 1.2" or "1.20 PUE", ALWAYS set pueRatio=1.2 and NEVER convert it to pueDeductionPct=20!),',
+  '  "pueDeductionPct": number (ONLY set if user literally said a percentage sign like "remove 20% for PUE"),',
   '  "pueDeductionMw": number (e.g. 0.25 if user said remove 0.25 MW for PUE),',
   '  "slaAllowancePct": number (e.g. 10 if user said remove 10% for SLA),',
   '  "nonComputeOverheadPct": number,',

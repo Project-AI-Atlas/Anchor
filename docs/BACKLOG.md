@@ -1,24 +1,21 @@
-# Anchor — Master Architecture Backlog & Phase B Execution Roadmap (Rev 15.0)
+# Anchor — Master Architecture Backlog & Phase B Execution Roadmap (Rev 16.0)
 
-Last Updated: 2026-12-22 (Rev 15.0 — Phase B3 Shipped: Live Wave B2 4-Plane Network Fabric, Full Rack-to-Rack Cable Diagram across EW/Storage/NS/OOB, Manhattan Cable Length & Copper-vs-Fiber BOM Engine, Dormant Opt-In Gating for Bespoke Research & Sovereignty, Structured Deep-Dive Calculation Tables & Warm Specialist Voice Handoff)
+Last Updated: 2026-12-22 (Rev 16.0 — Phase B4A Shipped: Strict PUE 1.2 Ratio Fix, Live Site Geography & ASHRAE 12-Month Climate Charts + Bottom-Up Evolving PUE Engine, Editable Engineering Playbooks Studio, Context-Sensitive Sticky Deep-Dive, Summary-First Left Panel with Provenance-Checked Deletion, and System-Level RAG Sync Governance)
 
 ---
 
-## 1. Phase A -> B3 — Completed Milestones
+## 1. Phase A -> B4A — Completed Milestones
 - [x] **Brand Master v2 & Shell:** Official ANCHOR Brand Master v2 SVG/PWA + Shweta White header + Option 2 dark lockup + Split-Seam Speaker toggle (`Cmd/Ctrl + \`) + Safe Top-Bar/Back navigation + Graceful Exit modal.
-- [x] **Phase B1 & B2.4–B2.5 (Zero-Assumption Calculation Ledger & Deal Isolation):** 6-block listen-first intake gate, exact Step 1→6 math, 1:1 Wave B1 rack/GPU alignment, hard per-deal memory/WebSocket isolation, and full topological parameter waterfalling.
-- [x] **Phase B2 (Wave B1 Core Compute & 5-Tier Storage):** Physical rack packing, interactive 42U/18U U-elevations, 6-rung runtime ladder, 5-tier storage (`G1–G5`), and NIC/RDMA port injection.
-- [x] **Phase B3 (Wave B2 Network & Cabling, Clean Boundaries & Specialist Voice Handoff):**
-  - **Clean Specialist Boundaries:** Dropped `"Role N ·"` prefixes in favor of clean WBS functional titles; assigned **Site Climate & Location Analysis** strictly to **`WBS-3.1` MDC**; gated **`WBS-1.1` Bespoke Research** and **`WBS-1.3` Sovereignty & Enclaves** as `dormant_opt_in` (zero `Lorem Ipsum` clutter on standard AI Factories unless explicitly activated).
-  - **Live 4-Plane Network Fabric & Full Rack-to-Rack Cable Diagram (`networkFabricEngine.ts`, `NetworkFabricStudio.tsx`):**
-    - Consumes exact Wave B1 Compute NICs & Storage RDMA ports across **EW Scale-Out**, **Dedicated Storage RDMA**, **NS Border/MMR (strictly Ethernet)**, and **OOB BMC**.
-    - Interactive SVG diagram mapping every Compute, Storage, Spine, and MMR rack with toggleable EW / Storage / NS / OOB overlays and click-to-inspect per-rack cable runs.
-    - Editable row geometry (`Middle-of-Row` vs `End-of-Row` spine, rack pitch `m`, overhead tray rise+drop `m`, racks/row) driving Manhattan cable lengths snapped to standard OEM lengths (`2m..50m`), automatic **Copper (DAC <=3m, AEC <=5m, Cat6A OOB) vs. SMF Optical Fiber** split, optics power draw, and pricing-ready BOM rows by cable length bucket.
-  - **Auditable Step-by-Step Deep-Dive Tables:** Tab 3 across `WBS-1.2`, `WBS-2.1`, `WBS-2.2`, and `WBS-2.3` now renders structured `Step | Derivation | Exact Formula | Result | Source` tables.
-  - **Warm Specialist Voice Handoff (`specialistVoicePersonas.ts`):** Voice tools (`handoff_to_specialist`, `return_to_principal_advisor`, `configure_network_fabric`, `enable_optional_specialist`) + 1-tap `🎙 Talk to Specialist` buttons + `Specialist Floor` banner with `↩ Return to [Principal Advisor]`.
+- [x] **Phase B1–B3 (Gated Calculation Ledger, Deal Isolation, Core Compute/Storage & 4-Plane Network/Cabling):** Zero-assumption 6-block ledger, 42U/18U rack elevations, 5-tier storage, 4-plane Leaf-Spine fabric, full rack-to-rack SVG cable diagram (EW/Storage/NS/OOB), Copper vs. Fiber BOM, dormant opt-in gating for Bespoke Research & Sovereignty, and Warm Specialist Voice Handoff.
+- [x] **Phase B4A (Governance, PUE Fidelity, ASHRAE Site Climate, Playbooks & Summary-First UX):**
+  - **Strict PUE Ratio Fidelity (Playbook `GOV-01`):** Fixed `1.2` vs `20%` (`1.25`) conflation strictly across voice tools, regex extractor, and Kosh JSON prompt (`10 MW ÷ 1.20 = 8,333.3 kW` Gross IT $\rightarrow$ `-10%` SLA $= 7,500$ kW $\rightarrow$ `28 Racks · 2,240 GPUs`).
+  - **Site Geography, ASHRAE Charts & Bottom-Up Evolving PUE (`siteGeographyAshraeEngine.ts`, `SiteAshraeStudio.tsx`):** Owned by `WBS-3.1` MDC and accessible anytime via the clickable `📍 Site & ASHRAE · Eng. PUE` header chip; includes 12-month ASHRAE dry-bulb/wet-bulb/W40 free-cooling SVG chart, altitude derating, seismic zone flags, cooling plant & `N+1`/`2N`/`4-to-3` electrical loss modeling, and the explicit **Expected vs. Site-Engineered PUE Reconciliation Gate**.
+  - **Engineering Playbooks Studio (`playbooksEngine.ts`, `PlaybooksModal.tsx`):** Editable OEM rules (`GOV-01`, `GOV-02`, `NET-01..04`, `MDC-01..02`) persisted locally with `OEM PLAYBOOK` vs `USER MODIFIED` provenance.
+  - **Summary-First Left Panel & Provenance-Checked Deletion (`RunningCommentaryDock.tsx`):** Defaults to clean `📋 Summary` decision log with fast search + expandable `📜 Verbatim` window, `🧹 Prune` chatter cleaner, and per-turn `🗑` impact check (`Delete Chat Only` vs `Delete & Update Design`).
+  - **Context-Sensitive Sticky Deep-Dive & System RAG Sync Pill (`PursuitCoordinationWorkspace.tsx`):** Pinned sticky 5-tab bar opening directly on **`1. Step-by-Step Math & Formulas`**, strict chat-chaff filter eliminating noise from `REQ-*`, and persistent **🟢 GREEN / 🟡 AMBER / 🔴 RED** System RAG indicator with **Manual Queue** (default) vs **Auto-Cascade** toggle and 1-click **`⚡ Recalculate All Waves`**.
 
 ---
 
-## 2. Next Waves (Phase B4 -> B5)
-- [ ] **Phase B4 — Wave C (`WBS-3.1` MDC, Site Climate/Location Thermal, Hydronics, Electrical SLD & Three.js 3D Studio + `WBS-3.2/3.3/3.4` Cloud/MMR, FAT/SAT & Rollout)**
-- [ ] **Phase B5 — Wave D (`WBS-4.1` Commercials, Cable/Hardware/MEP BOM Pricing, MCR Cash-Flow & EMV Risk) + `CoS` `.xlsx`/`.docx`/`.pptx` Export Factory.**
+## 2. Next Waves (Phase B4B -> B5)
+- [ ] **Phase B4B — Coupled 4-Mode Facility Layout (BnM Single/Separate DLC+AC Halls & MDC Isolated vs. Cut-and-Joined Bays) + Exact L1/L2 Per-Network Switches (EW/NS/OOB), Dual-Porting/Breakouts, 3D Manhattan Cabling & Split Switch/Host Transceiver BOM.**
+- [ ] **Phase B5 — Wave D Commercials (`WBS-4.1`) + `CoS` Export Factory in Locked Order: 1. Executive Deck (`.pptx`) → 2. Technical Proposal (`.docx`) → 3. Auditable Formula Workbook (`.xlsx`).**

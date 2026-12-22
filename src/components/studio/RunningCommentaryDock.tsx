@@ -11,6 +11,7 @@ import {
   type RoomAcousticsMode,
   type VoiceRuntimeDriverId,
 } from '../../platform/voice/voiceAgentApiTypes';
+import type { TurnDeletionImpactReport } from '../../workflow/pursuitEngine';
 import type { CommentaryEntry } from '../../workflow/pursuitTypes';
 
 export interface RunningCommentaryDockProps {
@@ -44,6 +45,9 @@ export interface RunningCommentaryDockProps {
   screenSyncStatus: string | null;
   syncingScreen: boolean;
   onForceSyncScreenFromConversation: () => void;
+  onInspectTurnDeleteImpact: (turnId: string) => TurnDeletionImpactReport;
+  onConfirmDeleteTurn: (turnId: string, updateDesign: boolean) => void;
+  onPruneNonDesignChatter: () => void;
   onSubmitCommentaryTurn: (text: string) => void;
 }
 
@@ -91,9 +95,15 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
   screenSyncStatus,
   syncingScreen,
   onForceSyncScreenFromConversation,
+  onInspectTurnDeleteImpact,
+  onConfirmDeleteTurn,
+  onPruneNonDesignChatter,
   onSubmitCommentaryTurn,
 }) => {
+  const [viewMode, setViewMode] = useState<'summary' | 'verbatim'>('summary');
   const [filter, setFilter] = useState<StreamFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<TurnDeletionImpactReport | null>(null);
   const [draft, setDraft] = useState<string>('');
   const [expandedRawTurnIds, setExpandedRawTurnIds] = useState<Record<string, boolean>>({});
 
@@ -103,17 +113,47 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
   );
 
   const filteredCommentary = useMemo(() => {
+    let base = commentary;
+    if (viewMode === 'summary') {
+      base = commentary.filter(
+        (c, idx) =>
+          idx === 0 ||
+          c.isDecisionSummary ||
+          c.kind === 'agent_handoff' ||
+          c.kind === 'principal_impact' ||
+          c.kind === 'cos_milestone' ||
+          (c.linkedFieldKeys && c.linkedFieldKeys.length > 0) ||
+          (c.linkedReqIds && c.linkedReqIds.length > 0)
+      );
+    }
     if (filter === 'handoffs') {
-      return commentary.filter((c) => c.kind === 'agent_handoff');
+      base = base.filter((c) => c.kind === 'agent_handoff' || c.kind === 'cos_milestone');
+    } else if (filter === 'clarifications') {
+      base = base.filter((c) => c.kind === 'user_turn' || c.kind === 'agent_consultative');
+    } else if (filter === 'impact') {
+      base = base.filter((c) => c.kind === 'principal_impact');
     }
-    if (filter === 'clarifications') {
-      return commentary.filter((c) => c.kind === 'agent_consultative' || c.kind === 'user_turn');
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      base = base.filter(
+        (c) =>
+          c.message.toLowerCase().includes(q) ||
+          c.fromActor.toLowerCase().includes(q) ||
+          (c.relatedReqIds || []).some((r) => r.toLowerCase().includes(q))
+      );
     }
-    if (filter === 'impact') {
-      return commentary.filter((c) => c.kind === 'principal_impact' || c.kind === 'cos_milestone');
+    return base;
+  }, [commentary, filter, searchQuery, viewMode]);
+
+  const handleRequestDeleteTurn = (turnId: string) => {
+    const rep = onInspectTurnDeleteImpact(turnId);
+    if (!rep.hasDesignImpact) {
+      onConfirmDeleteTurn(turnId, false);
+      if (pendingDeleteReport?.turnId === turnId) setPendingDeleteReport(null);
+    } else {
+      setPendingDeleteReport(rep);
     }
-    return commentary;
-  }, [commentary, filter]);
+  };
 
   function handleSend(): void {
     const clean = draft.trim();
@@ -426,42 +466,138 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          <span className="mono-tag" style={{ fontWeight: 700, fontSize: 10 }}>
-            COMMENTARY
-          </span>
-          <button
-            type="button"
-            className="shell-btn"
-            style={{ padding: '2px 7px', fontSize: 9.6, borderColor: 'var(--anvaya-accent)', color: 'var(--anvaya-accent)' }}
-            disabled={syncingScreen}
-            title="Extract all numbers & constraints from recent conversation and refresh the right-hand screen immediately"
-            onClick={onForceSyncScreenFromConversation}
-          >
-            {syncingScreen ? 'Syncing...' : '↻ Sync Screen'}
-          </button>
-        </div>
-        <div style={{ display: 'flex', gap: 3 }}>
-          {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'handoffs', label: 'Handoffs' },
-              { id: 'clarifications', label: 'Q&A' },
-              { id: 'impact', label: 'Impact' },
-            ] as Array<{ id: StreamFilter; label: string }>
-          ).map((f) => (
+      <div style={{ display: 'grid', gap: 5, flexShrink: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <div style={{ display: 'inline-flex', gap: 3 }}>
             <button
-              key={f.id}
               type="button"
-              className={'shell-btn ' + (filter === f.id ? 'primary' : '')}
-              style={{ padding: '2px 6px', fontSize: 9.8 }}
-              onClick={() => setFilter(f.id)}
+              className={'shell-btn ' + (viewMode === 'summary' ? 'primary' : '')}
+              style={{ padding: '2px 8px', fontSize: 10 }}
+              onClick={() => setViewMode('summary')}
+              title="Clean decision & milestone summary (hides conversational filler)"
             >
-              {f.label}
+              📋 Summary ({commentary.filter((c, i) => i === 0 || c.isDecisionSummary || c.kind === 'agent_handoff' || c.kind === 'principal_impact').length})
             </button>
-          ))}
+            <button
+              type="button"
+              className={'shell-btn ' + (viewMode === 'verbatim' ? 'primary' : '')}
+              style={{ padding: '2px 8px', fontSize: 10 }}
+              onClick={() => setViewMode('verbatim')}
+              title="Full raw verbatim transcript with per-turn delete & chatter pruning"
+            >
+              📜 Verbatim ({commentary.length})
+            </button>
+          </div>
+
+          <div style={{ display: 'inline-flex', gap: 3 }}>
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '2px 7px', fontSize: 9.6, borderColor: 'var(--anvaya-accent)', color: 'var(--anvaya-accent)' }}
+              disabled={syncingScreen}
+              title="Extract inputs from recent conversation and refresh screen"
+              onClick={onForceSyncScreenFromConversation}
+            >
+              {syncingScreen ? 'Syncing...' : '↻ Sync'}
+            </button>
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '2px 7px', fontSize: 9.6 }}
+              title="Remove all non-design filler chatter (zero impact on locked design)"
+              onClick={onPruneNonDesignChatter}
+            >
+              🧹 Prune
+            </button>
+          </div>
         </div>
+
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <input
+            className="shell-input"
+            style={{ flex: 1, padding: '3px 7px', fontSize: 10.6 }}
+            placeholder="Search decisions, MW, PUE, switches..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          <div style={{ display: 'flex', gap: 2 }}>
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'handoffs', label: 'Handoffs' },
+                { id: 'impact', label: 'Impact' },
+              ] as Array<{ id: StreamFilter; label: string }>
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={'shell-btn ' + (filter === f.id ? 'accent' : '')}
+                style={{ padding: '2px 6px', fontSize: 9.5 }}
+                onClick={() => setFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {pendingDeleteReport && (
+          <div
+            style={{
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: '1.5px solid #F59E0B',
+              background: '#FFFBEB',
+              display: 'grid',
+              gap: 6,
+              fontSize: 11,
+            }}
+          >
+            <strong style={{ color: '#92400E' }}>
+              ⚠ Design Impact Check Before Deleting
+            </strong>
+            <div style={{ color: '#1C1E21', lineHeight: 1.4 }}>
+              {pendingDeleteReport.summaryNote}
+              {pendingDeleteReport.impactedWaveLabels.length > 0 && (
+                <div className="mono-tag" style={{ fontSize: 9.6, marginTop: 3, color: '#9A3412' }}>
+                  Impacts: {pendingDeleteReport.impactedWaveLabels.join(' → ')}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="shell-btn"
+                style={{ padding: '3px 8px', fontSize: 10.2 }}
+                onClick={() => {
+                  onConfirmDeleteTurn(pendingDeleteReport.turnId, false);
+                  setPendingDeleteReport(null);
+                }}
+              >
+                Delete Chat Only (Keep Design)
+              </button>
+              <button
+                type="button"
+                className="shell-btn accent"
+                style={{ padding: '3px 8px', fontSize: 10.2 }}
+                onClick={() => {
+                  onConfirmDeleteTurn(pendingDeleteReport.turnId, true);
+                  setPendingDeleteReport(null);
+                }}
+              >
+                Delete &amp; Update Design
+              </button>
+              <button
+                type="button"
+                className="shell-btn"
+                style={{ padding: '3px 7px', fontSize: 10 }}
+                onClick={() => setPendingDeleteReport(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="commentary-feed-scroll">
@@ -496,9 +632,27 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
                 >
                   {badge.label}
                 </span>
-                <span className="mono-tag" style={{ fontSize: 9, opacity: 0.68 }}>
-                  {entry.pursuitVersionTag.replace(/^Pursuit-/i, '')}
-                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span className="mono-tag" style={{ fontSize: 9, opacity: 0.68 }}>
+                    {entry.pursuitVersionTag.replace(/^Pursuit-/i, '')}
+                  </span>
+                  <button
+                    type="button"
+                    title="Delete turn (checks for design impact before reverting)"
+                    onClick={() => handleRequestDeleteTurn(entry.id)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      fontSize: 11,
+                      opacity: 0.62,
+                      padding: 0,
+                      color: isUser ? '#FAF8F3' : 'var(--anvaya-ink)',
+                    }}
+                  >
+                    🗑
+                  </button>
+                </div>
               </div>
 
               <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 2, opacity: 0.9 }}>
@@ -534,7 +688,7 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
           );
         })}
 
-        {visibleVoiceTurns
+        {viewMode === 'verbatim' && visibleVoiceTurns
           .filter((t) => {
             if (t.speaker !== 'user') return true;
             const norm = t.text.trim().toLowerCase();

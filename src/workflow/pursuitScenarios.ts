@@ -2,6 +2,7 @@ import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale
 import { createEmptyIntakeLedger, mergeIntakeLedgerPatch, type AiFactoryIntakeLedger } from './calculationLedger';
 import { createDefaultComputeStorageInput } from './computeStorageEngine';
 import { createDefaultNetworkFabricInput } from './networkFabricEngine';
+import { createDefaultSiteMdcInput } from './siteGeographyAshraeEngine';
 import {
   createCheckpointSnapshot,
   createEmptyAgentRuntimeMap,
@@ -96,6 +97,9 @@ function makeWorkspaceFromBranch(
       branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics),
     networkFabricDesign:
       branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics),
+    siteMdcDesign: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+    syncMode: branch.syncMode ?? 'manual_queue',
+    pendingSyncQueue: branch.pendingSyncQueue ?? [],
   };
   const synced = syncRequirementsIntoAgentMemory(fullBranch);
   const initialCheckpoint = createCheckpointSnapshot(

@@ -6,6 +6,7 @@ import {
   type KoshDrawerTabId,
 } from './components/KoshVaultDrawer';
 import { MasterCatalogModal } from './components/MasterCatalogModal';
+import { PlaybooksModal } from './components/studio/PlaybooksModal';
 import { TopShellBar } from './components/shell/TopShellBar';
 import { DealManagerDrawer, type SavedLocalDealEntry } from './components/studio/DealManagerDrawer';
 import {
@@ -69,7 +70,11 @@ import type {
 } from './types/anchorProject';
 import {
   AGENT_DAG_SPECS,
+  analyzeTurnDeletionImpact,
+  applyPueReconciliationChoice,
   applyStagedChangeToBranch,
+  deleteCommentaryTurnWithImpact,
+  evaluateSystemSyncRag,
   createCheckpointSnapshot,
   finalizeProposalWithCoS,
   forkBranchWithStagedChange,
@@ -77,16 +82,29 @@ import {
   issuePrincipalReworkDirective,
   previewMidPursuitChange,
   processUnstructuredCommentaryTurn,
+  pruneNonDesignChatter,
+  recalculateAllQueuedWaves,
   runAllPendingAgentWaves,
+  setDesignSyncMode,
   stepNextAgentWave,
   syncRequirementsIntoAgentMemory,
   toggleOptionalSpecialist,
   updateComputeStorageAndRipple,
   updateIntakeLedgerAndSync,
   updateNetworkFabricAndRipple,
+  updateSiteMdcDesignAndSync,
   updateStrategyPhysicsAndRipple,
 } from './workflow/pursuitEngine';
 import { createDefaultComputeStorageInput } from './workflow/computeStorageEngine';
+import {
+  loadSavedPlaybookSet,
+  savePlaybookSet,
+  type AnchorPlaybookSet,
+} from './workflow/playbooksEngine';
+import {
+  createDefaultSiteMdcInput,
+  type SiteMdcDesignInput,
+} from './workflow/siteGeographyAshraeEngine';
 import {
   createDefaultNetworkFabricInput,
   type NetworkFabricDesignInput,
@@ -209,6 +227,9 @@ function hydrateWorkspaceBackwardCompat(ws: PursuitWorkspaceState): PursuitWorks
           b.computeStorageDesign ?? createDefaultComputeStorageInput(phys),
         networkFabricDesign:
           b.networkFabricDesign ?? createDefaultNetworkFabricInput(phys),
+        siteMdcDesign: b.siteMdcDesign ?? createDefaultSiteMdcInput(),
+        syncMode: b.syncMode ?? 'manual_queue',
+        pendingSyncQueue: b.pendingSyncQueue ?? [],
         enabledOptionalSpecialists: b.enabledOptionalSpecialists ?? [],
       };
     }),
@@ -437,6 +458,36 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
       required: ['specialistType', 'enabled'],
     },
   },
+  {
+    name: 'reconcile_pue_choice',
+    description:
+      'Applies the user explicit PUE reconciliation decision when Site-Engineered Annual PUE differs from Expected/Contractual PUE: either keep_contractual or adopt_engineered.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        choice: {
+          type: 'STRING',
+          description: 'keep_contractual or adopt_engineered.',
+        },
+      },
+      required: ['choice'],
+    },
+  },
+  {
+    name: 'recalculate_all_waves',
+    description:
+      'Flushes the pending System RAG change queue and recalculates all published specialist waves (A -> B1 -> B2 -> C -> D) in topological order back to GREEN Synced.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        reason: {
+          type: 'STRING',
+          description: 'Brief reason for triggering cross-wave recalculation (e.g. "user requested sync").',
+        },
+      },
+      required: ['reason'],
+    },
+  },
 ];
 
 export default function App() {
@@ -463,6 +514,8 @@ export default function App() {
   const [vaultInitialTab, setVaultInitialTab] = useState<KoshDrawerTabId>('vault');
   const [advisorModalOpen, setAdvisorModalOpen] = useState<boolean>(false);
   const [catalogModalOpen, setCatalogModalOpen] = useState<boolean>(false);
+  const [playbooksModalOpen, setPlaybooksModalOpen] = useState<boolean>(false);
+  const [playbook, setPlaybook] = useState<AnchorPlaybookSet>(() => loadSavedPlaybookSet());
   const [vaultKeyPromptVisible, setVaultKeyPromptVisible] = useState<boolean>(false);
   const [vaultTick, setVaultTick] = useState<number>(0);
 
@@ -577,6 +630,11 @@ export default function App() {
       PURSUIT_SCENARIOS.find((s) => s.id === workspace.scenarioId) ??
       PURSUIT_SCENARIOS[0],
     [workspace.scenarioId]
+  );
+
+  const systemRag = useMemo(
+    () => evaluateSystemSyncRag(activeBranch, playbook),
+    [activeBranch, playbook]
   );
 
   const resolvedAdvisor = useMemo(
@@ -1027,7 +1085,7 @@ export default function App() {
       return true;
     }
     return false;
-  }, [activeStageId, advisorModalOpen, catalogModalOpen, inspectingAgentId, navStack, openDrawer]);
+  }, [activeStageId, advisorModalOpen, catalogModalOpen, inspectingAgentId, navStack, openDrawer, playbooksModalOpen]);
 
   const handleNavigateBackRef = useRef(handleNavigateBack);
   handleNavigateBackRef.current = handleNavigateBack;
@@ -1589,6 +1647,27 @@ export default function App() {
       return `${enabled ? 'Activated' : 'Deactivated'} ${sp.title} (${sp.wbsCode}). ${buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId)}`;
     }
 
+    if (toolName === 'reconcile_pue_choice') {
+      const choiceRaw = String(args.choice || '').toLowerCase();
+      const choice =
+        choiceRaw.includes('adopt') || choiceRaw.includes('engineer') || choiceRaw.includes('site')
+          ? 'adopt_engineered'
+          : 'keep_contractual';
+      mutateActiveBranch((b) => applyPueReconciliationChoice(b, choice, playbook));
+      flashScreenSyncBadge(
+        choice === 'adopt_engineered'
+          ? '⚡ Adopted Site-Engineered PUE & Re-Synced'
+          : '✓ Kept Expected Contractual PUE'
+      );
+      return `Applied PUE reconciliation choice (${choice}). ${buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId)}`;
+    }
+
+    if (toolName === 'recalculate_all_waves') {
+      mutateActiveBranch((b) => recalculateAllQueuedWaves(b));
+      flashScreenSyncBadge('🟢 Recalculated All Waves — System Synced');
+      return `Recalculated all published waves cleanly back to GREEN Synced. ${buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId)}`;
+    }
+
     return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
   };
 
@@ -2061,6 +2140,30 @@ export default function App() {
               screenSyncStatus={screenSyncStatus}
               syncingScreen={syncingScreen}
               onForceSyncScreenFromConversation={() => void syncScreenFromConversation()}
+              onInspectTurnDeleteImpact={(turnId) =>
+                analyzeTurnDeletionImpact(getLatestActiveBranch(), turnId)
+              }
+              onConfirmDeleteTurn={(turnId, updateDesign) => {
+                mutateActiveBranch((b) => deleteCommentaryTurnWithImpact(b, turnId, updateDesign));
+                flashScreenSyncBadge(
+                  updateDesign
+                    ? '🗑 Deleted turn & reverted linked design inputs'
+                    : '🗑 Deleted chat entry (kept locked design)'
+                );
+              }}
+              onPruneNonDesignChatter={() => {
+                let pruned = 0;
+                mutateActiveBranch((b) => {
+                  const res = pruneNonDesignChatter(b);
+                  pruned = res.prunedCount;
+                  return res.nextBranch;
+                });
+                flashScreenSyncBadge(
+                  pruned > 0
+                    ? `🧹 Pruned ${pruned} non-design chatter turn(s)`
+                    : '✓ No non-design chatter to prune'
+                );
+              }}
               onSubmitCommentaryTurn={(txt) => void handleCommentarySubmit(txt)}
             />
           </div>
@@ -2189,6 +2292,32 @@ export default function App() {
           }}
           activeVoiceSpecialistId={activeVoiceSpecialistId}
           onHandoffToSpecialistVoice={(agentId) => handleHandoffToSpecialistVoice(agentId)}
+          playbook={playbook}
+          systemRag={systemRag}
+          onOpenPlaybooksModal={() => setPlaybooksModalOpen(true)}
+          onRecalculateAllQueuedWaves={() => {
+            mutateActiveBranch((b) => recalculateAllQueuedWaves(b));
+            flashScreenSyncBadge('🟢 Recalculated All Queued Waves — System Synced');
+          }}
+          onChangeSyncMode={(mode) => {
+            mutateActiveBranch((b) => setDesignSyncMode(b, mode));
+            flashScreenSyncBadge(
+              mode === 'auto_cascade'
+                ? '⚡ Switched to Auto-Cascade Mode'
+                : '📋 Switched to Manual Queue Mode'
+            );
+          }}
+          onUpdateSiteMdc={(patch: Partial<SiteMdcDesignInput>) => {
+            mutateActiveBranch((b) => updateSiteMdcDesignAndSync(b, patch));
+          }}
+          onApplyPueChoice={(choice) => {
+            mutateActiveBranch((b) => applyPueReconciliationChoice(b, choice, playbook));
+            flashScreenSyncBadge(
+              choice === 'adopt_engineered'
+                ? '⚡ Adopted Site-Engineered PUE & Re-Synced'
+                : '✓ Kept Expected Contractual PUE'
+            );
+          }}
           onIssuePrincipalRework={(agentId: SpecialistAgentId, directive: string) => {
             mutateActiveBranch((b) => issuePrincipalReworkDirective(b, agentId, directive));
           }}
@@ -2235,6 +2364,17 @@ export default function App() {
         persona={principalPersona}
         siteCity={activeBranch.intakeLedger?.locationCity || 'Mumbai'}
         onUpdateProfile={(patch) => updateDealAdvisorProfile((prev) => ({ ...prev, ...patch }))}
+      />
+
+      {/* ENGINEERING PLAYBOOKS & RULES STUDIO (PHASE B4A) */}
+      <PlaybooksModal
+        isOpen={playbooksModalOpen}
+        playbook={playbook}
+        onUpdatePlaybook={(nextPb) => {
+          setPlaybook(nextPb);
+          savePlaybookSet(nextPb);
+        }}
+        onClose={() => setPlaybooksModalOpen(false)}
       />
 
       {/* MASTER CATALOG STUDIO MODAL (PHASE B HARDWARE REFERENCE) */}

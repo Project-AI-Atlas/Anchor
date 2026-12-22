@@ -4,6 +4,7 @@ import {
   createEmptyIntakeLedger,
   evaluateCalculationLedger,
   mergeIntakeLedgerPatch,
+  type IntakeFieldKey,
   type IntakeLedgerPatch,
 } from './calculationLedger';
 import {
@@ -16,6 +17,12 @@ import {
   evaluateNetworkFabricDesign,
   type NetworkFabricDesignInput,
 } from './networkFabricEngine';
+import { getPlaybookRuleValue, type AnchorPlaybookSet } from './playbooksEngine';
+import {
+  createDefaultSiteMdcInput,
+  evaluateSiteThermalAndPue,
+  type SiteMdcDesignInput,
+} from './siteGeographyAshraeEngine';
 import {
   evaluateStrategyWorkloadPhysics,
   type StrategyWorkloadInput,
@@ -26,6 +33,7 @@ import type {
   AgentRuntimeState,
   AgentSpecDefinition,
   AgentWaveId,
+  DesignSyncMode,
   ImpactBlastRadiusReport,
   PursuitBranchPayload,
   PursuitCheckpointDiff,
@@ -33,6 +41,7 @@ import type {
   PursuitWorkspaceState,
   SpecialistAgentId,
   StagedChangeProposal,
+  SystemSyncRagStatus,
   UpstreamHandoffDigest,
 } from './pursuitTypes';
 
@@ -756,6 +765,131 @@ function buildPhaseAPlaceholderOutput(
           sourcingTier: row.tier,
           phaseBModelingNote: row.note,
         })),
+      },
+    };
+  }
+
+  if (spec.agentId === 'role_7_mdc' && branch.strategyPhysics) {
+    const csInput =
+      branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics);
+    const netInput =
+      branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics);
+    const mdcInput = branch.siteMdcDesign ?? createDefaultSiteMdcInput();
+    const siteEval = evaluateSiteThermalAndPue({
+      locationCity: branch.intakeLedger?.locationCity,
+      intakeLedger: branch.intakeLedger,
+      strategyPhysics: branch.strategyPhysics,
+      computeDesign: csInput,
+      networkDesign: netInput,
+      siteMdcInput: mdcInput,
+    });
+
+    return {
+      agentId: spec.agentId,
+      outputVersionTag: outVer,
+      basedOnStrategyVersion: strat.versionTag,
+      basedOnReqSetVersion: branch.reqSetVersionTag,
+      basedOnReqVersions: reqVerMap,
+      basedOnUpstreamVersions: upVerMap,
+      publishedAt: now,
+      macro: {
+        headline: `${siteEval.siteProfile.displayName} · Engineered PUE ${siteEval.engineeredAnnualPue} (Peak ${siteEval.engineeredPeakSummerPue}) · ${siteEval.freeCoolingHoursPct}% Free Cooling`,
+        kpis: [
+          {
+            label: 'ENGINEERED PUE',
+            value: `${siteEval.engineeredAnnualPue} Annual (Peak ${siteEval.engineeredPeakSummerPue})`,
+            tag: siteEval.pueDriftExceedsThreshold ? 'ASSUMED' : 'CONFIRMED',
+          },
+          {
+            label: 'ASHRAE 0.4% SITE',
+            value: `${siteEval.effectiveDesignDryBulbC}°C DB / ${siteEval.effectiveDesignWetBulbC}°C WB (${siteEval.effectiveElevationMeters}m)`,
+            tag: siteEval.isMatchedSiteDb ? 'CONFIRMED' : 'ASSUMED',
+          },
+          {
+            label: 'DLC / AC HEAT SPLIT',
+            value: `${siteEval.dlcLiquidItKw.toLocaleString()} kW DLC · ${siteEval.airCooledItKw.toLocaleString()} kW AC`,
+            tag: 'CONFIRMED',
+          },
+        ],
+        primaryTradeOffPlaceholder: siteEval.recommendationHeadline,
+        openCustomerInput: siteEval.pueDriftExceedsThreshold
+          ? `Site-Engineered PUE (${siteEval.engineeredAnnualPue}) differs from your expected ${siteEval.contractualTargetPue}. Confirm whether to Keep Contractual PUE or Adopt Site-Engineered PUE.`
+          : `Confirm BnM (Single vs Separate DLC/AC Hall) or MDC (Isolated vs Cut-and-Joined Containers) enclosure mode.`,
+        downstreamInterfaceSummary: `WBS-3.1 Site & Thermal Handoff: ${siteEval.siteProfile.displayName} (${siteEval.siteProfile.seismicZone}), Engineered PUE ${siteEval.engineeredAnnualPue}, ${siteEval.totalParasiticOverheadKw} kW facility overhead, Est. Power OpEx ₹${siteEval.estimatedAnnualPowerCostInrCr} Cr/yr @ ₹${siteEval.effectiveTariffInrPerKwh}/kWh.`,
+      },
+      deepDive: {
+        architectureVisualSlotTitle: `Site Geography, ASHRAE Climate Bins & Evolving PUE Profile (${siteEval.siteProfile.displayName})`,
+        architectureLoremPlaceholder: [
+          `SITE PROFILE: ${siteEval.siteProfile.displayName} (${siteEval.siteProfile.regionLabel})`,
+          `ELEVATION & AIR DENSITY: ${siteEval.effectiveElevationMeters} m (ρ = ${siteEval.effectiveAirDensityFactor}) · ${siteEval.seismicDesignFlag}`,
+          `ASHRAE 0.4% / 1% / 2%: ${siteEval.effectiveDesignDryBulbC}°C / ${siteEval.siteProfile.ashraeDesign10DryBulbC}°C / ${siteEval.siteProfile.ashraeDesign20DryBulbC}°C Dry-Bulb (WB ${siteEval.effectiveDesignWetBulbC}°C)`,
+          `ANNUAL COOLING HOURS: ${siteEval.freeCoolingHoursPct}% Dry Free-Cooling | ${siteEval.adiabaticTrimHoursPct}% Adiabatic Trim | ${siteEval.mechanicalChillerHoursPct}% Mechanical Chiller`,
+          `IT HEAT SPLIT: ${siteEval.dlcLiquidItKw.toLocaleString()} kW DLC Liquid + ${siteEval.airCooledItKw.toLocaleString()} kW Air-Cooled (Storage, CPU & ${mdcInput.switchesAirCooled ? 'AC' : 'DLC-Assisted'} Switches)`,
+          `PARASITIC OVERHEAD: ${siteEval.dlcCoolingParasiticKw} kW DLC Cool + ${siteEval.acCoolingParasiticKw} kW AC CRAH + ${siteEval.electricalLossKw} kW Electrical (${mdcInput.electricalRedundancy.replace(/_/g, ' ').toUpperCase()}) + ${siteEval.lightingAndAuxKw} kW Aux = ${siteEval.totalParasiticOverheadKw} kW`,
+        ].join('\n'),
+        inputProcessOutputContract: {
+          inputsConsumed: [
+            `Site Location: ${siteEval.siteProfile.displayName} (ASHRAE 0.4% ${siteEval.effectiveDesignDryBulbC}°C DB)`,
+            `Wave B1+B2 Active IT Load: ${siteEval.totalActiveItKw.toLocaleString()} kW (${siteEval.dlcLiquidItKw} DLC / ${siteEval.airCooledItKw} AC)`,
+            `Cooling Plant: ${mdcInput.coolingPlant.replace(/_/g, ' ')} | Electrical: ${mdcInput.electricalRedundancy.replace(/_/g, ' ')}`,
+          ],
+          processEnginePhaseB: 'Phase B4A Live Site Geography, ASHRAE Climate & Bottom-Up PUE Engine (LIVE)',
+          outputsEmitted: [
+            `Engineered Annual PUE ${siteEval.engineeredAnnualPue} (Peak Summer ${siteEval.engineeredPeakSummerPue})`,
+            `Site Power OpEx Basis: ₹${siteEval.estimatedAnnualPowerCostInrCr} Cr/yr @ ₹${siteEval.effectiveTariffInrPerKwh}/kWh`,
+            siteEval.seismicDesignFlag,
+          ],
+        },
+        calculationsLoremPlaceholder: siteEval.calculationSteps
+          .map((s) => `Step ${s.stepNumber} (${s.title}): ${s.formulaDisplay} => ${s.resultDisplay}`)
+          .join('\n'),
+        calculationSteps: siteEval.calculationSteps,
+        tradeOffsPlaceholder: [
+          {
+            decisionArea: 'Contractual Expected PUE vs. Site-Engineered PUE',
+            chosenStub:
+              mdcInput.pueDecisionStatus === 'adopted_engineered'
+                ? `Adopted Site-Engineered PUE (${siteEval.engineeredAnnualPue})`
+                : `Expected / Contractual Baseline (${siteEval.contractualTargetPue ?? siteEval.engineeredAnnualPue})`,
+            alternativeStub:
+              mdcInput.pueDecisionStatus === 'adopted_engineered'
+                ? `Contractual Baseline (${siteEval.contractualTargetPue ?? 'N/A'})`
+                : `Site-Engineered PUE (${siteEval.engineeredAnnualPue})`,
+            rationalePlaceholder: siteEval.recommendationHeadline,
+          },
+          {
+            decisionArea: 'Electrical Redundancy (N+1 vs. 2N / N+N)',
+            chosenStub: mdcInput.electricalRedundancy.replace(/_/g, ' ').toUpperCase(),
+            alternativeStub: mdcInput.electricalRedundancy === 'two_n' ? 'N+1 Redundant' : '2N (N+N) Fault Tolerant',
+            rationalePlaceholder: `Electrical distribution losses account for ${siteEval.electricalLossKw} kW of facility parasitic load; 2N increases electrical losses ~2% over N+1 in exchange for full dual-bus fault tolerance.`,
+          },
+        ],
+        bomStubs: [
+          {
+            slotCode: 'WBS-3.1-THM-01',
+            subsystem: 'Warm-Water DLC Heat Rejection Plant (Dry Coolers + CDUs)',
+            placeholderSpec: `${mdcInput.coolingPlant.replace(/_/g, ' ')} · Sized for ${siteEval.dlcLiquidItKw.toLocaleString()} kW DLC @ ${siteEval.effectiveDesignDryBulbC}°C DB`,
+            qtyPlaceholder: `${Math.max(1, Math.ceil(siteEval.dlcLiquidItKw / 1200))} Cooling Skids (${siteEval.dlcCoolingParasiticKw} kW parasitic)`,
+            sourcingTier: 'Catalog Tier-1',
+            phaseBModelingNote: `${siteEval.freeCoolingHoursPct}% free cooling hours at ${siteEval.effectiveElevationMeters}m elevation`,
+          },
+          {
+            slotCode: 'WBS-3.1-THM-02',
+            subsystem: 'Air-Cooled CRAH / Precision DX Cooling (Storage, CPU & AC Switches)',
+            placeholderSpec: `Precision Air Cooling sized for ${siteEval.airCooledItKw.toLocaleString()} kW AC IT load`,
+            qtyPlaceholder: `${Math.max(1, Math.ceil(siteEval.airCooledItKw / 150))} CRAH/DX Units (${siteEval.acCoolingParasiticKw} kW parasitic)`,
+            sourcingTier: 'Catalog Tier-1',
+            phaseBModelingNote: mdcInput.switchesAirCooled ? 'Includes air-cooled network switch heat' : 'Covers residual air + storage + CPU nodes',
+          },
+          {
+            slotCode: 'WBS-3.1-ELC-01',
+            subsystem: `HT Transformer, Switchgear & Modular UPS (${mdcInput.electricalRedundancy.replace(/_/g, ' ').toUpperCase()})`,
+            placeholderSpec: `Sized for ${Math.round(siteEval.totalActiveItKw * siteEval.engineeredPeakSummerPue).toLocaleString()} kW peak facility draw`,
+            qtyPlaceholder: `1 Lot (${siteEval.electricalLossKw} kW distribution loss)`,
+            sourcingTier: 'Catalog Tier-1',
+            phaseBModelingNote: siteEval.seismicDesignFlag,
+          },
+        ],
       },
     };
   }
@@ -1601,13 +1735,21 @@ export function processUnstructuredCommentaryTurn(
   const low = clean.toLowerCase();
   const now = new Date().toISOString();
 
+  const userTurnId = `cm-${Date.now()}-user`;
+  const curLedgerPreview =
+    next.intakeLedger ?? createEmptyIntakeLedger(next.strategy.clientName, 'ai_factory');
+  const previewExt = extractIntakeLedgerPatchFromUtterance(clean, curLedgerPreview);
+  const linkedFieldKeys = deriveLinkedIntakeFields(previewExt.ledgerPatch);
+
   next.commentary.push({
-    id: `cm-${Date.now()}-user`,
+    id: userTurnId,
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'user_turn',
     fromActor: 'User',
     message: clean,
+    linkedFieldKeys: linkedFieldKeys.length > 0 ? linkedFieldKeys : undefined,
+    isDecisionSummary: linkedFieldKeys.length > 0,
   });
 
   const isPostFreeze =
@@ -1672,42 +1814,55 @@ export function processUnstructuredCommentaryTurn(
     }
   }
 
+  const isMeaningful =
+    ledgerExt.hasLedgerChange ||
+    extracted.hasPhysicsChange ||
+    isMeaningfulRequirementUtterance(clean);
+
   const openClarifyIdx = next.requirements.findIndex(
     (r) => r.provenance === 'open_clarification'
   );
-  if (openClarifyIdx >= 0 && clean.length >= 6) {
-    const item = next.requirements[openClarifyIdx];
-    next.requirements[openClarifyIdx] = {
-      ...item,
-      statement: `${item.statement} (Confirmed: ${clean})`,
-      provenance: 'confirmed_user',
-      version: item.version + 1,
-      updatedAt: now,
-      lastChangeNote: 'Confirmed via Running Commentary',
-    };
-    extractedIds.push(item.reqId);
-  } else {
-    const newReqId = `REQ-00${next.requirements.length + 1}`;
-    const isEnv =
-      low.includes('container') ||
-      low.includes('cooling') ||
-      low.includes('power') ||
-      low.includes('mw') ||
-      low.includes('rugged');
-    next.requirements.push({
-      reqId: newReqId,
-      category: isEnv ? 'environment_site' : 'workload_latency',
-      title: isEnv ? 'Captured Facility / Fleet Constraint' : 'Captured Workload & SLA Requirement',
-      statement: clean,
-      targetMetric: clean.slice(0, 38),
-      provenance: 'confirmed_user',
-      assignedAgentIds: isEnv
-        ? ['role_7_mdc', 'role_6a_compute', 'role_2_ops']
-        : ['role_4_workload', 'role_6a_compute', 'role_5_runtime_storage', 'role_6b_network'],
-      version: 1,
-      updatedAt: now,
-    });
-    extractedIds.push(newReqId);
+  if (isMeaningful) {
+    if (openClarifyIdx >= 0 && clean.length >= 10) {
+      const item = next.requirements[openClarifyIdx];
+      next.requirements[openClarifyIdx] = {
+        ...item,
+        statement: `${item.statement} (Confirmed: ${clean})`,
+        provenance: 'confirmed_user',
+        version: item.version + 1,
+        updatedAt: now,
+        lastChangeNote: 'Confirmed via Running Commentary',
+      };
+      extractedIds.push(item.reqId);
+    } else {
+      const newReqId = `REQ-00${next.requirements.length + 1}`;
+      const isEnv =
+        low.includes('container') ||
+        low.includes('cooling') ||
+        low.includes('power') ||
+        low.includes('mw') ||
+        low.includes('pue') ||
+        low.includes('rugged');
+      next.requirements.push({
+        reqId: newReqId,
+        category: isEnv ? 'environment_site' : 'workload_latency',
+        title: isEnv ? 'Captured Facility / Power Constraint' : 'Captured Architecture Requirement',
+        statement: clean,
+        targetMetric: clean.slice(0, 42),
+        provenance: 'confirmed_user',
+        assignedAgentIds: isEnv
+          ? ['role_7_mdc', 'role_4_workload', 'role_6a_compute']
+          : ['role_4_workload', 'role_6a_compute', 'role_5_runtime_storage', 'role_6b_network'],
+        version: 1,
+        updatedAt: now,
+      });
+      extractedIds.push(newReqId);
+    }
+    const uTurn = next.commentary.find((c) => c.id === userTurnId);
+    if (uTurn) {
+      uTurn.linkedReqIds = [...extractedIds];
+      uTurn.isDecisionSummary = true;
+    }
   }
 
   next.stageStatus = 'clarifying';
@@ -1717,33 +1872,39 @@ export function processUnstructuredCommentaryTurn(
     (r) => r.provenance === 'open_clarification'
   );
 
-  const ledgerEval = next.intakeLedger ? evaluateCalculationLedger(next.intakeLedger) : null;
-  const consultativeReply =
-    ledgerEval && ledgerEval.gateStatus === 'calculated' && ledgerEval.computed
-      ? `Locked into ${extractedIds.join(', ')}. Verified Step-by-Step Result: ${ledgerEval.computed.wholeRacks} full racks · ${ledgerEval.computed.totalGpus.toLocaleString()} GPUs (${ledgerEval.computed.actualComputeKwConsumed.toLocaleString()} kW Compute IT, ${ledgerEval.computed.unallocatedComputeHeadroomKw} kW headroom).`
-      : ledgerEval && ledgerEval.missingBlocks.length > 0
-        ? `Captured into ${extractedIds.join(', ')}. ${ledgerEval.missingSummaryPrompt}`
-        : remainingOpen.length > 0
-          ? `Captured into ${extractedIds.join(', ')}. Swing clarification on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement}`
-          : `Captured into ${extractedIds.join(', ')}. Ready to run Step-by-Step Calculation or Freeze Requirements.`;
+  if (isMeaningful) {
+    const ledgerEval = next.intakeLedger ? evaluateCalculationLedger(next.intakeLedger) : null;
+    const reqTag = extractedIds.length > 0 ? ` (${extractedIds.join(', ')})` : '';
+    const consultativeReply =
+      ledgerEval && ledgerEval.gateStatus === 'calculated' && ledgerEval.computed
+        ? `Locked inputs${reqTag}. Verified Step-by-Step Result: ${ledgerEval.computed.wholeRacks} full racks · ${ledgerEval.computed.totalGpus.toLocaleString()} GPUs (${ledgerEval.computed.actualComputeKwConsumed.toLocaleString()} kW Compute IT, ${ledgerEval.computed.unallocatedComputeHeadroomKw} kW headroom).`
+        : ledgerEval && ledgerEval.missingBlocks.length > 0
+          ? `Recorded${reqTag}. ${ledgerEval.missingSummaryPrompt}`
+          : remainingOpen.length > 0
+            ? `Recorded${reqTag}. Swing clarification on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement}`
+            : `Recorded${reqTag}. Ready to run Step-by-Step Calculation or Freeze Requirements.`;
 
-  next.commentary.push({
-    id: `cm-${Date.now()}-reply`,
-    timestamp: now,
-    pursuitVersionTag: next.pursuitVersionTag,
-    kind: 'agent_consultative',
-    fromActor: 'Role 1 · Vision Partner & Principal Architect',
-    toActor: 'User',
-    message: consultativeReply,
-    relatedReqIds: extractedIds,
-    quickReplies:
-      remainingOpen.length > 0
-        ? [
-            'Local edge loop inside each container; intermittent 5G/SATCOM sync',
-            '5-Year turnkey sustainment with regional depot spares',
-          ]
-        : undefined,
-  });
+    next.commentary.push({
+      id: `cm-${Date.now()}-reply`,
+      timestamp: now,
+      pursuitVersionTag: next.pursuitVersionTag,
+      kind: 'agent_consultative',
+      fromActor: 'Principal Architect',
+      toActor: 'User',
+      message: consultativeReply,
+      relatedReqIds: extractedIds,
+      linkedFieldKeys: linkedFieldKeys.length > 0 ? linkedFieldKeys : undefined,
+      linkedReqIds: extractedIds.length > 0 ? extractedIds : undefined,
+      isDecisionSummary: true,
+      quickReplies:
+        remainingOpen.length > 0
+          ? [
+              'Local edge loop inside each container; intermittent 5G/SATCOM sync',
+              '5-Year turnkey sustainment with regional depot spares',
+            ]
+          : undefined,
+    });
+  }
 
   return next;
 }
@@ -2007,6 +2168,7 @@ export function updateIntakeLedgerAndSync(
   opts?: {
     provenance?: 'user_locked' | 'assumed_by_request';
     applyExplicitAssumptions?: boolean;
+    forceCascadeNow?: boolean;
   }
 ): PursuitBranchPayload {
   const next = deepClone(branch);
@@ -2074,37 +2236,52 @@ export function updateIntakeLedgerAndSync(
       };
     }
 
-    // TRUE TOPOLOGICAL WATERFALL: Re-execute every already-published track in Wave A -> B1 -> B2 -> C -> D order
-    // so downstream panels immediately show the newly refined math with ZERO leftover old calculations!
+    // Refresh Wave A immediately; for downstream published waves, respect syncMode ('manual_queue' vs 'auto_cascade')!
+    const useManualQueue = next.syncMode === 'manual_queue' && !opts?.forceCascadeNow;
     const orderedWaves: AgentWaveId[] = ['wave_a', 'wave_b1', 'wave_b2', 'wave_c', 'wave_d'];
     const cascadedIds: SpecialistAgentId[] = [];
+    const queuedDownstreamWaves = new Set<AgentWaveId>();
+
     orderedWaves.forEach((wId) => {
       AGENT_DAG_SPECS.filter((s) => s.wave === wId).forEach((spec) => {
         const st = next.agents[spec.agentId];
-        if (st.output !== null) {
-          const freshUpstreams: UpstreamHandoffDigest[] = spec.dependsOn
-            .map((depId) => {
-              const depSpec = getAgentSpec(depId);
-              const depOut = next.agents[depId].output;
-              if (!depOut) return null;
-              return {
-                fromAgentId: depId,
-                fromRoleLabel: depSpec.roleLabel,
-                fromOutputVersion: depOut.outputVersionTag,
-                interfaceContractNote: depOut.macro.downstreamInterfaceSummary,
-              };
-            })
-            .filter((x): x is UpstreamHandoffDigest => x !== null);
-          st.memory.upstreamInputsReceived = freshUpstreams;
-          const prevNum = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
-          st.output = buildPhaseAPlaceholderOutput(spec, next, freshUpstreams, prevNum);
-          st.status = 'published';
-          st.staleReason = null;
-          st.conflictDetail = null;
-          cascadedIds.push(spec.agentId);
+        if (st.status === 'dormant_opt_in' || st.output === null) return;
+        if (useManualQueue && wId !== 'wave_a') {
+          st.status = 'out_of_sync';
+          st.staleReason = `Queued upstream change (${updatedLedger.totalFacilityMw} MW / PUE ${evalRes.computed!.effectivePueRatio}) — click Recalculate All Waves`;
+          queuedDownstreamWaves.add(wId);
+          return;
         }
+        const freshUpstreams: UpstreamHandoffDigest[] = spec.dependsOn
+          .filter((depId) => next.agents[depId].status !== 'dormant_opt_in' && next.agents[depId].output !== null)
+          .map((depId) => ({
+            fromAgentId: depId,
+            fromRoleLabel: getAgentSpec(depId).roleLabel,
+            fromOutputVersion: next.agents[depId].output!.outputVersionTag,
+            interfaceContractNote: next.agents[depId].output!.macro.downstreamInterfaceSummary,
+          }));
+        st.memory.upstreamInputsReceived = freshUpstreams;
+        const prevNum = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
+        st.output = buildPhaseAPlaceholderOutput(spec, next, freshUpstreams, prevNum);
+        st.status = 'published';
+        st.staleReason = null;
+        st.conflictDetail = null;
+        cascadedIds.push(spec.agentId);
       });
     });
+
+    if (queuedDownstreamWaves.size > 0) {
+      next.pendingSyncQueue = (next.pendingSyncQueue || []).concat([
+        {
+          id: `pq-${Date.now()}`,
+          timestamp: now,
+          summary: `Refined sizing (${updatedLedger.totalFacilityMw} MW · PUE ${evalRes.computed.effectivePueRatio} → ${evalRes.computed.wholeRacks} Racks)`,
+          severity: 'high_impact',
+          impactedWaves: Array.from(queuedDownstreamWaves),
+        },
+      ]);
+      next.designDocument.cosCompiledMarkdown = null;
+    }
 
     if (cascadedIds.length > 0) {
       // Clear stale compiled proposal Markdown so old numbers are never displayed in Stage 7!
@@ -2314,4 +2491,466 @@ export function toggleOptionalSpecialist(
   });
 
   return next;
+}
+
+
+export function isMeaningfulRequirementUtterance(text: string): boolean {
+  const clean = (text || '').trim();
+  if (clean.length < 12) return false;
+  const low = clean.toLowerCase().replace(/[.?!,]+$/g, '').trim();
+
+  const fillerExact = new Set([
+    'understood', 'ok', 'okay', 'got it', 'yes', 'no', 'sure', 'thanks', 'thank you',
+    'hello', 'hi', 'are you there', 'can you hear me', 'what next', "what's next",
+    'whats next', 'go ahead', 'continue', 'proceed', 'sounds good', 'makes sense',
+    'right', 'correct', 'fine', 'strategy know',
+  ]);
+  if (fillerExact.has(low)) return false;
+
+  if (
+    /^(what|how|can you|do you|are you|who|where|why)\b/i.test(low) &&
+    !/(\d+|mw|kw|pue|sla|gpu|rack|gb|tb|ms|ghz|gbps|fiber|copper|dac|aec|nvl|mi4|hgx|h200|b200|ashrae|seismic|sovereign|air.?gap|container|bnm|chiller|cdu|ups|2n|n\+1)/i.test(
+      low
+    )
+  ) {
+    return false;
+  }
+
+  return /(\d+|mw|kw|pue|sla|gpu|rack|storage|network|switch|cable|fiber|copper|infiniband|roce|nvme|kv|maas|gpuaas|agentic|sovereign|enclave|air.?gap|hsm|dva|container|mdc|bnm|hall|cooling|dlc|chiller|ashrae|ups|2n|redundan|seismic|latency|ms|gbps|tb|budget|horizon|year|location|site|mumbai|chennai|dharamshala|himachal|delhi|guwahati|bengaluru|hyderabad|pune)/i.test(
+    low
+  );
+}
+
+function deriveLinkedIntakeFields(patch: IntakeLedgerPatch): IntakeFieldKey[] {
+  const keys: IntakeFieldKey[] = [];
+  if (patch.clientName !== undefined) keys.push('clientName');
+  if (patch.locationCity !== undefined) keys.push('locationCity');
+  if (patch.contractHorizonYears !== undefined) keys.push('contractHorizonYears');
+  if (patch.totalFacilityMw !== undefined) keys.push('totalFacilityMw');
+  if (patch.pueValue !== undefined || patch.pueMode !== undefined) keys.push('pue');
+  if (patch.slaAllowancePct !== undefined) keys.push('slaAllowancePct');
+  if (patch.nonComputeOverheadPct !== undefined) keys.push('nonComputeOverheadPct');
+  if (patch.workloadBuckets !== undefined || patch.upsertBucket !== undefined) {
+    keys.push('workloadBuckets');
+  }
+  if (
+    patch.acceleratorPresetId !== undefined ||
+    patch.acceleratorLabel !== undefined ||
+    patch.gpusPerRack !== undefined ||
+    patch.kwPerRack !== undefined
+  ) {
+    keys.push('acceleratorAndRack');
+  }
+  return keys;
+}
+
+export interface TurnDeletionImpactReport {
+  turnId: string;
+  turnText: string;
+  hasDesignImpact: boolean;
+  impactedFields: IntakeFieldKey[];
+  impactedReqIds: string[];
+  impactedWaveLabels: string[];
+  summaryNote: string;
+}
+
+export function analyzeTurnDeletionImpact(
+  branch: PursuitBranchPayload,
+  turnId: string
+): TurnDeletionImpactReport {
+  const entry = branch.commentary.find((c) => c.id === turnId);
+  if (!entry) {
+    return {
+      turnId,
+      turnText: '',
+      hasDesignImpact: false,
+      impactedFields: [],
+      impactedReqIds: [],
+      impactedWaveLabels: [],
+      summaryNote: 'Entry not found.',
+    };
+  }
+
+  const fields = new Set<IntakeFieldKey>(entry.linkedFieldKeys || []);
+  const reqIds = new Set<string>([...(entry.linkedReqIds || []), ...(entry.relatedReqIds || [])]);
+
+  if (fields.size === 0 && entry.kind === 'user_turn' && branch.intakeLedger) {
+    const ext = extractIntakeLedgerPatchFromUtterance(entry.message, branch.intakeLedger);
+    deriveLinkedIntakeFields(ext.ledgerPatch).forEach((k) => fields.add(k));
+  }
+
+  const activeReqIds = Array.from(reqIds).filter((id) =>
+    branch.requirements.some((r) => r.reqId === id)
+  );
+  const activeFields = Array.from(fields).filter(
+    (k) => branch.intakeLedger && branch.intakeLedger.fieldProvenance[k] !== 'missing'
+  );
+
+  const hasDesignImpact = activeFields.length > 0 || activeReqIds.length > 0;
+  const impactedWaveLabels: string[] = [];
+  if (activeFields.length > 0) {
+    impactedWaveLabels.push('Wave A (Sizing Ledger)', 'Wave B1 (Compute)', 'Wave B2 (Network)', 'Wave C (MDC/PUE)');
+  } else if (activeReqIds.length > 0) {
+    impactedWaveLabels.push('Requirements Register & Assigned Specialists');
+  }
+
+  return {
+    turnId,
+    turnText: entry.message,
+    hasDesignImpact,
+    impactedFields: activeFields,
+    impactedReqIds: activeReqIds,
+    impactedWaveLabels,
+    summaryNote: hasDesignImpact
+      ? `Deleting this turn impacts ${[
+          activeFields.length > 0 ? `locked field(s): ${activeFields.join(', ')}` : '',
+          activeReqIds.length > 0 ? `requirement(s): ${activeReqIds.join(', ')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' and ')}.`
+      : 'No active design parameters depend on this turn — safe to delete cleanly.',
+  };
+}
+
+export function deleteCommentaryTurnWithImpact(
+  branch: PursuitBranchPayload,
+  turnId: string,
+  updateDesign: boolean
+): PursuitBranchPayload {
+  const report = analyzeTurnDeletionImpact(branch, turnId);
+  let next = deepClone(branch);
+  next.commentary = next.commentary.filter((c) => c.id !== turnId);
+
+  if (!updateDesign || !report.hasDesignImpact) {
+    return next;
+  }
+
+  if (report.impactedReqIds.length > 0) {
+    const dropSet = new Set(report.impactedReqIds);
+    next.requirements = next.requirements.filter((r) => !dropSet.has(r.reqId));
+    next = syncRequirementsIntoAgentMemory(next);
+  }
+
+  if (report.impactedFields.length > 0 && next.intakeLedger) {
+    const clearPatch: IntakeLedgerPatch = {};
+    report.impactedFields.forEach((f) => {
+      if (f === 'locationCity') clearPatch.locationCity = null;
+      if (f === 'contractHorizonYears') clearPatch.contractHorizonYears = null;
+      if (f === 'totalFacilityMw') clearPatch.totalFacilityMw = null;
+      if (f === 'pue') clearPatch.pueValue = null;
+      if (f === 'slaAllowancePct') clearPatch.slaAllowancePct = null;
+      if (f === 'nonComputeOverheadPct') clearPatch.nonComputeOverheadPct = null;
+      if (f === 'workloadBuckets') clearPatch.workloadBuckets = [];
+      if (f === 'acceleratorAndRack') {
+        clearPatch.gpusPerRack = null;
+        clearPatch.kwPerRack = null;
+      }
+    });
+    next = updateIntakeLedgerAndSync(next, clearPatch, { provenance: 'user_locked' });
+  }
+
+  next.pendingSyncQueue = (next.pendingSyncQueue || []).concat([
+    {
+      id: `pq-del-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      summary: `Reverted deleted chat inputs (${report.impactedFields.join(', ') || report.impactedReqIds.join(', ')})`,
+      severity: 'high_impact',
+      impactedWaves: ['wave_a', 'wave_b1', 'wave_b2', 'wave_c'],
+    },
+  ]);
+
+  return next;
+}
+
+export function pruneNonDesignChatter(branch: PursuitBranchPayload): {
+  nextBranch: PursuitBranchPayload;
+  prunedCount: number;
+} {
+  const next = deepClone(branch);
+  const kept = next.commentary.filter((entry, idx) => {
+    if (
+      idx === 0 ||
+      entry.isDecisionSummary ||
+      entry.kind === 'agent_handoff' ||
+      entry.kind === 'principal_impact' ||
+      entry.kind === 'cos_milestone'
+    ) {
+      return true;
+    }
+    const impact = analyzeTurnDeletionImpact(branch, entry.id);
+    return impact.hasDesignImpact;
+  });
+  const prunedCount = next.commentary.length - kept.length;
+  next.commentary = kept;
+  return { nextBranch: next, prunedCount };
+}
+
+export function updateSiteMdcDesignAndSync(
+  branch: PursuitBranchPayload,
+  patch: Partial<SiteMdcDesignInput>
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const baseMdc = next.siteMdcDesign ?? createDefaultSiteMdcInput();
+  next.siteMdcDesign = {
+    ...baseMdc,
+    ...patch,
+    pueDecisionStatus:
+      patch.pueDecisionStatus !== undefined ? patch.pueDecisionStatus : 'pending_review',
+  };
+
+  const mdcSpec = getAgentSpec('role_7_mdc');
+  const mdcState = next.agents.role_7_mdc;
+  const freshUp: UpstreamHandoffDigest[] = mdcSpec.dependsOn
+    .filter((d) => next.agents[d].status !== 'dormant_opt_in' && next.agents[d].output !== null)
+    .map((d) => ({
+      fromAgentId: d,
+      fromRoleLabel: getAgentSpec(d).roleLabel,
+      fromOutputVersion: next.agents[d].output!.outputVersionTag,
+      interfaceContractNote: next.agents[d].output!.macro.downstreamInterfaceSummary,
+    }));
+  const prevVer = mdcState.output
+    ? Number(mdcState.output.outputVersionTag.split('.').pop() || '0') + 1
+    : 0;
+  mdcState.memory.upstreamInputsReceived = freshUp;
+  mdcState.output = buildPhaseAPlaceholderOutput(mdcSpec, next, freshUp, prevVer);
+  mdcState.status = 'published';
+  mdcState.staleReason = null;
+
+  if (next.agents.role_10_finance.output !== null) {
+    if (next.syncMode === 'manual_queue') {
+      next.agents.role_10_finance.status = 'out_of_sync';
+      next.agents.role_10_finance.staleReason = 'Updated Site Thermal / Electrical Plant (WBS-3.1)';
+      next.pendingSyncQueue = (next.pendingSyncQueue || []).concat([
+        {
+          id: `pq-mdc-${Date.now()}`,
+          timestamp: now,
+          summary: `Updated WBS-3.1 Site Cooling/Electrical (${next.siteMdcDesign.coolingPlant.replace(/_/g, ' ')}, ${next.siteMdcDesign.electricalRedundancy.replace(/_/g, ' ')})`,
+          severity: 'minor',
+          impactedWaves: ['wave_d'],
+        },
+      ]);
+    } else {
+      const fSpec = getAgentSpec('role_10_finance');
+      const fVer = Number(next.agents.role_10_finance.output.outputVersionTag.split('.').pop() || '0') + 1;
+      next.agents.role_10_finance.output = buildPhaseAPlaceholderOutput(
+        fSpec,
+        next,
+        next.agents.role_10_finance.memory.upstreamInputsReceived,
+        fVer
+      );
+      next.agents.role_10_finance.status = 'published';
+    }
+  }
+  return next;
+}
+
+export function applyPueReconciliationChoice(
+  branch: PursuitBranchPayload,
+  choice: 'keep_contractual' | 'adopt_engineered',
+  playbook?: AnchorPlaybookSet
+): PursuitBranchPayload {
+  let next = deepClone(branch);
+  const baseMdc = next.siteMdcDesign ?? createDefaultSiteMdcInput();
+  const csIn = next.computeStorageDesign ?? createDefaultComputeStorageInput(next.strategyPhysics);
+  const netIn = next.networkFabricDesign ?? createDefaultNetworkFabricInput(next.strategyPhysics);
+
+  const siteEval = evaluateSiteThermalAndPue({
+    locationCity: next.intakeLedger?.locationCity,
+    intakeLedger: next.intakeLedger,
+    strategyPhysics: next.strategyPhysics,
+    computeDesign: csIn,
+    networkDesign: netIn,
+    siteMdcInput: baseMdc,
+    playbook,
+  });
+
+  if (choice === 'keep_contractual') {
+    next.siteMdcDesign = { ...baseMdc, pueDecisionStatus: 'keep_contractual' };
+    next.commentary.push({
+      id: `cm-pue-keep-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      pursuitVersionTag: next.pursuitVersionTag,
+      kind: 'agent_consultative',
+      fromActor: 'MDC, Site Climate & MEP Architect (WBS-3.1)',
+      message: `Kept Contractual Expected PUE (${siteEval.contractualTargetPue ?? 'Locked'}) as design baseline while logging Site-Engineered PUE (${siteEval.engineeredAnnualPue}) as reference buffer.`,
+      isDecisionSummary: true,
+    });
+    return next;
+  }
+
+  next.siteMdcDesign = { ...baseMdc, pueDecisionStatus: 'adopted_engineered' };
+  next = updateIntakeLedgerAndSync(
+    next,
+    {
+      pueMode: 'pue_ratio',
+      pueValue: siteEval.engineeredAnnualPue,
+      userConfirmedCalculation: true,
+    },
+    { provenance: 'user_locked', forceCascadeNow: true }
+  );
+  next.pendingSyncQueue = [];
+  next.commentary.push({
+    id: `cm-pue-adopt-${Date.now()}`,
+    timestamp: new Date().toISOString(),
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'agent_consultative',
+    fromActor: 'MDC, Site Climate & MEP Architect (WBS-3.1)',
+    message: `Adopted Site-Engineered Annual PUE (${siteEval.engineeredAnnualPue} for ${siteEval.siteProfile.displayName}) into Calculation Ledger and re-synced all published waves.`,
+    linkedFieldKeys: ['pue'],
+    isDecisionSummary: true,
+  });
+  return next;
+}
+
+export function recalculateAllQueuedWaves(branch: PursuitBranchPayload): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const orderedWaves: AgentWaveId[] = ['wave_a', 'wave_b1', 'wave_b2', 'wave_c', 'wave_d'];
+  const refreshed: SpecialistAgentId[] = [];
+
+  orderedWaves.forEach((wId) => {
+    AGENT_DAG_SPECS.filter((s) => s.wave === wId).forEach((spec) => {
+      const st = next.agents[spec.agentId];
+      if (st.status === 'dormant_opt_in' || st.output === null) return;
+      const freshUp: UpstreamHandoffDigest[] = spec.dependsOn
+        .filter((d) => next.agents[d].status !== 'dormant_opt_in' && next.agents[d].output !== null)
+        .map((d) => ({
+          fromAgentId: d,
+          fromRoleLabel: getAgentSpec(d).roleLabel,
+          fromOutputVersion: next.agents[d].output!.outputVersionTag,
+          interfaceContractNote: next.agents[d].output!.macro.downstreamInterfaceSummary,
+        }));
+      st.memory.upstreamInputsReceived = freshUp;
+      const nextVer = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
+      st.output = buildPhaseAPlaceholderOutput(spec, next, freshUp, nextVer);
+      st.status = 'published';
+      st.staleReason = null;
+      st.conflictDetail = null;
+      refreshed.push(spec.agentId);
+    });
+  });
+
+  next.pendingSyncQueue = [];
+  if (refreshed.length > 0) {
+    next.designDocument.cosCompiledMarkdown = null;
+    next.changeLog.unshift({
+      id: `cl-resync-${Date.now()}`,
+      versionTag: next.pursuitVersionTag,
+      timestamp: now,
+      layer: 'design',
+      summary: `Recalculated & synchronized ${refreshed.length} published specialist track(s) across Waves A → D.`,
+      impactedAgents: refreshed,
+      author: 'Principal Architect (System Sync)',
+    });
+  }
+  return next;
+}
+
+export function setDesignSyncMode(
+  branch: PursuitBranchPayload,
+  mode: DesignSyncMode
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  next.syncMode = mode;
+  if (mode === 'auto_cascade' && (next.pendingSyncQueue?.length || 0) > 0) {
+    return recalculateAllQueuedWaves(next);
+  }
+  return next;
+}
+
+export function evaluateSystemSyncRag(
+  branch: PursuitBranchPayload,
+  playbook?: AnchorPlaybookSet
+): SystemSyncRagStatus {
+  const reasons: string[] = [];
+  const queue = branch.pendingSyncQueue || [];
+  const redThreshold = getPlaybookRuleValue(playbook, 'GOV-02', 3);
+
+  const outOfSyncAgents = AGENT_DAG_SPECS.filter(
+    (s) =>
+      branch.agents[s.agentId].status === 'out_of_sync' ||
+      branch.agents[s.agentId].status === 'rework_requested'
+  );
+  const conflictAgents = AGENT_DAG_SPECS.filter(
+    (s) => branch.agents[s.agentId].status === 'conflict'
+  );
+
+  let needsPueDecision = false;
+  if (branch.intakeLedger) {
+    const ledgerEval = evaluateCalculationLedger(branch.intakeLedger);
+    if (ledgerEval.gateStatus === 'calculated' && ledgerEval.computed) {
+      const mdcIn = branch.siteMdcDesign ?? createDefaultSiteMdcInput();
+      if (mdcIn.pueDecisionStatus === 'pending_review') {
+        const siteEval = evaluateSiteThermalAndPue({
+          locationCity: branch.intakeLedger.locationCity,
+          intakeLedger: branch.intakeLedger,
+          strategyPhysics: branch.strategyPhysics,
+          computeDesign:
+            branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics),
+          networkDesign:
+            branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics),
+          siteMdcInput: mdcIn,
+          playbook,
+        });
+        if (siteEval.pueDriftExceedsThreshold) {
+          needsPueDecision = true;
+          reasons.push(
+            `Site-Engineered PUE (${siteEval.engineeredAnnualPue}) differs from Expected (${siteEval.contractualTargetPue}) — confirm choice`
+          );
+        }
+      }
+    }
+  }
+
+  if (conflictAgents.length > 0) {
+    reasons.push(
+      `${conflictAgents.length} conflict(s): ${conflictAgents.map((a) => a.wbsCode).join(', ')}`
+    );
+  }
+  if (outOfSyncAgents.length > 0) {
+    reasons.push(
+      `${outOfSyncAgents.length} stale track(s) need recalculation: ${outOfSyncAgents.map((a) => a.wbsCode).join(', ')}`
+    );
+  }
+  if (queue.length > 0) {
+    reasons.push(`${queue.length} queued change(s) pending cross-wave sync`);
+  }
+
+  const hasHighImpact = queue.some((q) => q.severity === 'high_impact');
+  if (
+    conflictAgents.length > 0 ||
+    outOfSyncAgents.length > 0 ||
+    hasHighImpact ||
+    queue.length >= redThreshold
+  ) {
+    return {
+      level: 'red',
+      label: `Stale (${Math.max(queue.length, outOfSyncAgents.length)} Pending) — Retrigger`,
+      reasons,
+      queuedCount: Math.max(queue.length, outOfSyncAgents.length),
+      needsPueDecision,
+      canExportCleanly: false,
+    };
+  }
+
+  if (needsPueDecision || queue.length > 0) {
+    return {
+      level: 'amber',
+      label: needsPueDecision ? 'Confirm PUE Choice' : `${queue.length} Pending · Review`,
+      reasons,
+      queuedCount: queue.length + (needsPueDecision ? 1 : 0),
+      needsPueDecision,
+      canExportCleanly: !needsPueDecision,
+    };
+  }
+
+  return {
+    level: 'green',
+    label: 'Synced',
+    reasons: ['All active waves, BOM lines & voice memory match your locked inputs.'],
+    queuedCount: 0,
+    needsPueDecision: false,
+    canExportCleanly: true,
+  };
 }
