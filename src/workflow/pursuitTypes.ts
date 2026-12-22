@@ -274,6 +274,8 @@ export interface PursuitBranchPayload {
   stageStatus: PursuitStageStatus;
   provisionalMomentumMode: boolean;
   strategy: VisionStrategyBrief;
+  /** False on a fresh blank deal until user speaks, types, or edits sizing inputs */
+  hasUserConfiguredPhysics?: boolean;
   strategyPhysics: StrategyWorkloadInput;
   computeStorageDesign: ComputeStorageDesignInput;
   requirements: PursuitRequirementItem[];

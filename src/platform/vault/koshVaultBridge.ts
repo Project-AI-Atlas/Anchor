@@ -1321,11 +1321,14 @@ export class KoshVaultBridge implements VaultBridgeLike {
     appId?: string;
     dealId?: string;
     agentRole?: string;
+    slot?: 'deep_synthesis' | 'decision_triage';
+    temperature?: number;
+    maxOutputTokens?: number;
   }): Promise<string | null> {
     if (!this.unlocked || this.keys.size === 0) return null;
     if (this.walletHardStop && this.spentUsd >= this.walletCapUsd) return null;
 
-    const requestedId = this.processMap.deep_synthesis;
+    const requestedId = params.slot === 'decision_triage' ? this.processMap.decision_triage : this.processMap.deep_synthesis;
     const resolvedId =
       requestedId === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : requestedId;
     const modelSpec =
@@ -1342,7 +1345,7 @@ export class KoshVaultBridge implements VaultBridgeLike {
 
     try {
       if (!useOpenRouter && modelSpec.protocol === 'google-gemini') {
-        const candidateModels = [modelSpec.id, 'gemini-2.5-pro', 'gemini-3.5-flash-lite'];
+        const candidateModels = params.slot === 'decision_triage' ? ['gemini-2.5-flash', 'gemini-3.5-flash-lite', modelSpec.id] : [modelSpec.id, 'gemini-2.5-pro', 'gemini-3.5-flash-lite'];
         for (let c = 0; c < candidateModels.length; c++) {
           const cid = candidateModels[c];
           const url = `${modelSpec.baseUrl}/models/${encodeURIComponent(cid)}:generateContent?key=${encodeURIComponent(key)}`;

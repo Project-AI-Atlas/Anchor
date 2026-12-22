@@ -11,6 +11,7 @@ export interface StrategyWorkloadStudioProps {
   physics: StrategyWorkloadInput;
   onUpdatePhysics: (patch: Partial<StrategyWorkloadInput>) => void;
   compactMode?: boolean;
+  isBlankUnconfigured?: boolean;
 }
 
 const POOL_BAR_COLORS: Record<string, string> = {
@@ -25,6 +26,7 @@ export const StrategyWorkloadStudio: React.FC<StrategyWorkloadStudioProps> = ({
   physics,
   onUpdatePhysics,
   compactMode = false,
+  isBlankUnconfigured = false,
 }) => {
   const result = useMemo(() => evaluateStrategyWorkloadPhysics(physics), [physics]);
   const ms = result.normalizedModelSelector;
@@ -157,6 +159,46 @@ export const StrategyWorkloadStudio: React.FC<StrategyWorkloadStudioProps> = ({
         </div>
       </div>
 
+      {isBlankUnconfigured ? (
+        <div
+          className="visual-panel-card"
+          style={{
+            borderStyle: 'dashed',
+            borderColor: 'var(--anvaya-accent)',
+            background: 'rgba(216, 82, 43, 0.04)',
+          }}
+        >
+          <strong style={{ fontSize: 13.8 }}>
+            Clean Blank Deal — Awaiting Your Sizing Inputs
+          </strong>
+          <div style={{ fontSize: 12.2, lineHeight: 1.5, opacity: 0.85 }}>
+            No assumed GPU counts, MW envelopes, or rack totals are calculated yet. Speak or type your customer mandate on the left (for example: <em>&ldquo;10 MW commercial AI factory, 50% bare metal, 30% MaaS, 20% agentic over 5 years&rdquo;</em>), or pick one of the 3 Sizing Paths above to calculate live hardware pools.
+          </div>
+          <div className="studio-kpi-strip">
+            <div className="studio-kpi-box">
+              <span className="mono-tag">MULTI-POOL COMPUTE</span>
+              <strong>—</strong>
+              <span className="mono-tag" style={{ fontSize: 9.6, opacity: 0.7 }}>Awaiting input</span>
+            </div>
+            <div className="studio-kpi-box">
+              <span className="mono-tag">POWER ENVELOPE</span>
+              <strong>—</strong>
+              <span className="mono-tag" style={{ fontSize: 9.6, opacity: 0.7 }}>Awaiting input</span>
+            </div>
+            <div className="studio-kpi-box">
+              <span className="mono-tag">THROUGHPUT / SLA</span>
+              <strong>—</strong>
+              <span className="mono-tag" style={{ fontSize: 9.6, opacity: 0.7 }}>Awaiting input</span>
+            </div>
+            <div className="studio-kpi-box">
+              <span className="mono-tag">KV-CACHE &amp; STORAGE</span>
+              <strong>—</strong>
+              <span className="mono-tag" style={{ fontSize: 9.6, opacity: 0.7 }}>Awaiting input</span>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="studio-kpi-strip">
         <div className="studio-kpi-box">
           <span className="mono-tag">MULTI-POOL COMPUTE</span>
@@ -520,6 +562,8 @@ export const StrategyWorkloadStudio: React.FC<StrategyWorkloadStudioProps> = ({
           <strong>Key Trade-Off:</strong> {result.primaryTradeOff}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

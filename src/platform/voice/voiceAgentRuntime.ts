@@ -127,6 +127,10 @@ export class VoiceAgentRuntime {
     return this.adapter.sendLiveTextTurn(text);
   }
 
+  public pushAuthoritativeStateUpdate(digest: string): void {
+    this.adapter.pushAuthoritativeStateUpdate(digest);
+  }
+
   public async narrateThroughApi(text: string): Promise<void> {
     await this.adapter.narrateTextViaApi(text);
   }

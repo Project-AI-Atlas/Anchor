@@ -1316,6 +1316,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               physics={branch.strategyPhysics}
               onUpdatePhysics={onUpdateStrategyPhysics}
               compactMode
+              isBlankUnconfigured={branch.hasUserConfiguredPhysics === false}
             />
           </div>
         ) : activeStageEntry.waveId ? (
@@ -1324,6 +1325,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               <StrategyWorkloadStudio
                 physics={branch.strategyPhysics}
                 onUpdatePhysics={onUpdateStrategyPhysics}
+                isBlankUnconfigured={branch.hasUserConfiguredPhysics === false}
               />
             )}
             {activeStageEntry.waveId === 'wave_b1' && (

@@ -269,6 +269,8 @@ export class LiveVoiceAdapter {
   private noReplyPromptTimer: ReturnType<typeof setTimeout> | null = null;
   private noReplyRecoverTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingRecoveryUtterance: string | null = null;
+  private lastPushedStateDigest = '';
+  private pendingStateSyncDigest: string | null = null;
   private activeApiKey = '';
   private speechRec: SpeechRecognitionLike | null = null;
   private pendingInputTranscript = '';
@@ -891,6 +893,9 @@ export class LiveVoiceAdapter {
                 : 'idle';
             this.emitLifecycleEvent('AgentAudioDone', 'Playback finished');
             this.emit();
+            if (this.pendingStateSyncDigest) {
+              this.sendSilentStateSyncFrame(this.pendingStateSyncDigest);
+            }
             this.flushPendingRolloverIfSafe();
           }
         }, 180);
@@ -1660,7 +1665,7 @@ export class LiveVoiceAdapter {
                   this.localeConfig.geoDictionInstruction ||
                     `You are ${this.state.persona.name}, candid executive AI infrastructure co-architect.`,
                   'Keep spoken responses natural, warm, and concise (2 to 3 sentences).',
-                  'STRICT GROUNDING & TOOL EXECUTION RULE: Whenever the user asks to start a new deal, gives client/workload/MW/session/Model Selector/aaS/fleet/rack/storage inputs, asks to run waves, or requests a mid-pursuit change, you MUST call the matching declared tool (start_new_blank_deal, update_strategy_and_model_selector, update_compute_and_storage, capture_pursuit_commentary, advance_agent_workflow, or stage_mid_pursuit_change) BEFORE replying. NEVER invent, guess, or iterate on imagined GPU counts, rack counts, power kW/MW, or storage TB—ONLY cite the exact numbers returned in the [LIVE DETERMINISTIC TELEMETRY] digest from tool responses or session context. Always refer to the workload profile matrix as "Model Selector".',
+                  'STRICT GROUNDING & TOOL EXECUTION RULE: Whenever the user starts a deal, gives or changes client name, MW envelope, peak sessions, container count, horizon, Model Selector %, aaS %, rack type, spares, or asks to refresh/advance the screen, you MUST invoke the matching tool (start_new_blank_deal, set_deal_sizing_inputs, set_workload_and_hardware_mix, advance_or_refresh_screen, or stage_mid_pursuit_change) BEFORE speaking. NEVER invent, estimate, or iterate on imagined GPU counts, rack counts, power kW/MW, or storage TB—ONLY read exact numbers from the latest [AUTHORITATIVE SCREEN STATE] digest. If the digest says BLANK DEAL — NO SIZING INPUTS YET, ask for inputs and quote ZERO hardware figures. Always refer to the workload profile matrix as "Model Selector".',
                   this.systemPromptExtra,
                   this.persistentMemoryBlock
                     ? `[PERSISTENT ARCHITECT & DEAL MEMORY — HONOR ACROSS SESSIONS]: ${this.persistentMemoryBlock}`
@@ -2137,6 +2142,57 @@ export class LiveVoiceAdapter {
       true
     );
     this.emit();
+  }
+
+  /**
+   * Pushes updated authoritative on-screen telemetry to the open Live WebSocket cleanly between turns
+   * so the voice advisor NEVER stays stuck on stale numbers after UI edits or post-turn extraction.
+   */
+  public pushAuthoritativeStateUpdate(digest: string): void {
+    const clean = (digest || '').trim();
+    if (!clean || clean === this.lastPushedStateDigest) return;
+    this.systemPromptExtra = clean;
+    this.lastPushedStateDigest = clean;
+    if (
+      !this.ws ||
+      this.ws.readyState !== WebSocket.OPEN ||
+      !this.setupDone ||
+      this.state.paused
+    ) {
+      return;
+    }
+    if (this.state.agentSpeaking || this.userSpeechDetectedInCurrentTurn) {
+      this.pendingStateSyncDigest = clean;
+      return;
+    }
+    this.sendSilentStateSyncFrame(clean);
+  }
+
+  private sendSilentStateSyncFrame(digest: string): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
+    try {
+      this.ws.send(
+        JSON.stringify({
+          clientContent: {
+            turns: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `[SILENT SYSTEM STATE UPDATE — DO NOT REPLY TO THIS MESSAGE, USE THESE EXACT FIGURES ON NEXT USER TURN]: ${digest}`,
+                  },
+                ],
+              },
+            ],
+            turnComplete: false,
+          },
+        })
+      );
+      this.state.contextUpdatesSent += 1;
+      this.pendingStateSyncDigest = null;
+    } catch {
+      // ignore closed socket
+    }
   }
 
   public sendContextUpdate(_contextDelta: string): void {

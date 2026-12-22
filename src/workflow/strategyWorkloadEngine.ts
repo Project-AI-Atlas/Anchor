@@ -336,10 +336,12 @@ export function evaluateStrategyWorkloadPhysics(
     const maasShare = aas.serverlessMaasPct / 100;
     const agentShare = aas.agenticRagAasPct / 100;
 
-    const supportOverheadShare = 0.09 + agentShare * 0.14;
-    const computePowerBudgetKw = totalItKw * (1 - supportOverheadShare);
-
+    // Reserve storage + fabric + CPU sandboxes STRICTLY INSIDE the sanctioned MW IT envelope
     const managedShare = maasShare + agentShare;
+    const cpuSandboxKw = Math.max(44, Math.round(totalItKw * (0.035 + agentShare * 0.065)));
+    const reservedStorageAndNetKw = Math.max(60, Math.round(totalItKw * 0.085));
+    const computePowerBudgetKw = Math.max(265, totalItKw - cpuSandboxKw - reservedStorageAndNetKw);
+
     const gddr7PowerKw = Math.round(
       computePowerBudgetKw * managedShare * (ms.fastStructuredPct / 100)
     );
@@ -348,17 +350,16 @@ export function evaluateStrategyWorkloadPhysics(
     );
     const liquidRackPowerKw = Math.max(
       265,
-      Math.round(
-        computePowerBudgetKw *
-          (bmShare + managedShare * ((ms.longContextAuditPct + ms.deepReasoningAgenticPct) / 100))
-      )
+      computePowerBudgetKw - gddr7PowerKw - modularHbmPowerKw
     );
-    const cpuSandboxKw = Math.max(80, Math.round(totalItKw * (0.04 + agentShare * 0.09)));
 
-    const liquidRacks = Math.max(1, Math.round(liquidRackPowerKw / 265));
+    // Floor rack count so total compute + storage never breaches the sanctioned MW ceiling
+    const liquidRacks = Math.max(1, Math.floor(liquidRackPowerKw / 265));
     const liquidGpus = liquidRacks * 120;
-    const modularGpus = modularHbmPowerKw > 0 ? Math.max(8, Math.round(modularHbmPowerKw / 1.55 / 8) * 8) : 0;
-    const gddr7Gpus = gddr7PowerKw > 0 ? Math.max(8, Math.round(gddr7PowerKw / 0.65 / 8) * 8) : 0;
+    const modularGpus =
+      modularHbmPowerKw >= 12 ? Math.max(8, Math.floor(modularHbmPowerKw / 1.55 / 8) * 8) : 0;
+    const gddr7Gpus =
+      gddr7PowerKw >= 6 ? Math.max(8, Math.floor(gddr7PowerKw / 0.65 / 8) * 8) : 0;
     const cpuNodes = Math.max(4, Math.round(cpuSandboxKw / 2.2));
 
     pools.push({

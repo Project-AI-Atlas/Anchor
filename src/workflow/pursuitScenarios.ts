@@ -28,6 +28,10 @@ function makeWorkspaceFromBranch(
 ): PursuitWorkspaceState {
   const fullBranch: PursuitBranchPayload = {
     ...branch,
+    hasUserConfiguredPhysics:
+      branch.hasUserConfiguredPhysics !== undefined
+        ? branch.hasUserConfiguredPhysics
+        : scenarioId !== 'blank_open_discovery',
     computeStorageDesign:
       branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics),
   };
@@ -723,6 +727,7 @@ export function createBlankDealWorkspace(
     PURSUIT_SCENARIOS[PURSUIT_SCENARIOS.length - 1];
   const ws = blankDef.buildWorkspace();
   const cleanName = (customClientName || '').trim() || 'Untitled Pursuit';
+  ws.branches[0].hasUserConfiguredPhysics = false;
   ws.branches[0].strategy.clientName = cleanName;
   ws.branches[0].strategy.mandateTitle =
     cleanName === 'Untitled Pursuit' ? 'New Architecture Pursuit' : `${cleanName} — AI Infrastructure Pursuit`;

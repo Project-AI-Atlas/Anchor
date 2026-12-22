@@ -38,6 +38,9 @@ export interface RunningCommentaryDockProps {
   visibleVoiceTurns: LiveTranscriptTurn[];
   commentary: CommentaryEntry[];
   busyTurn: boolean;
+  screenSyncStatus: string | null;
+  syncingScreen: boolean;
+  onForceSyncScreenFromConversation: () => void;
   onSubmitCommentaryTurn: (text: string) => void;
 }
 
@@ -79,6 +82,9 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
   visibleVoiceTurns,
   commentary,
   busyTurn,
+  screenSyncStatus,
+  syncingScreen,
+  onForceSyncScreenFromConversation,
   onSubmitCommentaryTurn,
 }) => {
   const [filter, setFilter] = useState<StreamFilter>('all');
@@ -366,10 +372,40 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         )}
       </div>
 
+      {screenSyncStatus && (
+        <div
+          className="mono-tag"
+          style={{
+            fontSize: 9.8,
+            padding: '4px 8px',
+            borderRadius: 7,
+            background: '#DCFCE7',
+            color: '#166534',
+            border: '1px solid #86EFAC',
+            fontWeight: 700,
+            flexShrink: 0,
+          }}
+        >
+          {screenSyncStatus}
+        </div>
+      )}
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-        <span className="mono-tag" style={{ fontWeight: 700, fontSize: 10 }}>
-          RUNNING COMMENTARY
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          <span className="mono-tag" style={{ fontWeight: 700, fontSize: 10 }}>
+            COMMENTARY
+          </span>
+          <button
+            type="button"
+            className="shell-btn"
+            style={{ padding: '2px 7px', fontSize: 9.6, borderColor: 'var(--anvaya-accent)', color: 'var(--anvaya-accent)' }}
+            disabled={syncingScreen}
+            title="Extract all numbers & constraints from recent conversation and refresh the right-hand screen immediately"
+            onClick={onForceSyncScreenFromConversation}
+          >
+            {syncingScreen ? 'Syncing...' : '↻ Sync Screen'}
+          </button>
+        </div>
         <div style={{ display: 'flex', gap: 3 }}>
           {(
             [

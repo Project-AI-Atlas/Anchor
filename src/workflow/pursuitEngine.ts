@@ -1263,6 +1263,7 @@ export function processUnstructuredCommentaryTurn(
 
   const extracted = extractPhysicsPatchFromUtterance(clean, next);
   if (extracted.hasPhysicsChange) {
+    next.hasUserConfiguredPhysics = true;
     next.strategy = { ...next.strategy, ...extracted.strategyMetaPatch };
     if (
       next.strategy.narrativeVision.startsWith('Start speaking or typing') ||
@@ -1272,6 +1273,9 @@ export function processUnstructuredCommentaryTurn(
     }
     if (Object.keys(extracted.physicsPatch).length > 0) {
       next = updateStrategyPhysicsAndRipple(next, extracted.physicsPatch);
+    }
+    if (Object.keys(extracted.computePatch).length > 0) {
+      next = updateComputeStorageAndRipple(next, extracted.computePatch);
     }
   }
 
@@ -1322,9 +1326,11 @@ export function processUnstructuredCommentaryTurn(
 
   const livePhys = evaluateStrategyWorkloadPhysics(next.strategyPhysics);
   const consultativeReply =
-    remainingOpen.length > 0
-      ? `Captured into ${extractedIds.join(', ')} (${livePhys.headlineSummary}). Before freezing requirements, one swing clarification on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement}`
-      : `Captured into ${extractedIds.join(', ')} — live physics updated: ${livePhys.headlineSummary} (${livePhys.throughputValue}). Ready to Freeze Requirements and run Wave A → D whenever you say go.`;
+    next.hasUserConfiguredPhysics === false
+      ? `Logged into ${extractedIds.join(', ')}. Share your target sizing scale (peak sessions, MW envelope, or container count) so I can compute live hardware sizing.`
+      : remainingOpen.length > 0
+        ? `Captured into ${extractedIds.join(', ')} (${livePhys.headlineSummary}). Before freezing requirements, one swing clarification on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement}`
+        : `Captured into ${extractedIds.join(', ')} — live physics updated: ${livePhys.headlineSummary} (${livePhys.throughputValue}). Ready to Freeze Requirements and run Wave A → D whenever you say go.`;
 
   next.commentary.push({
     id: `cm-${Date.now()}-reply`,
@@ -1468,6 +1474,7 @@ export function updateStrategyPhysicsAndRipple(
   const next = deepClone(branch);
   const now = new Date().toISOString();
 
+  next.hasUserConfiguredPhysics = true;
   next.strategyPhysics = {
     ...next.strategyPhysics,
     ...patch,
@@ -1538,6 +1545,7 @@ export function updateComputeStorageAndRipple(
   const baseCs =
     next.computeStorageDesign ?? createDefaultComputeStorageInput(next.strategyPhysics);
 
+  next.hasUserConfiguredPhysics = true;
   next.computeStorageDesign = {
     ...baseCs,
     ...patch,

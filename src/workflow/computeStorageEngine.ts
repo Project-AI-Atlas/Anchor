@@ -466,11 +466,26 @@ export function evaluateComputeStorageDesign(
   const optimizedAccels = p1OptGpus + p2OptGpus + p3OptGpus;
   const accelsSaved = Math.max(0, baselineAccels - optimizedAccels);
 
-  const p1ProvisionedGpus = p1OptGpus > 0 ? Math.ceil((p1OptGpus * spareFactor) / 8) * 8 : 0;
-  const p2ProvisionedGpus = p2OptGpus > 0 ? Math.ceil((p2OptGpus * spareFactor) / 8) * 8 : 0;
-  const p3ProvisionedGpus = p3OptGpus > 0 ? Math.ceil((p3OptGpus * spareFactor) / 8) * 8 : 0;
+  const isEnvelopeCapped = mandate.sizingDirection === 'top_down_envelope';
+  const p1ProvisionedGpus = isEnvelopeCapped
+    ? p1OptGpus
+    : p1OptGpus > 0
+      ? Math.ceil((p1OptGpus * spareFactor) / 8) * 8
+      : 0;
+  const p2ProvisionedGpus = isEnvelopeCapped
+    ? p2OptGpus
+    : p2OptGpus > 0
+      ? Math.ceil((p2OptGpus * spareFactor) / 8) * 8
+      : 0;
+  const p3ProvisionedGpus = isEnvelopeCapped
+    ? p3OptGpus
+    : p3OptGpus > 0
+      ? Math.ceil((p3OptGpus * spareFactor) / 8) * 8
+      : 0;
   const finalProvisionedAccels = p1ProvisionedGpus + p2ProvisionedGpus + p3ProvisionedGpus;
-  const spareAdded = Math.max(0, finalProvisionedAccels - optimizedAccels);
+  const spareAdded = isEnvelopeCapped
+    ? Math.round((finalProvisionedAccels * Math.max(0, designInput.spareReservePct)) / 100)
+    : Math.max(0, finalProvisionedAccels - optimizedAccels);
 
   if (p1ProvisionedGpus > 0) {
     const rackCount = Math.max(1, Math.ceil(p1ProvisionedGpus / rackArch.gpusPerRack));
