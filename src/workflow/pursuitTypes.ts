@@ -1,6 +1,7 @@
 import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale';
 import type { LiveTranscriptTurn } from '../platform/models/liveVoiceAdapter';
-import type { AiFactoryIntakeLedger } from './calculationLedger';
+import type { AiFactoryIntakeLedger, CalculationStepRow } from './calculationLedger';
+import type { NetworkFabricDesignInput } from './networkFabricEngine';
 import type { DealViewMode } from '../types/anchorProject';
 import type { ComputeStorageDesignInput } from './computeStorageEngine';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
@@ -24,7 +25,8 @@ export type AgentTrackStatus =
   | 'out_of_sync'
   | 'rework_requested'
   | 'conflict'
-  | 'finalized';
+  | 'finalized'
+  | 'dormant_opt_in';
 
 export type AgentWaveId = 'wave_a' | 'wave_b1' | 'wave_b2' | 'wave_c' | 'wave_d';
 
@@ -113,6 +115,8 @@ export interface AgentSpecDefinition {
   dependsOn: SpecialistAgentId[];
   responsibilitySummary: string;
   phaseBTargetBrief: string;
+  optionalSpecialist?: boolean;
+  optInHint?: string;
 }
 
 export interface UpstreamHandoffDigest {
@@ -178,6 +182,7 @@ export interface AgentComponentOutput {
       outputsEmitted: string[];
     };
     calculationsLoremPlaceholder: string;
+    calculationSteps?: CalculationStepRow[];
     tradeOffsPlaceholder: Array<{
       decisionArea: string;
       chosenStub: string;
@@ -282,6 +287,8 @@ export interface PursuitBranchPayload {
   intakeLedger?: AiFactoryIntakeLedger;
   strategyPhysics: StrategyWorkloadInput;
   computeStorageDesign: ComputeStorageDesignInput;
+  networkFabricDesign?: NetworkFabricDesignInput;
+  enabledOptionalSpecialists?: SpecialistAgentId[];
   requirements: PursuitRequirementItem[];
   agents: Record<SpecialistAgentId, AgentRuntimeState>;
   commentary: CommentaryEntry[];

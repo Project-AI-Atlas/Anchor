@@ -38,6 +38,9 @@ export interface RunningCommentaryDockProps {
   visibleVoiceTurns: LiveTranscriptTurn[];
   commentary: CommentaryEntry[];
   busyTurn: boolean;
+  activeSpecialistBadge: { wbsCode: string; title: string } | null;
+  principalAdvisorName: string;
+  onReturnToPrincipalAdvisor: () => void;
   screenSyncStatus: string | null;
   syncingScreen: boolean;
   onForceSyncScreenFromConversation: () => void;
@@ -82,6 +85,9 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
   visibleVoiceTurns,
   commentary,
   busyTurn,
+  activeSpecialistBadge,
+  principalAdvisorName,
+  onReturnToPrincipalAdvisor,
   screenSyncStatus,
   syncingScreen,
   onForceSyncScreenFromConversation,
@@ -371,6 +377,36 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
           </div>
         )}
       </div>
+
+      {activeSpecialistBadge && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 9px',
+            borderRadius: 8,
+            background: '#1C1E21',
+            color: '#FAF8F3',
+            fontSize: 11,
+            flexShrink: 0,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>
+            🎙 <strong>Specialist Floor:</strong> {activeSpecialistBadge.title} ({activeSpecialistBadge.wbsCode})
+          </span>
+          <button
+            type="button"
+            className="shell-btn accent"
+            style={{ padding: '2px 8px', fontSize: 10 }}
+            onClick={onReturnToPrincipalAdvisor}
+          >
+            ↩ Return to {principalAdvisorName}
+          </button>
+        </div>
+      )}
 
       {screenSyncStatus && (
         <div

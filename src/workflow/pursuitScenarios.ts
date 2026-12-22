@@ -1,6 +1,7 @@
 import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale';
 import { createEmptyIntakeLedger, mergeIntakeLedgerPatch, type AiFactoryIntakeLedger } from './calculationLedger';
 import { createDefaultComputeStorageInput } from './computeStorageEngine';
+import { createDefaultNetworkFabricInput } from './networkFabricEngine';
 import {
   createCheckpointSnapshot,
   createEmptyAgentRuntimeMap,
@@ -67,8 +68,25 @@ function makeWorkspaceFromBranch(
           })
         : createEmptyIntakeLedger(branch.strategy.clientName, 'ai_factory');
 
+  const enabledOptIns: PursuitBranchPayload['enabledOptionalSpecialists'] =
+    branch.enabledOptionalSpecialists ??
+    (scenarioId === 'sovereign_dc_mission' ? ['role_3_sovereignty'] : []);
+
+  const normalizedAgents = { ...branch.agents };
+  (['role_12_research', 'role_3_sovereignty'] as const).forEach((optId) => {
+    if (!enabledOptIns.includes(optId) && normalizedAgents[optId]) {
+      normalizedAgents[optId] = {
+        ...normalizedAgents[optId],
+        status: 'dormant_opt_in',
+        output: null,
+      };
+    }
+  });
+
   const fullBranch: PursuitBranchPayload = {
     ...branch,
+    agents: normalizedAgents,
+    enabledOptionalSpecialists: enabledOptIns,
     hasUserConfiguredPhysics:
       branch.hasUserConfiguredPhysics !== undefined
         ? branch.hasUserConfiguredPhysics
@@ -76,6 +94,8 @@ function makeWorkspaceFromBranch(
     intakeLedger: branch.intakeLedger ?? defaultLedger,
     computeStorageDesign:
       branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics),
+    networkFabricDesign:
+      branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics),
   };
   const synced = syncRequirementsIntoAgentMemory(fullBranch);
   const initialCheckpoint = createCheckpointSnapshot(
@@ -252,7 +272,7 @@ export const PURSUIT_SCENARIOS: PursuitScenarioDefinition[] = [
             timestamp: now,
             pursuitVersionTag: 'Pursuit-v0.1',
             kind: 'agent_consultative',
-            fromActor: 'Role 1 · Vision Partner & Principal Architect',
+            fromActor: 'Principal Architect & Vision Partner',
             toActor: 'User',
             message:
               'Captured Strategy (STRAT-v0.1) and decomposed REQ-001..REQ-004. One high-leverage swing question before freezing requirements (REQ-004): Does the geospatial/graph pipeline need a coherent 16-64 TB RAM image (triggering 8/16-socket SMP supernodes), or distributed GPU sharding? You can reply below or Freeze w/ Provisional Assumptions to launch Wave A immediately.',

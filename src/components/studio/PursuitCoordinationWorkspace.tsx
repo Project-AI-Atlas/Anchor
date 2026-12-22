@@ -25,10 +25,12 @@ import {
 } from '../../workflow/pursuitNarrator';
 import type { IntakeLedgerPatch } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
+import type { NetworkFabricDesignInput } from '../../workflow/networkFabricEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 import { ViewportPopover } from '../shell/ViewportPopover';
 import { CalculationLedgerStudio } from './CalculationLedgerStudio';
 import { ComputeStorageStudio } from './ComputeStorageStudio';
+import { NetworkFabricStudio } from './NetworkFabricStudio';
 import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
 
 export type StageViewId =
@@ -69,6 +71,10 @@ export interface PursuitCoordinationWorkspaceProps {
   onApplyExplicitAssumptions: () => void;
   onUpdateStrategyPhysics: (patch: Partial<StrategyWorkloadInput>) => void;
   onUpdateComputeStorage: (patch: Partial<ComputeStorageDesignInput>) => void;
+  onUpdateNetworkFabric: (patch: Partial<NetworkFabricDesignInput>) => void;
+  onToggleOptionalSpecialist: (agentId: SpecialistAgentId, enabled: boolean, prompt?: string) => void;
+  activeVoiceSpecialistId: SpecialistAgentId | null;
+  onHandoffToSpecialistVoice: (agentId: SpecialistAgentId) => void;
   onIssuePrincipalRework: (agentId: SpecialistAgentId, directive: string) => void;
   onCompileCoSProposal: () => void;
   onDownloadProposalMd: () => void;
@@ -90,6 +96,7 @@ const STATUS_STYLE: Record<
   rework_requested: { label: 'Rework Ordered', bg: '#FEE2E2', border: '#EF4444', ink: '#991B1B' },
   conflict: { label: 'Conflict', bg: '#FEE2E2', border: '#DC2626', ink: '#991B1B' },
   finalized: { label: 'Finalized', bg: '#D1FAE5', border: '#059669', ink: '#065F46' },
+  dormant_opt_in: { label: 'Opt-In · Dormant', bg: '#F8FAFC', border: '#CBD5E1', ink: '#64748B' },
 };
 
 const REQ_PROV_BADGE: Record<
@@ -123,8 +130,8 @@ const STAGE_CATALOG: StageCatalogEntry[] = [
     id: 'stage_2_wave_a',
     stepNum: 2,
     shortLabel: 'Wave A · Strategy',
-    fullTitle: 'Stage 2 — Wave A: Strategy, Model Selector Physics & Sovereignty',
-    subtitle: 'Live Model Selector & Multi-Pool Compute Mandate — runs immediately once requirements freeze.',
+    fullTitle: 'Stage 2 — Wave A: AI Factory Sizing Ledger & Optional Intake',
+    subtitle: 'Locked 6-block AI Factory calculation ledger; Bespoke Research & Sovereignty stay dormant unless explicitly activated.',
     waveId: 'wave_a',
   },
   {
@@ -140,7 +147,7 @@ const STAGE_CATALOG: StageCatalogEntry[] = [
     stepNum: 4,
     shortLabel: 'Wave B2 · Network',
     fullTitle: 'Stage 4 — Wave B2: Interconnect Fabric, Edge I/O & Backhaul',
-    subtitle: 'Consumes Wave B1 compute NICs + storage ports -> emits fabric topology, cabling & switch heat.',
+    subtitle: 'Live Phase B3 4-Plane Fabric, Full Rack-to-Rack Cable Diagram (EW/NS/OOB), Copper vs. Fiber Lengths & Pricing-Ready BOM.',
     waveId: 'wave_b2',
   },
   {
@@ -195,6 +202,10 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onApplyExplicitAssumptions,
   onUpdateStrategyPhysics,
   onUpdateComputeStorage,
+  onUpdateNetworkFabric,
+  onToggleOptionalSpecialist,
+  activeVoiceSpecialistId,
+  onHandoffToSpecialistVoice,
   onIssuePrincipalRework,
   onCompileCoSProposal,
   onDownloadProposalMd,
@@ -913,7 +924,16 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 </span>
                 <button
                   type="button"
-                  className={'shell-btn ' + (agentSpeaking ? 'primary' : 'accent')}
+                  className={'shell-btn ' + (activeVoiceSpecialistId === inspectingSpec.agentId ? 'primary' : 'accent')}
+                  onClick={() => onHandoffToSpecialistVoice(inspectingSpec.agentId)}
+                >
+                  {activeVoiceSpecialistId === inspectingSpec.agentId
+                    ? '🎙 Active Speaker'
+                    : '🎙 Talk to Specialist'}
+                </button>
+                <button
+                  type="button"
+                  className={'shell-btn ' + (agentSpeaking ? 'primary' : '')}
                   onClick={() => onVoiceNarrate(buildStageNarrationText())}
                 >
                   {agentSpeaking ? '⏹ Stop Voice' : '🔊 API Voice Over'}
@@ -1054,22 +1074,72 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   </div>
                 </div>
 
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: 14,
-                    borderRadius: 10,
-                    background: '#1C1E21',
-                    color: '#FAF8F3',
-                    fontFamily: 'var(--anvaya-font-mono)',
-                    fontSize: 11.5,
-                    lineHeight: 1.6,
-                    overflowX: 'auto',
-                  }}
-                >
-                  {inspectingRuntime.output?.deepDive.calculationsLoremPlaceholder ||
-                    `// Awaiting ${inspectingSpec.wbsCode} execution\n// Phase B Target: ${inspectingSpec.phaseBTargetBrief}`}
-                </pre>
+                {inspectingRuntime.output?.deepDive.calculationSteps &&
+                inspectingRuntime.output.deepDive.calculationSteps.length > 0 ? (
+                  <div className="visual-panel-card" style={{ overflowX: 'auto' }}>
+                    <strong style={{ fontSize: 13.2 }}>
+                      Auditable Step-by-Step Calculation Table ({inspectingSpec.wbsCode})
+                    </strong>
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Step</th>
+                          <th>Derivation</th>
+                          <th>Exact Formula</th>
+                          <th>Result</th>
+                          <th>Source</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {inspectingRuntime.output.deepDive.calculationSteps.map((s) => (
+                          <tr key={s.stepNumber}>
+                            <td className="mono-tag" style={{ fontWeight: 700 }}>#{s.stepNumber}</td>
+                            <td>
+                              <strong>{s.title}</strong>
+                              <div style={{ fontSize: 10.5, opacity: 0.75 }}>{s.note}</div>
+                            </td>
+                            <td className="mono-tag" style={{ fontSize: 10.5 }}>{s.formulaDisplay}</td>
+                            <td className="mono-tag" style={{ fontWeight: 700, color: 'var(--anvaya-accent)' }}>
+                              {s.resultDisplay}
+                            </td>
+                            <td>
+                              <span
+                                className="mono-tag"
+                                style={{
+                                  fontSize: 9,
+                                  padding: '1px 6px',
+                                  borderRadius: 99,
+                                  fontWeight: 700,
+                                  background: s.provenance === 'USER_LOCKED' ? '#DCFCE7' : '#FFEDD5',
+                                  color: s.provenance === 'USER_LOCKED' ? '#166534' : '#9A3412',
+                                }}
+                              >
+                                {s.provenance === 'USER_LOCKED' ? 'LOCKED' : 'STANDARD'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: 14,
+                      borderRadius: 10,
+                      background: '#1C1E21',
+                      color: '#FAF8F3',
+                      fontFamily: 'var(--anvaya-font-mono)',
+                      fontSize: 11.5,
+                      lineHeight: 1.6,
+                      overflowX: 'auto',
+                    }}
+                  >
+                    {inspectingRuntime.output?.deepDive.calculationsLoremPlaceholder ||
+                      `// Awaiting ${inspectingSpec.wbsCode} execution\n// Phase B Target: ${inspectingSpec.phaseBTargetBrief}`}
+                  </pre>
+                )}
               </div>
             )}
 
@@ -1353,12 +1423,70 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 onUpdateDesign={onUpdateComputeStorage}
               />
             )}
+            {activeStageEntry.waveId === 'wave_b2' && (
+              <NetworkFabricStudio
+                strategyPhysics={branch.strategyPhysics}
+                computeDesign={branch.computeStorageDesign}
+                networkDesign={branch.networkFabricDesign}
+                intakeLedger={branch.intakeLedger}
+                onUpdateNetworkDesign={onUpdateNetworkFabric}
+                onHandoffToNetworkSpecialist={() => onHandoffToSpecialistVoice('role_6b_network')}
+              />
+            )}
             <div className="stage-cards-grid">
             {AGENT_DAG_SPECS.filter((s) => s.wave === activeStageEntry.waveId).map((spec) => {
               const st = branch.agents[spec.agentId];
               const badge = STATUS_STYLE[st.status];
               const out = st.output;
               const unmetPrereqs = spec.dependsOn.filter((d) => !isAgentPublished(d));
+
+              if (st.status === 'dormant_opt_in') {
+                return (
+                  <article
+                    key={spec.agentId}
+                    className="calm-stage-card"
+                    style={{ borderStyle: 'dashed', opacity: 0.88 }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <div className="mono-tag" style={{ fontSize: 10, opacity: 0.72 }}>
+                          {spec.wbsCode} &middot; {spec.roleLabel}
+                        </div>
+                        <strong style={{ fontSize: 14.5, display: 'block', marginTop: 2 }}>
+                          {spec.shortTitle}
+                        </strong>
+                      </div>
+                      <span
+                        className="mono-tag"
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          fontSize: 9.8,
+                          fontWeight: 700,
+                          background: badge.bg,
+                          border: `1px solid ${badge.border}`,
+                          color: badge.ink,
+                        }}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11.8, lineHeight: 1.45, opacity: 0.82 }}>
+                      {spec.optInHint || spec.responsibilitySummary}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="shell-btn primary"
+                        style={{ padding: '4px 10px', fontSize: 11 }}
+                        onClick={() => onToggleOptionalSpecialist(spec.agentId, true)}
+                      >
+                        + Activate {spec.wbsCode} on This Deal
+                      </button>
+                    </div>
+                  </article>
+                );
+              }
 
               return (
                 <article
@@ -1479,9 +1607,34 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
                     <button
                       type="button"
+                      className={'shell-btn ' + (activeVoiceSpecialistId === spec.agentId ? 'primary' : 'accent')}
+                      style={{ padding: '4px 9px', fontSize: 10.6 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onHandoffToSpecialistVoice(spec.agentId);
+                      }}
+                    >
+                      {activeVoiceSpecialistId === spec.agentId ? '🎙 Active' : '🎙 Talk to Specialist'}
+                    </button>
+                    {spec.optionalSpecialist && (
+                      <button
+                        type="button"
+                        className="shell-btn"
+                        style={{ padding: '4px 8px', fontSize: 10.4 }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleOptionalSpecialist(spec.agentId, false);
+                        }}
+                      >
+                        Deactivate
+                      </button>
+                    )}
+                    <button
+                      type="button"
                       className="shell-btn primary"
                       style={{ padding: '4px 10px', fontSize: 10.8 }}
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setDeepDiveTab('memory');
                         setInspectingAgentId(spec.agentId);
                       }}

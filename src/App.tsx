@@ -75,11 +75,17 @@ import {
   runAllPendingAgentWaves,
   stepNextAgentWave,
   syncRequirementsIntoAgentMemory,
+  toggleOptionalSpecialist,
   updateComputeStorageAndRipple,
   updateIntakeLedgerAndSync,
+  updateNetworkFabricAndRipple,
   updateStrategyPhysicsAndRipple,
 } from './workflow/pursuitEngine';
 import { createDefaultComputeStorageInput } from './workflow/computeStorageEngine';
+import {
+  createDefaultNetworkFabricInput,
+  type NetworkFabricDesignInput,
+} from './workflow/networkFabricEngine';
 import {
   createEmptyIntakeLedger,
   evaluateCalculationLedger,
@@ -91,6 +97,7 @@ import {
   KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT,
   parseKoshExtractedStateJson,
   parseStructuredIntakeToolArgs,
+  parseStructuredNetworkToolArgs,
 } from './workflow/voiceTelemetryDigest';
 import {
   createBlankDealWorkspace,
@@ -195,6 +202,9 @@ function hydrateWorkspaceBackwardCompat(ws: PursuitWorkspaceState): PursuitWorks
         strategyPhysics: phys,
         computeStorageDesign:
           b.computeStorageDesign ?? createDefaultComputeStorageInput(phys),
+        networkFabricDesign:
+          b.networkFabricDesign ?? createDefaultNetworkFabricInput(phys),
+        enabledOptionalSpecialists: b.enabledOptionalSpecialists ?? [],
       };
     }),
   };
@@ -335,6 +345,91 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
         metricOrDetail: { type: 'STRING', description: 'Updated target metric or design detail.' },
       },
       required: ['layer', 'title'],
+    },
+  },
+  {
+    name: 'configure_network_fabric',
+    description:
+      'Configures Wave B2 (WBS-2.3) 4-plane network fabric, physical rack-to-rack cabling geometry, Copper (DAC/AEC) vs SMF Fiber policy, and North-South MMR bandwidth, immediately refreshing the cable diagram and returning exact switch, cable meter, copper/fiber split, optics, and kW telemetry.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        scaleOutTech: {
+          type: 'STRING',
+          description: 'infiniband_xdr_800g, spectrum_x_roce_800g, or roce_400g.',
+        },
+        oversubscriptionRatio: {
+          type: 'NUMBER',
+          description: '1 (1:1 non-blocking), 1.5, or 2 (2:1 oversubscribed).',
+        },
+        interconnectMedia: {
+          type: 'STRING',
+          description: 'auto_reach_hybrid, dac_copper_short, aec_active_copper, or osfp_dr8_optical.',
+        },
+        spinePlacement: {
+          type: 'STRING',
+          description: 'middle_of_row (shorter copper) or end_of_row.',
+        },
+        rackPitchMeters: { type: 'NUMBER', description: 'Rack pitch width in meters (e.g. 0.9).' },
+        overheadTrayDropMeters: { type: 'NUMBER', description: 'Overhead tray vertical rise+drop in meters (e.g. 3.6).' },
+        racksPerRow: { type: 'NUMBER', description: 'Number of racks per row (e.g. 12).' },
+        dedicatedStorageFabric: { type: 'BOOLEAN', description: 'True for dedicated Plane 2 Storage RDMA fabric.' },
+        northSouthUplinkGbps: { type: 'NUMBER', description: 'North-South MMR uplink capacity in Gbps (e.g. 800, 1600).' },
+      },
+    },
+  },
+  {
+    name: 'handoff_to_specialist',
+    description:
+      'Warm-transfers the live microphone and persona to a domain specialist (e.g. Network Architect, Compute Architect, Storage Architect, MDC & Site Architect) carrying full canonical deal memory.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        specialistQuery: {
+          type: 'STRING',
+          description: 'Specialist name or WBS code (e.g. "network", "compute", "storage", "mdc", "sovereignty", "research").',
+        },
+        briefNote: {
+          type: 'STRING',
+          description: 'Optional 1-sentence handoff context for the specialist.',
+        },
+      },
+      required: ['specialistQuery'],
+    },
+  },
+  {
+    name: 'return_to_principal_advisor',
+    description:
+      'Hands the voice floor back from a specialist to the deal Principal Advisor while preserving all decisions made.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        handbackSummary: {
+          type: 'STRING',
+          description: '1-sentence summary of what was agreed with the specialist.',
+        },
+      },
+      required: ['handbackSummary'],
+    },
+  },
+  {
+    name: 'enable_optional_specialist',
+    description:
+      'Explicitly activates or deactivates an on-demand optional specialist: Bespoke Research (WBS-1.1) or Sovereignty & Security Enclave (WBS-1.3). Call ONLY when the user asks for sovereign enclaves or bespoke research.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        specialistType: {
+          type: 'STRING',
+          description: 'sovereignty or research.',
+        },
+        enabled: { type: 'BOOLEAN', description: 'True to activate, false to return to dormant.' },
+        bespokePrompt: {
+          type: 'STRING',
+          description: 'Specific research ask or sovereign enclave requirement stated by the user.',
+        },
+      },
+      required: ['specialistType', 'enabled'],
     },
   },
 ];
@@ -483,7 +578,19 @@ export default function App() {
     () => resolveEffectivePersonaAndLocale(advisorProfile, 'Guwahati'),
     [advisorProfile]
   );
-  const persona = resolvedAdvisor.persona;
+  const [activeVoiceSpecialistId, setActiveVoiceSpecialistId] =
+    useState<SpecialistAgentId | null>(null);
+  const principalPersona = resolvedAdvisor.persona;
+  const persona = useMemo(
+    () =>
+      activeVoiceSpecialistId
+        ? buildSpecialistVoicePersona(activeVoiceSpecialistId, principalPersona)
+        : principalPersona,
+    [activeVoiceSpecialistId, principalPersona]
+  );
+  const activeSpecialistMeta = activeVoiceSpecialistId
+    ? SPECIALIST_VOICE_PROFILES[activeVoiceSpecialistId]
+    : null;
   const activeGeo = resolvedAdvisor.geo;
   const advisorCfg = resolvedAdvisor.profile;
 
@@ -706,6 +813,7 @@ export default function App() {
         advisorProfileRef.current = hydratedWs.advisorProfile;
         setAdvisorProfile(hydratedWs.advisorProfile);
       }
+      setActiveVoiceSpecialistId(null);
       setScreenSyncStatus(null);
       setDriveStatus('');
       setDealMemoryEntries([]);
@@ -772,6 +880,7 @@ export default function App() {
           ...keptPrevious,
         ],
       };
+      setActiveVoiceSpecialistId(null);
       setScreenSyncStatus(null);
       setDriveStatus('');
       setDealMemoryEntries([]);
@@ -827,6 +936,7 @@ export default function App() {
           ...keptPrevious,
         ],
       };
+      setActiveVoiceSpecialistId(null);
       setScreenSyncStatus(null);
       setDriveStatus('');
       setDealMemoryEntries([]);
@@ -1177,6 +1287,79 @@ export default function App() {
     ]
   );
 
+  const stageForSpecialist = (agentId: SpecialistAgentId): StageViewId => {
+    if (agentId === 'role_4_workload' || agentId === 'role_12_research' || agentId === 'role_3_sovereignty') {
+      return 'stage_2_wave_a';
+    }
+    if (agentId === 'role_6a_compute' || agentId === 'role_5_runtime_storage') {
+      return 'stage_3_wave_b1';
+    }
+    if (agentId === 'role_6b_network') return 'stage_4_wave_b2';
+    if (agentId === 'role_10_finance') return 'stage_6_wave_d';
+    return 'stage_5_wave_c';
+  };
+
+  const handleHandoffToSpecialistVoice = useCallback(
+    (agentId: SpecialistAgentId, briefNote?: string) => {
+      const sp = SPECIALIST_VOICE_PROFILES[agentId];
+      if (!sp) return;
+      const curBranch = getLatestActiveBranch();
+      if (curBranch.agents[agentId]?.status === 'dormant_opt_in') {
+        mutateActiveBranch((b) => toggleOptionalSpecialist(b, agentId, true, briefNote));
+      }
+      setActiveVoiceSpecialistId(agentId);
+      const targetStage = stageForSpecialist(agentId);
+      handleNavigateView(targetStage, null);
+      mutateActiveBranch((b) => ({
+        ...b,
+        commentary: b.commentary.concat([
+          {
+            id: `cm-handoff-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            pursuitVersionTag: b.pursuitVersionTag,
+            kind: 'agent_handoff',
+            fromActor: principalPersona.name,
+            toActor: `${sp.title} (${sp.wbsCode})`,
+            message: briefNote?.trim()
+              ? `Warm voice handoff to ${sp.title} (${sp.wbsCode}): ${briefNote.trim()}`
+              : `Warm voice handoff to ${sp.title} (${sp.wbsCode}) with full canonical deal memory.`,
+          },
+        ]),
+      }));
+      flashScreenSyncBadge(`🎙 Handed off to ${sp.title} (${sp.wbsCode})`);
+    },
+    [flashScreenSyncBadge, handleNavigateView, mutateActiveBranch, principalPersona.name]
+  );
+
+  const handleReturnToPrincipalAdvisor = useCallback(
+    (handbackSummary?: string) => {
+      const prevMeta = activeVoiceSpecialistId
+        ? SPECIALIST_VOICE_PROFILES[activeVoiceSpecialistId]
+        : null;
+      setActiveVoiceSpecialistId(null);
+      if (prevMeta) {
+        mutateActiveBranch((b) => ({
+          ...b,
+          commentary: b.commentary.concat([
+            {
+              id: `cm-handback-${Date.now()}`,
+              timestamp: new Date().toISOString(),
+              pursuitVersionTag: b.pursuitVersionTag,
+              kind: 'agent_handoff',
+              fromActor: `${prevMeta.title} (${prevMeta.wbsCode})`,
+              toActor: principalPersona.name,
+              message: handbackSummary?.trim()
+                ? `Returned floor to ${principalPersona.name}: ${handbackSummary.trim()}`
+                : `Returned voice floor to ${principalPersona.name}.`,
+            },
+          ]),
+        }));
+      }
+      flashScreenSyncBadge(`↩ Returned to ${principalPersona.name}`);
+    },
+    [activeVoiceSpecialistId, flashScreenSyncBadge, mutateActiveBranch, principalPersona.name]
+  );
+
   // Live Voice Tool Dispatcher — Strictly Gated, Zero-Assumption Calculation Ledger
   const voiceToolHandlerRef = useRef<(name: string, args: Record<string, unknown>) => Promise<string>>(
     async () => 'OK'
@@ -1355,6 +1538,52 @@ export default function App() {
       return `Staged ${layer} change "${title}". ${buildLiveTelemetryDigest(freshB, activeStageId)}`;
     }
 
+    if (toolName === 'configure_network_fabric') {
+      const netPatch = parseStructuredNetworkToolArgs(args);
+      mutateActiveBranch((b) => updateNetworkFabricAndRipple(b, netPatch));
+      handleNavigateView('stage_4_wave_b2', null);
+      const freshB = getLatestActiveBranch();
+      const digest = buildLiveTelemetryDigest(freshB, 'stage_4_wave_b2');
+      flashScreenSyncBadge('⚡ Updated Wave B2 Network Fabric & Rack Cable Diagram');
+      return `Updated 4-Plane Network Fabric, cable lengths, and Copper/Fiber BOM on screen. ${digest}`;
+    }
+
+    if (toolName === 'handoff_to_specialist') {
+      const query = String(args.specialistQuery || '').trim();
+      const brief = typeof args.briefNote === 'string' ? args.briefNote.trim() : undefined;
+      const targetId = resolveSpecialistAgentIdFromQuery(query);
+      if (!targetId) {
+        return `Could not resolve specialist "${query}". Available specialists: Sizing (WBS-1.2), Compute (WBS-2.1), Storage (WBS-2.2), Network (WBS-2.3), MDC & Site Climate (WBS-3.1), Cloud/MMR (WBS-3.2), FAT/SAT (WBS-3.3), Rollout (WBS-3.4), Commercial (WBS-4.1), plus opt-in Research (WBS-1.1) and Sovereignty (WBS-1.3).`;
+      }
+      handleHandoffToSpecialistVoice(targetId, brief);
+      const sp = SPECIALIST_VOICE_PROFILES[targetId];
+      const freshB = getLatestActiveBranch();
+      return `Handed microphone to ${sp.title} (${sp.wbsCode}). ${buildLiveTelemetryDigest(freshB, stageForSpecialist(targetId))}`;
+    }
+
+    if (toolName === 'return_to_principal_advisor') {
+      const summary = typeof args.handbackSummary === 'string' ? args.handbackSummary.trim() : undefined;
+      handleReturnToPrincipalAdvisor(summary);
+      const freshB = getLatestActiveBranch();
+      return `Returned voice floor to ${principalPersona.name}. ${buildLiveTelemetryDigest(freshB, activeStageId)}`;
+    }
+
+    if (toolName === 'enable_optional_specialist') {
+      const sType = String(args.specialistType || '').toLowerCase();
+      const targetId: SpecialistAgentId =
+        sType.includes('sovereign') || sType.includes('enclave') || sType.includes('1.3')
+          ? 'role_3_sovereignty'
+          : 'role_12_research';
+      const enabled = args.enabled !== false;
+      const prompt = typeof args.bespokePrompt === 'string' ? args.bespokePrompt.trim() : undefined;
+      mutateActiveBranch((b) => toggleOptionalSpecialist(b, targetId, enabled, prompt));
+      const sp = SPECIALIST_VOICE_PROFILES[targetId];
+      flashScreenSyncBadge(
+        enabled ? `⚡ Activated ${sp.title} (${sp.wbsCode})` : `Deactivated ${sp.wbsCode}`
+      );
+      return `${enabled ? 'Activated' : 'Deactivated'} ${sp.title} (${sp.wbsCode}). ${buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId)}`;
+    }
+
     return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
   };
 
@@ -1426,7 +1655,7 @@ export default function App() {
 
   useEffect(() => {
     if (!isHydrated) return;
-    const geoPrompt = buildGeoDictionSystemInstruction({
+    const baseGeoPrompt = buildGeoDictionSystemInstruction({
       profile: advisorCfg,
       geo: activeGeo,
       persona,
@@ -1434,6 +1663,9 @@ export default function App() {
       financialAudienceMode: dealViewMode === 'external' ? 'client_indicative' : 'internal_deal_desk',
       displayCurrency: activeGeo.defaultCurrency,
     });
+    const geoPrompt = activeSpecialistMeta
+      ? `${activeSpecialistMeta.domainInstruction} When the user asks to go back to the Principal Advisor (${principalPersona.name}), call return_to_principal_advisor. ${baseGeoPrompt}`
+      : `You are ${principalPersona.name}, Principal Architect. When the user asks to speak directly with a specialist (e.g. Network, Compute, Storage, MDC/Site Climate), call handoff_to_specialist. Only activate Bespoke Research or Sovereignty via enable_optional_specialist when the user explicitly requests them. ${baseGeoPrompt}`;
 
     const agentSummary = AGENT_DAG_SPECS.map(
       (s) => `${s.wbsCode} ${s.shortTitle}=${activeBranch.agents[s.agentId].status}`
@@ -1488,8 +1720,10 @@ export default function App() {
     mutateActiveBranch,
     persona,
     dealMemoryEntries,
+    activeSpecialistMeta,
     globalMemoryEntries,
     persistVoiceTranscriptForActiveDeal,
+    principalPersona.name,
     resolvedAdvisor.effectiveBcp47,
     syncScreenFromConversation,
     vault,
@@ -1812,6 +2046,13 @@ export default function App() {
             visibleVoiceTurns={visibleVoiceTurns}
             commentary={activeBranch.commentary}
               busyTurn={busyTurn}
+              activeSpecialistBadge={
+                activeSpecialistMeta
+                  ? { wbsCode: activeSpecialistMeta.wbsCode, title: activeSpecialistMeta.title }
+                  : null
+              }
+              principalAdvisorName={principalPersona.name}
+              onReturnToPrincipalAdvisor={() => handleReturnToPrincipalAdvisor()}
               screenSyncStatus={screenSyncStatus}
               syncingScreen={syncingScreen}
               onForceSyncScreenFromConversation={() => void syncScreenFromConversation()}
@@ -1935,6 +2176,14 @@ export default function App() {
           onUpdateComputeStorage={(patch) => {
             mutateActiveBranch((b) => updateComputeStorageAndRipple(b, patch));
           }}
+          onUpdateNetworkFabric={(patch: Partial<NetworkFabricDesignInput>) => {
+            mutateActiveBranch((b) => updateNetworkFabricAndRipple(b, patch));
+          }}
+          onToggleOptionalSpecialist={(agentId, enabled, prompt) => {
+            mutateActiveBranch((b) => toggleOptionalSpecialist(b, agentId, enabled, prompt));
+          }}
+          activeVoiceSpecialistId={activeVoiceSpecialistId}
+          onHandoffToSpecialistVoice={(agentId) => handleHandoffToSpecialistVoice(agentId)}
           onIssuePrincipalRework={(agentId: SpecialistAgentId, directive: string) => {
             mutateActiveBranch((b) => issuePrincipalReworkDirective(b, agentId, directive));
           }}
@@ -1978,8 +2227,8 @@ export default function App() {
         onClose={() => setAdvisorModalOpen(false)}
         advisorCfg={advisorCfg}
         activeGeo={activeGeo}
-        persona={persona}
-        siteCity="Guwahati"
+        persona={principalPersona}
+        siteCity={activeBranch.intakeLedger?.locationCity || 'Mumbai'}
         onUpdateProfile={(patch) => updateDealAdvisorProfile((prev) => ({ ...prev, ...patch }))}
       />
 

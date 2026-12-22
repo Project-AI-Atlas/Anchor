@@ -12,6 +12,11 @@ import {
   type ComputeStorageDesignInput,
 } from './computeStorageEngine';
 import {
+  createDefaultNetworkFabricInput,
+  evaluateNetworkFabricDesign,
+  type NetworkFabricDesignInput,
+} from './networkFabricEngine';
+import {
   evaluateStrategyWorkloadPhysics,
   type StrategyWorkloadInput,
 } from './strategyWorkloadEngine';
@@ -34,117 +39,143 @@ import type {
 export const AGENT_DAG_SPECS: AgentSpecDefinition[] = [
   {
     agentId: 'role_12_research',
-    roleLabel: 'Role 12 · Research & Domain Analyst',
-    shortTitle: 'Domain & Benchmark Research',
+    roleLabel: 'Bespoke Research Analyst',
+    shortTitle: 'Bespoke Research (On-Demand)',
     wbsCode: 'WBS-1.1',
     wave: 'wave_a',
-    waveLabel: 'Wave A · Immediate Intake',
+    waveLabel: 'Wave A · Sizing & Optional Intake',
     dependsOn: [],
-    responsibilitySummary: 'Gathers regional policy, sector benchmarks, environmental norms, and reference deployments.',
-    phaseBTargetBrief: 'Live search-grounded citations, regional policy checks, and comparable benchmark tables.',
+    responsibilitySummary:
+      'On-demand analyst triggered only when the user requests bespoke market, benchmark, or policy research.',
+    phaseBTargetBrief:
+      'On-demand custom research briefs, sector benchmarks, and policy citations when explicitly requested.',
+    optionalSpecialist: true,
+    optInHint:
+      'Dormant by default — activate only when you want bespoke external research. (Site climate & thermal analysis is handled by WBS-3.1 MDC.)',
   },
   {
     agentId: 'role_4_workload',
-    roleLabel: 'Role 4 · Workload & Model Physics Lead',
-    shortTitle: 'Workload, Model & Latency Physics',
+    roleLabel: 'Workload & Sizing Architect',
+    shortTitle: 'AI Factory Sizing & Calculation Ledger',
     wbsCode: 'WBS-1.2',
     wave: 'wave_a',
-    waveLabel: 'Wave A · Immediate Intake',
+    waveLabel: 'Wave A · Sizing & Optional Intake',
     dependsOn: [],
-    responsibilitySummary: 'Models classical ML, SLM, Model Selector LLM/MoE, Agentic multi-step, or aaS workload demand & latency physics.',
-    phaseBTargetBrief: 'Phase B1 Live Deterministic Engine: Model Selector, Agentic KV dwell, aaS envelope split & sub-ms edge fleet physics.',
+    responsibilitySummary:
+      'Owns the zero-assumption 6-block AI Factory Calculation Ledger (Total MW, PUE, SLA, workload buckets, rack/GPU form factor).',
+    phaseBTargetBrief:
+      'Live Step-by-Step Calculation Ledger & Model Selector (zero hidden assumptions).',
   },
   {
     agentId: 'role_3_sovereignty',
-    roleLabel: 'Role 3 · Sovereignty & Security Architect',
-    shortTitle: 'Sovereignty, Enclaves & DVA',
+    roleLabel: 'Sovereignty & Security Enclave Architect',
+    shortTitle: 'Sovereignty & Enclaves (Opt-In)',
     wbsCode: 'WBS-1.3',
     wave: 'wave_a',
-    waveLabel: 'Wave A · Immediate Intake',
+    waveLabel: 'Wave A · Sizing & Optional Intake',
     dependsOn: [],
-    responsibilitySummary: 'Defines security enclaves, air-gap/KMS posture, tamper protection, and domestic value addition (DVA) rules.',
-    phaseBTargetBrief: 'Security zone matrix, KMS/HSM air-gap controls, and line-by-line DVA % compliance.',
+    responsibilitySummary:
+      'Opt-in architect engaged only when the user explicitly requests sovereign enclaves, air-gap boundaries, HSM/KMS, or DVA compliance.',
+    phaseBTargetBrief:
+      'Enclave trust zones, air-gap diodes, HSM/KMS custody, and Domestic Value Addition (DVA) checklist.',
+    optionalSpecialist: true,
+    optInHint:
+      'Not applicable on standard commercial AI Factories — activate explicitly if this pursuit requires a sovereign enclave or air-gap posture.',
   },
   {
     agentId: 'role_6a_compute',
-    roleLabel: 'Role 6a · Core Compute Architect',
+    roleLabel: 'Core Compute Architect',
     shortTitle: 'Core Compute & Accelerators',
     wbsCode: 'WBS-2.1',
     wave: 'wave_b1',
     waveLabel: 'Wave B1 · Compute & Storage Core',
     dependsOn: ['role_4_workload', 'role_3_sovereignty'],
-    responsibilitySummary: 'Selects CPU/SIMD, PCIe, FPGA/SoM, HBM blades, 265 kW racks, and coherent SMP nodes + U-elevations.',
-    phaseBTargetBrief: 'Multi-pool hardware sizer, die/HBM/NVLink internals, rack U-elevation map, kW & point-load kg.',
+    responsibilitySummary:
+      'Translates locked rack/GPU counts into physical 42U/18U rack packing, U-elevations, cooling class, weight, and NIC ports.',
+    phaseBTargetBrief:
+      'Live Phase B2 rack packing, U-elevation blueprint, kW, point-load kg, and NIC port handoff.',
   },
   {
     agentId: 'role_5_runtime_storage',
-    roleLabel: 'Role 5 · Runtime & Tiered Storage Lead',
-    shortTitle: 'Runtime Stack & Tiered Storage',
+    roleLabel: 'Runtime & Tiered Storage Architect',
+    shortTitle: 'Runtime Stack & 5-Tier Storage',
     wbsCode: 'WBS-2.2',
     wave: 'wave_b1',
     waveLabel: 'Wave B1 · Compute & Storage Core',
     dependsOn: ['role_4_workload', 'role_3_sovereignty'],
-    responsibilitySummary: 'Sizes inference/ML runtime stack, ring buffers, G2/G3.5 warm KV-cache offload, and G4 parallel storage.',
-    phaseBTargetBrief: '6-rung runtime optimization ladder, NVMe endurance (DWPD), KV offload math, and RDMA port injection.',
+    responsibilitySummary:
+      'Sizes the 6-rung inference runtime ladder and 5-tier storage hierarchy (G1 HBM through G5 archive) with RDMA port injection.',
+    phaseBTargetBrief:
+      'Live Phase B2 6-rung runtime ladder, 3-DWPD G3.5 KV offload, G4 parallel NVMe, and RDMA port injection.',
   },
   {
     agentId: 'role_6b_network',
-    roleLabel: 'Role 6b · Network & Interconnect Architect',
-    shortTitle: 'Fabric, Edge I/O & Backhaul',
+    roleLabel: 'Network & Interconnect Architect',
+    shortTitle: '4-Plane Fabric, Cable Diagram & Optics BOM',
     wbsCode: 'WBS-2.3',
     wave: 'wave_b2',
-    waveLabel: 'Wave B2 · Interconnect & Fabric',
+    waveLabel: 'Wave B2 · Interconnect & Cabling',
     dependsOn: ['role_6a_compute', 'role_5_runtime_storage'],
-    responsibilitySummary: 'Engineers 4-plane datacenter fabric (East-West, Storage, North-South, OOB) or deterministic edge I/O + WAN.',
-    phaseBTargetBrief: 'Bisectional BW, hop/AllReduce latency (us), PFC/ECN/SHARP congestion control, copper vs fiber BOM.',
+    responsibilitySummary:
+      'Engineers 4-plane datacenter fabric (EW, Storage RDMA, NS Border/MMR, OOB BMC), full rack-to-rack cable diagram, Manhattan cable lengths, and Copper vs Fiber BOM.',
+    phaseBTargetBrief:
+      'Live Phase B3 4-Plane Leaf-Spine switch math, full rack/node cable diagram, Copper (DAC/AEC) vs Fiber split, cable lengths & pricing-ready BOM.',
   },
   {
     agentId: 'role_7_mdc',
-    roleLabel: 'Role 7 · MDC, Shelter, Thermal & MEP Lead',
-    shortTitle: 'MDC, Shelter, Thermal & Civil',
+    roleLabel: 'MDC, Site Climate & MEP Architect',
+    shortTitle: 'MDC, Site Climate, Thermal & Civil',
     wbsCode: 'WBS-3.1',
     wave: 'wave_c',
-    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    waveLabel: 'Wave C · Facility, Cloud & Delivery',
     dependsOn: ['role_6a_compute', 'role_5_runtime_storage', 'role_6b_network'],
-    responsibilitySummary: 'Designs 13.5m/40ft/rugged mobile containers or BnM halls, ASHRAE thermal/hydronics, UPS/power, and civil plinths.',
-    phaseBTargetBrief: 'Three.js 3D cutaway, ASHRAE psychrometrics, hydronic dP/LPM loop, electrical SLD, civil & full MEP BOM.',
+    responsibilitySummary:
+      'Owns site location & climate analysis (ASHRAE dry/wet-bulb, altitude, seismic), MDC/hall layout, warm-water hydronics, UPS/HT electrical, and 3D cutaway.',
+    phaseBTargetBrief:
+      'Phase B4 Site climate thermal profile, hydronic LPM/CDU loop, electrical SLD, civil plinths & Three.js 3D cutaway.',
   },
   {
     agentId: 'role_8_cloud_fleet',
-    roleLabel: 'Role 8 · Cloud, HA/DR, MMR & Fleet Lead',
-    shortTitle: 'Control Plane, MMR & Fleet GitOps',
+    roleLabel: 'Cloud Control Plane & MMR Architect',
+    shortTitle: 'Control Plane, HA/DR & MMR',
     wbsCode: 'WBS-3.2',
     wave: 'wave_c',
-    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    waveLabel: 'Wave C · Facility, Cloud & Delivery',
     dependsOn: ['role_6a_compute', 'role_6b_network', 'role_3_sovereignty'],
-    responsibilitySummary: 'Architects Kubernetes/Slurm/edge GitOps control plane, multi-tenant isolation, HA/DR, and Telecom MMR.',
-    phaseBTargetBrief: 'Tenant VRF/PKey isolation, store-and-forward edge GitOps sync, carrier MMR demarcation & firewall BOM.',
+    responsibilitySummary:
+      'Architects Kubernetes/Slurm/edge GitOps control plane, multi-tenant isolation, HA/DR, and Telecom Meet-Me-Room (MMR).',
+    phaseBTargetBrief:
+      'Tenant VRF/PKey isolation, store-and-forward edge GitOps sync, carrier MMR demarcation & firewall BOM.',
   },
   {
     agentId: 'role_9_benchmark',
-    roleLabel: 'Role 9 · Performance & FAT/SAT Lead',
+    roleLabel: 'Performance & FAT/SAT Lead',
     shortTitle: 'SLAs, Burn-In & FAT/SAT Gates',
     wbsCode: 'WBS-3.3',
     wave: 'wave_c',
-    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    waveLabel: 'Wave C · Facility, Cloud & Delivery',
     dependsOn: ['role_4_workload', 'role_6a_compute', 'role_6b_network'],
-    responsibilitySummary: 'Establishes contractual latency/goodput floors, factory & site acceptance test protocols, and telemetry.',
-    phaseBTargetBrief: 'Contractual FAT/SAT test matrix, LINPACK/MLPerf/p99 jitter thresholds, and acceptance milestone gates.',
+    responsibilitySummary:
+      'Establishes contractual latency/goodput floors, factory & site acceptance test protocols, and 72h thermal soak validation.',
+    phaseBTargetBrief:
+      'Contractual FAT/SAT test matrix, NCCL/MLPerf/p99 jitter thresholds, and acceptance milestone gates.',
   },
   {
     agentId: 'role_2_ops',
-    roleLabel: 'Role 2 · Operating Model & Rollout Lead',
+    roleLabel: 'Operating Model & Rollout Lead',
     shortTitle: 'Rollout, Staffing & Sustainment',
     wbsCode: 'WBS-3.4',
     wave: 'wave_c',
-    waveLabel: 'Wave C · Parallel Facility & Ops Fan-Out',
+    waveLabel: 'Wave C · Facility, Cloud & Delivery',
     dependsOn: ['role_12_research', 'role_6a_compute', 'role_3_sovereignty'],
-    responsibilitySummary: 'Plans factory-to-field deployment schedule, L1/L2/L3 resident or depot spares model, and governance.',
-    phaseBTargetBrief: 'Critical-path rollout schedule, regional depot spares stocking, and multi-year sustainment staffing.',
+    responsibilitySummary:
+      'Plans factory-to-site deployment schedule, L1/L2/L3 resident or depot spares model, and operational governance.',
+    phaseBTargetBrief:
+      'Critical-path rollout schedule, regional depot spares stocking, and multi-year sustainment staffing.',
   },
   {
     agentId: 'role_10_finance',
-    roleLabel: 'Role 10 · Commercial, Cash-Flow & Risk Lead',
+    roleLabel: 'Commercial, Cash-Flow & Risk Lead',
     shortTitle: 'Commercials, MCR & Risk Posture',
     wbsCode: 'WBS-4.1',
     wave: 'wave_d',
@@ -158,8 +189,10 @@ export const AGENT_DAG_SPECS: AgentSpecDefinition[] = [
       'role_9_benchmark',
       'role_2_ops',
     ],
-    responsibilitySummary: 'Consolidates full hardware/MEP/services BOM, multi-currency pricing, cash-flow/MCR, BGs, IFRS 15, and EMV risk.',
-    phaseBTargetBrief: '3-currency BOM roll-up, 0-84M MCR cash trough, EMD/ABG/PBG/WBG lifecycle, IFRS 15, and EMV risk %.',
+    responsibilitySummary:
+      'Consolidates full hardware/cabling/MEP/services BOM, multi-currency pricing, cash-flow/MCR, BGs, IFRS 15, and EMV risk.',
+    phaseBTargetBrief:
+      '3-currency BOM roll-up, 0-84M MCR cash trough, EMD/ABG/PBG/WBG lifecycle, IFRS 15, and EMV risk %.',
   },
 ];
 
@@ -187,7 +220,7 @@ export function createEmptyAgentRuntimeMap(): Record<SpecialistAgentId, AgentRun
     const spec = AGENT_DAG_SPECS[i];
     map[spec.agentId] = {
       agentId: spec.agentId,
-      status: 'listening',
+      status: spec.optionalSpecialist ? 'dormant_opt_in' : 'listening',
       staleReason: null,
       conflictDetail: null,
       memory: {
@@ -285,9 +318,17 @@ export function freezeRequirementsAndInjectMemory(
   next.stageStatus = 'req_frozen';
   next = syncRequirementsIntoAgentMemory(next);
 
+  const enabledOpt = new Set(next.enabledOptionalSpecialists || []);
   for (let i = 0; i < AGENT_DAG_SPECS.length; i++) {
     const spec = AGENT_DAG_SPECS[i];
     const st = next.agents[spec.agentId];
+    if (spec.optionalSpecialist && !enabledOpt.has(spec.agentId)) {
+      st.status = 'dormant_opt_in';
+      st.output = null;
+      st.staleReason = null;
+      st.conflictDetail = null;
+      continue;
+    }
     if (spec.dependsOn.length === 0) {
       st.status = assumedCount > 0 ? 'assumed' : 'running';
     } else {
@@ -422,6 +463,7 @@ function buildPhaseAPlaceholderOutput(
           calculationsLoremPlaceholder: c.steps
             .map((s) => `Step ${s.stepNumber}: ${s.formulaDisplay} => ${s.resultDisplay}`)
             .join('\n'),
+          calculationSteps: c.steps,
           tradeOffsPlaceholder: [
             {
               decisionArea: 'Strict User-Locked Math vs Heuristic Auto-Balancing',
@@ -588,6 +630,32 @@ function buildPhaseAPlaceholderOutput(
             outputsEmitted: [cs.networkHandoffContract, cs.mdcHandoffContract],
           },
           calculationsLoremPlaceholder: cs.computeEquationsText,
+        calculationSteps: [
+          {
+            stepNumber: 1,
+            title: 'Provisioned Accelerator Baseline',
+            formulaDisplay: `${cs.baselineAcceleratorsBeforeOpt.toLocaleString()} baseline → ${cs.finalProvisionedAccelerators.toLocaleString()} provisioned (${cs.effectiveThroughputMultiplier}x runtime ladder)`,
+            resultDisplay: `${cs.finalProvisionedAccelerators.toLocaleString()} GPUs`,
+            provenance: 'USER_LOCKED',
+            note: cs.computeTradeOff,
+          },
+          {
+            stepNumber: 2,
+            title: 'Physical Rack Packing & Power Load',
+            formulaDisplay: `${cs.computeBlocks.map((b) => `${b.rackCount}× ${b.title.split('·').pop()?.trim() || b.title} (${b.totalItPowerKw} kW)`).join(' + ')}`,
+            resultDisplay: `${cs.totalComputeRacks} Compute Rack${cs.totalComputeRacks > 1 ? 's' : ''} · ${cs.totalComputeItKw.toLocaleString()} kW IT`,
+            provenance: 'USER_LOCKED',
+            note: `Max floor loading: ${cs.maxRackPointLoadKg} kg/rack`,
+          },
+          {
+            stepNumber: 3,
+            title: 'Compute Scale-Out NIC Port Injection (Wave B2 Handoff)',
+            formulaDisplay: `${cs.computeBlocks.map((b) => `${b.nicPortsTotal} (${b.nicSpeedLabel})`).join(' + ')}`,
+            resultDisplay: `${cs.totalComputeNicPorts.toLocaleString()} Compute NIC Ports`,
+            provenance: 'USER_LOCKED',
+            note: 'Passed directly to WBS-2.3 Network & Interconnect Architect',
+          },
+        ],
           tradeOffsPlaceholder: [
             {
               decisionArea: 'Rack Power Density & Cooling Class',
@@ -662,6 +730,16 @@ function buildPhaseAPlaceholderOutput(
           ],
         },
         calculationsLoremPlaceholder: cs.storageEquationsText,
+        calculationSteps: cs.storageTiers
+          .filter((t) => t.usableTb > 0)
+          .map((t, idx) => ({
+            stepNumber: idx + 1,
+            title: `${t.tierCode} · ${t.tierName}`,
+            formulaDisplay: `${t.mediaTech} (${t.enduranceSpec}) → ${t.usableTb.toLocaleString()} TB usable / ${t.rawTb.toLocaleString()} TB raw @ ${t.aggregateBandwidthGbs.toLocaleString()} GB/s`,
+            resultDisplay: `${t.rackCount} rack(s) · ${t.powerKw} kW · ${t.rdmaPortsRequired} RDMA ports`,
+            provenance: 'CONTAINS_ASSUMPTION' as const,
+            note: t.roleNote,
+          })),
         tradeOffsPlaceholder: [
           {
             decisionArea: 'Tiered 3-DWPD KV Offload vs Monolithic G4 Pool',
@@ -678,6 +756,224 @@ function buildPhaseAPlaceholderOutput(
           sourcingTier: row.tier,
           phaseBModelingNote: row.note,
         })),
+      },
+    };
+  }
+
+  if (spec.agentId === 'role_6b_network' && branch.strategyPhysics) {
+    const csInput =
+      branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics);
+    const netInput =
+      branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics);
+    const net = evaluateNetworkFabricDesign(
+      branch.strategyPhysics,
+      csInput,
+      netInput,
+      branch.intakeLedger
+    );
+
+    return {
+      agentId: spec.agentId,
+      outputVersionTag: outVer,
+      basedOnStrategyVersion: strat.versionTag,
+      basedOnReqSetVersion: branch.reqSetVersionTag,
+      basedOnReqVersions: reqVerMap,
+      basedOnUpstreamVersions: upVerMap,
+      publishedAt: now,
+      macro: {
+        headline: net.headlineSummary,
+        kpis: [
+          {
+            label: '4-PLANE SWITCHES',
+            value: `${net.totalSwitchesAllPlanes} Switches (${net.totalLeafSwitches}L / ${net.totalSpineSwitches}S)`,
+            tag: 'CONFIRMED',
+          },
+          {
+            label: 'CABLING & COPPER/FIBER',
+            value: `${net.totalCableLinearMeters.toLocaleString()} m (${net.copperSharePct}% Cu / ${net.fiberSharePct}% Fiber)`,
+            tag: 'CONFIRMED',
+          },
+          {
+            label: 'NET POWER & RACKS',
+            value: `${net.totalNetworkPowerKw} kW · ${net.networkRackCount} Spine + 1 MMR Rack`,
+            tag: 'CONFIRMED',
+          },
+        ],
+        primaryTradeOffPlaceholder: net.primaryTradeOff,
+        openCustomerInput:
+          'Confirm Middle-of-Row vs End-of-Row spine placement, rack pitch (m), and Copper vs Optical reach policy in Wave B2.',
+        downstreamInterfaceSummary: `${net.mdcHandoffContract} | ${net.cloudHandoffContract}`,
+      },
+      deepDive: {
+        architectureVisualSlotTitle: `4-Plane Leaf-Spine & Rack-to-Rack Cable Schedule (${net.physicalRacks.length} Racks · ${net.totalCableLinearMeters.toLocaleString()} m)`,
+        architectureLoremPlaceholder: [
+          ...net.planes.map(
+            (pl) =>
+              `${pl.planeLabel}\n  Protocol: ${pl.protocolSpec}\n  Hardware: ${pl.leafSwitches} Leaf + ${pl.spineSwitches} Spine (${pl.tierCount}-Tier) · ${pl.switchPowerKw} kW · ${pl.latencyNote}`
+          ),
+          '',
+          `CABLE LENGTH BUCKETS (${net.totalCopperCables.toLocaleString()} Copper / ${net.totalFiberCables.toLocaleString()} Fiber / ${net.totalOpticalTransceivers.toLocaleString()} Optics):`,
+          ...net.cableLengthSummary.map(
+            (b) =>
+              `  [${b.plane}] ${b.skuSpec}: ${b.cableCount.toLocaleString()} cables (${b.totalLinearMeters.toLocaleString()} m)${b.transceiversCount > 0 ? ` + ${b.transceiversCount.toLocaleString()} optics` : ''}`
+          ),
+        ].join('\n'),
+        inputProcessOutputContract: {
+          inputsConsumed: [
+            `Wave B1 Compute NICs: ${net.totalComputeNicPorts.toLocaleString()} ports`,
+            `Wave B1 Storage RDMA: ${net.totalStorageRdmaPorts.toLocaleString()} ports`,
+            `Row Geometry: ${netInput.rackPitchMeters}m pitch, ${netInput.overheadTrayDropMeters}m drop, ${netInput.spinePlacement.replace(/_/g, ' ')}`,
+          ],
+          processEnginePhaseB: 'Phase B3 Live 4-Plane Fabric & Rack Cable Length Engine (LIVE)',
+          outputsEmitted: [
+            `${net.totalSwitchesAllPlanes} switches across 4 planes (${net.totalNetworkPowerKw} kW total)`,
+            `${net.totalCableLinearMeters.toLocaleString()} m cabling (${net.totalCopperCables} copper / ${net.totalFiberCables} fiber / ${net.totalOpticalTransceivers} optics)`,
+            `${net.bomRows.length} pricing-ready BOM lines forwarded to Wave D Commercials`,
+          ],
+        },
+        calculationsLoremPlaceholder: net.equationsText,
+        calculationSteps: net.calculationSteps,
+        tradeOffsPlaceholder: net.tradeOffs.map((t) => ({
+          decisionArea: t.decisionArea,
+          chosenStub: t.chosen,
+          alternativeStub: t.alternative,
+          rationalePlaceholder: t.rationale,
+        })),
+        bomStubs: net.bomRows.map((row) => ({
+          slotCode: row.slotCode,
+          subsystem: row.subsystem,
+          placeholderSpec: row.spec,
+          qtyPlaceholder: row.qty,
+          sourcingTier: row.tier,
+          phaseBModelingNote: row.note,
+        })),
+      },
+    };
+  }
+
+  if (spec.agentId === 'role_3_sovereignty') {
+    const loc = branch.intakeLedger?.locationCity || 'Target Sovereign Jurisdiction';
+    return {
+      agentId: spec.agentId,
+      outputVersionTag: outVer,
+      basedOnStrategyVersion: strat.versionTag,
+      basedOnReqSetVersion: branch.reqSetVersionTag,
+      basedOnReqVersions: reqVerMap,
+      basedOnUpstreamVersions: upVerMap,
+      publishedAt: now,
+      macro: {
+        headline: `Sovereign Enclave Activated (${loc}) · FIPS-140-3 HSM + Air-Gapped Registry`,
+        kpis: [
+          { label: 'DATA RESIDENCY', value: `${loc} · In-Country Keys`, tag: 'CONFIRMED' },
+          { label: 'KEY CUSTODY', value: '2× HA FIPS-140-3 HSM', tag: 'ASSUMED' },
+          { label: 'ENCLAVE POSTURE', value: 'Zero-Trust VRF + Signed Weights', tag: 'CONFIRMED' },
+        ],
+        primaryTradeOffPlaceholder:
+          'Dedicated hardware HSM key custody and physically isolated OOB/ingestion zone add ~4U management overhead while satisfying sovereign audit controls.',
+        openCustomerInput:
+          'Confirm required Domestic Value Addition (DVA %) threshold and whether physical optical data diodes are mandatory.',
+        downstreamInterfaceSummary:
+          'Injects FIPS SED drive requirement into Wave B1 Storage, air-gapped OOB VRF into Wave B2 Network, and sovereign key custody into Wave C Cloud.',
+      },
+      deepDive: {
+        architectureVisualSlotTitle: 'Sovereign Security Enclave & Key Custody Boundaries',
+        architectureLoremPlaceholder: [
+          `ENCLAVE ZONE 1 (MODEL & WEIGHT VAULT): Cryptographically signed weights + zero external telemetry egress.`,
+          `ENCLAVE ZONE 2 (KEY CUSTODY): Dual HA FIPS-140-3 Level-3 Hardware Security Modules (customer-held root keys).`,
+          `ENCLAVE ZONE 3 (ATTESTATION & DVA): Hardware root-of-trust measured boot on all compute & management nodes.`,
+        ].join('\n\n'),
+        inputProcessOutputContract: {
+          inputsConsumed: [
+            `Explicit Sovereign Opt-In enabled by user (${loc})`,
+            `Injected Security Requirements: ${mem.injectedRequirements.length} REQ(s)`,
+          ],
+          processEnginePhaseB: 'Opt-In Sovereign Enclave Posture Engine (ACTIVE)',
+          outputsEmitted: [
+            'FIPS-140-3 HSM Pair + Signed Air-Gap Registry Specification',
+            'Zero-Trust VRF & Physical OOB Isolation Mandate',
+          ],
+        },
+        calculationsLoremPlaceholder:
+          'Step 1: HA HSM Pair = 2× 1U FIPS-140-3 appliances (0.6 kW)\nStep 2: Enclave Bastion & Signing Nodes = 2× 1U hardened servers (0.8 kW)',
+        calculationSteps: [
+          {
+            stepNumber: 1,
+            title: 'Customer-Held Key Custody (HSM Pair)',
+            formulaDisplay: '2× HA FIPS-140-3 Level-3 Network HSMs (Active-Active)',
+            resultDisplay: '2U · 0.6 kW · Zero Vendor Key Access',
+            provenance: 'CONTAINS_ASSUMPTION',
+            note: 'All model weights & storage encryption keys remain strictly in customer custody',
+          },
+          {
+            stepNumber: 2,
+            title: 'Air-Gapped Artifact & Attestation Gate',
+            formulaDisplay: '2× Hardened Signing/Bastion Nodes + Immutable Audit Log Store',
+            resultDisplay: '2U · 0.8 kW · Verified Supply-Chain Boot',
+            provenance: 'CONTAINS_ASSUMPTION',
+            note: 'Enforces hardware attestation before any GPU joins a tenant pool',
+          },
+        ],
+        tradeOffsPlaceholder: [
+          {
+            decisionArea: 'Customer-Hosted FIPS HSM vs Cloud KMS',
+            chosenStub: 'On-Premise HA FIPS-140-3 HSM Pair',
+            alternativeStub: 'External Hyperscaler KMS',
+            rationalePlaceholder: 'Guarantees sovereign key custody with zero external network dependency.',
+          },
+        ],
+        bomStubs: [
+          {
+            slotCode: 'WBS-1.3-SEC-01',
+            subsystem: 'HA FIPS-140-3 Level-3 Hardware Security Modules',
+            placeholderSpec: 'Dual Redundant 1U Network HSM + Smartcard Quorum',
+            qtyPlaceholder: '2 Units (0.6 kW)',
+            sourcingTier: 'Catalog Tier-1',
+            phaseBModelingNote: 'Activated via explicit Sovereignty Enclave opt-in',
+          },
+        ],
+      },
+    };
+  }
+
+  if (spec.agentId === 'role_12_research') {
+    const bespokeItems = mem.injectedRequirements.map((r) => `${r.reqId}: ${r.statement}`);
+    return {
+      agentId: spec.agentId,
+      outputVersionTag: outVer,
+      basedOnStrategyVersion: strat.versionTag,
+      basedOnReqSetVersion: branch.reqSetVersionTag,
+      basedOnReqVersions: reqVerMap,
+      basedOnUpstreamVersions: upVerMap,
+      publishedAt: now,
+      macro: {
+        headline: `Bespoke Research Brief Active (${bespokeItems.length || 1} Scoped Ask)`,
+        kpis: [
+          { label: 'RESEARCH MODE', value: 'On-Demand Bespoke', tag: 'CONFIRMED' },
+          { label: 'SCOPED TOPICS', value: `${Math.max(1, bespokeItems.length)} Active Brief(s)`, tag: 'CONFIRMED' },
+          { label: 'SITE CLIMATE OWNER', value: 'WBS-3.1 MDC (Separated)', tag: 'CONFIRMED' },
+        ],
+        primaryTradeOffPlaceholder:
+          'Scoped strictly to explicit user research questions; site ambient climate & thermal engineering stay owned by WBS-3.1 MDC.',
+        openCustomerInput:
+          'Add or speak any specific competitor benchmark, policy circular, or sector reference you want researched.',
+        downstreamInterfaceSummary:
+          'Publishes bespoke benchmark & policy context to Wave C Rollout and Wave D Commercial positioning.',
+      },
+      deepDive: {
+        architectureVisualSlotTitle: 'Bespoke Research Brief & Scoped Citations',
+        architectureLoremPlaceholder:
+          bespokeItems.length > 0
+            ? bespokeItems.join('\n')
+            : 'Bespoke Research Analyst activated on demand. Submit a specific benchmark, policy, or market question in Running Commentary or via voice handoff.',
+        inputProcessOutputContract: {
+          inputsConsumed: bespokeItems.length > 0 ? bespokeItems : ['Explicit user activation'],
+          processEnginePhaseB: 'On-Demand Bespoke Research Brief (ACTIVE)',
+          outputsEmitted: ['Scoped research brief & reference benchmarks'],
+        },
+        calculationsLoremPlaceholder:
+          'Bespoke qualitative/benchmark research — zero unrequested hardware assumptions generated.',
+        tradeOffsPlaceholder: [],
+        bomStubs: [],
       },
     };
   }
@@ -785,6 +1081,7 @@ function buildPhaseAPlaceholderOutput(
 }
 
 function isAgentSatisfiedForDownstream(st: AgentRuntimeState): boolean {
+  if (st.status === 'dormant_opt_in') return true;
   return (st.status === 'published' || st.status === 'finalized') && st.output !== null;
 }
 
@@ -824,16 +1121,18 @@ export function stepNextAgentWave(branch: PursuitBranchPayload): {
     const st = next.agents[spec.agentId];
     const rememberedDirective = st.memory.reworkDirective;
 
-    const upstreamDigests: UpstreamHandoffDigest[] = spec.dependsOn.map((depId) => {
-      const depSpec = getAgentSpec(depId);
-      const depOut = next.agents[depId].output!;
-      return {
-        fromAgentId: depId,
-        fromRoleLabel: depSpec.roleLabel,
-        fromOutputVersion: depOut.outputVersionTag,
-        interfaceContractNote: depOut.macro.downstreamInterfaceSummary,
-      };
-    });
+    const upstreamDigests: UpstreamHandoffDigest[] = spec.dependsOn
+      .filter((depId) => next.agents[depId].status !== 'dormant_opt_in' && next.agents[depId].output !== null)
+      .map((depId) => {
+        const depSpec = getAgentSpec(depId);
+        const depOut = next.agents[depId].output!;
+        return {
+          fromAgentId: depId,
+          fromRoleLabel: depSpec.roleLabel,
+          fromOutputVersion: depOut.outputVersionTag,
+          interfaceContractNote: depOut.macro.downstreamInterfaceSummary,
+        };
+      });
 
     st.memory.upstreamInputsReceived = upstreamDigests;
     const prevVerNum = st.output
@@ -1208,7 +1507,9 @@ export function finalizeProposalWithCoS(
 
   if (!hasBlockers) {
     AGENT_DAG_SPECS.forEach((s) => {
-      next.agents[s.agentId].status = 'finalized';
+      if (next.agents[s.agentId].status !== 'dormant_opt_in') {
+        next.agents[s.agentId].status = 'finalized';
+      }
     });
     next.stageStatus = 'proposal_finalized';
     next.designDocument.principalCoherenceStatus = 'signed_off';
@@ -1235,6 +1536,7 @@ export function finalizeProposalWithCoS(
 
   AGENT_DAG_SPECS.forEach((spec) => {
     const st = next.agents[spec.agentId];
+    if (st.status === 'dormant_opt_in') return;
     if (viewMode === 'external' && spec.agentId === 'role_10_finance') {
       lines.push(
         `### ${spec.wbsCode} — ${spec.shortTitle} [EXTERNAL CLIENT-SAFE MASK]`,
@@ -1826,8 +2128,14 @@ export function updateIntakeLedgerAndSync(
     next.hasUserConfiguredPhysics = false;
     next.designDocument.cosCompiledMarkdown = null;
     next.designDocument.principalCoherenceStatus = 'pending_waves';
+    const enabledOptSet = new Set(next.enabledOptionalSpecialists || []);
     AGENT_DAG_SPECS.forEach((spec) => {
       const st = next.agents[spec.agentId];
+      if (spec.optionalSpecialist && !enabledOptSet.has(spec.agentId)) {
+        st.output = null;
+        st.status = 'dormant_opt_in';
+        return;
+      }
       if (st.output !== null) {
         st.output = null;
         st.status = spec.dependsOn.length === 0 ? 'listening' : 'waiting_prereq';
@@ -1840,6 +2148,170 @@ export function updateIntakeLedgerAndSync(
       next.stageStatus = 'discovery';
     }
   }
+
+  return next;
+}
+
+
+/**
+ * Updates Wave B2 (`WBS-2.3`) Network Fabric & Physical Cabling inputs, refreshes `role_6b_network`,
+ * and waterfalls downstream Wave C & Wave D tracks cleanly.
+ */
+export function updateNetworkFabricAndRipple(
+  branch: PursuitBranchPayload,
+  patch: Partial<NetworkFabricDesignInput>
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const baseNet =
+    next.networkFabricDesign ?? createDefaultNetworkFabricInput(next.strategyPhysics);
+
+  const prevModified = new Set(baseNet.userModifiedFields || []);
+  Object.keys(patch).forEach((k) => {
+    if (k !== 'userModifiedFields') prevModified.add(k);
+  });
+
+  next.networkFabricDesign = {
+    ...baseNet,
+    ...patch,
+    userModifiedFields: Array.from(prevModified),
+  };
+
+  const netSpec = getAgentSpec('role_6b_network');
+  const netState = next.agents.role_6b_network;
+  const freshUpstreams: UpstreamHandoffDigest[] = netSpec.dependsOn
+    .filter((depId) => next.agents[depId].status !== 'dormant_opt_in' && next.agents[depId].output !== null)
+    .map((depId) => ({
+      fromAgentId: depId,
+      fromRoleLabel: getAgentSpec(depId).roleLabel,
+      fromOutputVersion: next.agents[depId].output!.outputVersionTag,
+      interfaceContractNote: next.agents[depId].output!.macro.downstreamInterfaceSummary,
+    }));
+  netState.memory.upstreamInputsReceived = freshUpstreams;
+  const prevNum = netState.output
+    ? Number(netState.output.outputVersionTag.split('.').pop() || '0') + 1
+    : 0;
+  netState.output = buildPhaseAPlaceholderOutput(netSpec, next, freshUpstreams, prevNum);
+  netState.status = 'published';
+  netState.staleReason = null;
+  netState.conflictDetail = null;
+
+  const downstream = getTransitiveDependentAgents(['role_6b_network']).filter(
+    (id) => id !== 'role_6b_network'
+  );
+  const cascaded: SpecialistAgentId[] = ['role_6b_network'];
+  downstream.forEach((aid) => {
+    const dst = next.agents[aid];
+    if (dst.output !== null && dst.status !== 'dormant_opt_in') {
+      const dSpec = getAgentSpec(aid);
+      const dUp: UpstreamHandoffDigest[] = dSpec.dependsOn
+        .filter((d) => next.agents[d].status !== 'dormant_opt_in' && next.agents[d].output !== null)
+        .map((d) => ({
+          fromAgentId: d,
+          fromRoleLabel: getAgentSpec(d).roleLabel,
+          fromOutputVersion: next.agents[d].output!.outputVersionTag,
+          interfaceContractNote: next.agents[d].output!.macro.downstreamInterfaceSummary,
+        }));
+      dst.memory.upstreamInputsReceived = dUp;
+      const dVer = Number(dst.output.outputVersionTag.split('.').pop() || '0') + 1;
+      dst.output = buildPhaseAPlaceholderOutput(dSpec, next, dUp, dVer);
+      dst.status = 'published';
+      dst.staleReason = null;
+      cascaded.push(aid);
+    }
+  });
+
+  if (cascaded.length > 1) {
+    next.designDocument.cosCompiledMarkdown = null;
+  }
+
+  const csInput =
+    next.computeStorageDesign ?? createDefaultComputeStorageInput(next.strategyPhysics);
+  const evalNet = evaluateNetworkFabricDesign(
+    next.strategyPhysics,
+    csInput,
+    next.networkFabricDesign,
+    next.intakeLedger
+  );
+
+  next.changeLog.unshift({
+    id: `cl-${Date.now()}-net`,
+    versionTag: next.pursuitVersionTag,
+    timestamp: now,
+    layer: 'design',
+    summary: `Updated WBS-2.3 Network & Cabling (${evalNet.headlineSummary}).`,
+    impactedAgents: cascaded,
+    author: 'Network & Interconnect Architect',
+  });
+
+  return next;
+}
+
+/**
+ * Explicitly activates or deactivates an optional specialist (`role_12_research` Bespoke Research
+ * or `role_3_sovereignty` Sovereignty & Security Enclaves) on the active deal.
+ */
+export function toggleOptionalSpecialist(
+  branch: PursuitBranchPayload,
+  agentId: SpecialistAgentId,
+  enabled: boolean,
+  bespokePrompt?: string
+): PursuitBranchPayload {
+  let next = deepClone(branch);
+  const spec = getAgentSpec(agentId);
+  if (!spec.optionalSpecialist) return next;
+  const now = new Date().toISOString();
+
+  const currentSet = new Set(next.enabledOptionalSpecialists || []);
+  if (enabled) currentSet.add(agentId);
+  else currentSet.delete(agentId);
+  next.enabledOptionalSpecialists = Array.from(currentSet);
+
+  const st = next.agents[agentId];
+  if (!enabled) {
+    st.status = 'dormant_opt_in';
+    st.output = null;
+    st.staleReason = null;
+    st.conflictDetail = null;
+    return next;
+  }
+
+  if (bespokePrompt && bespokePrompt.trim()) {
+    const newReqId = `REQ-00${next.requirements.length + 1}`;
+    next.requirements.push({
+      reqId: newReqId,
+      category: agentId === 'role_3_sovereignty' ? 'security_sovereignty' : 'strategy',
+      title:
+        agentId === 'role_3_sovereignty'
+          ? 'Explicit Sovereign Enclave Mandate'
+          : 'Bespoke Research Request',
+      statement: bespokePrompt.trim(),
+      targetMetric: bespokePrompt.trim().slice(0, 42),
+      provenance: 'confirmed_user',
+      assignedAgentIds: [agentId],
+      version: 1,
+      updatedAt: now,
+    });
+    next = syncRequirementsIntoAgentMemory(next);
+  }
+
+  const activatedState = next.agents[agentId];
+  activatedState.output = buildPhaseAPlaceholderOutput(spec, next, [], 0);
+  activatedState.status = 'published';
+  activatedState.staleReason = null;
+  activatedState.conflictDetail = null;
+
+  next.commentary.push({
+    id: `cm-${Date.now()}-opt-on`,
+    timestamp: now,
+    pursuitVersionTag: next.pursuitVersionTag,
+    kind: 'agent_handoff',
+    fromActor: 'Principal Architect',
+    toActor: `${spec.roleLabel} (${spec.wbsCode})`,
+    message: bespokePrompt?.trim()
+      ? `Activated ${spec.roleLabel} (${spec.wbsCode}) on this deal for: "${bespokePrompt.trim()}".`
+      : `Activated optional specialist ${spec.roleLabel} (${spec.wbsCode}) on this deal.`,
+  });
 
   return next;
 }

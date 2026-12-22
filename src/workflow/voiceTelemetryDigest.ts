@@ -8,6 +8,15 @@ import {
   type IntakeLedgerPatch,
 } from './calculationLedger';
 import {
+  createDefaultNetworkFabricInput,
+  evaluateNetworkFabricDesign,
+  type FabricOversubscriptionRatio,
+  type InterconnectMediaType,
+  type NetworkFabricDesignInput,
+  type ScaleOutFabricTechId,
+  type SpinePlacementMode,
+} from './networkFabricEngine';
+import {
   createDefaultComputeStorageInput,
   evaluateComputeStorageDesign,
   type ComputeRackArchitectureId,
@@ -132,12 +141,18 @@ export function buildLiveTelemetryDigest(
     .map((s) => `Step ${s.stepNumber} (${s.title}): ${s.formulaDisplay} => ${s.resultDisplay}`)
     .join(' | ');
 
+  const netInput =
+    branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics);
+  const net = evaluateNetworkFabricDesign(branch.strategyPhysics, csInput, netInput, ledger);
+  const activeOptionalLabels = (branch.enabledOptionalSpecialists || []).join(', ') || 'None (Bespoke Research & Sovereignty dormant)';
+
   return [
     `[AUTHORITATIVE VERIFIED STEP-BY-STEP CALCULATION LEDGER — QUOTE ONLY THESE EXACT FIGURES]`,
-    `Deal: "${ledger.clientName || branch.strategy.clientName}" | Site Location: ${ledger.locationCity || 'TBD'} | Horizon: ${ledger.contractHorizonYears ?? branch.strategyPhysics.contractHorizonYears} yrs | Screen: ${activeStageLabel} | Published Waves: ${publishedCount}/11${outOfSyncIds.length > 0 ? ` | Out-of-Sync: ${outOfSyncIds.join(', ')}` : ''}.`,
+    `Deal: "${ledger.clientName || branch.strategy.clientName}" | Site Location: ${ledger.locationCity || 'TBD'} | Horizon: ${ledger.contractHorizonYears ?? branch.strategyPhysics.contractHorizonYears} yrs | Screen: ${activeStageLabel} | Published Tracks: ${publishedCount} | Optional Specialists: ${activeOptionalLabels}${outOfSyncIds.length > 0 ? ` | Out-of-Sync: ${outOfSyncIds.join(', ')}` : ''}.`,
     `Locked Inputs: ${lockedList.join(' ; ')}.`,
     `STEP-BY-STEP MATH: ${stepLines}.`,
-    `FINAL VERIFIED BUILD: ${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} ${ledger.acceleratorLabel || 'GPUs'} (${c.actualComputeKwConsumed.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw.toLocaleString()} kW Headroom · Cooling: ${c.coolingClass}) | Wave B1 Storage: ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) · Fabric Ports: ${cs.totalComputeNicPorts} Compute NICs + ${cs.totalStorageRdmaPorts} Storage RDMA.`,
+    `FINAL VERIFIED COMPUTE & STORAGE (WAVE B1): ${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} ${ledger.acceleratorLabel || 'GPUs'} (${c.actualComputeKwConsumed.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw.toLocaleString()} kW Headroom · Cooling: ${c.coolingClass}) | Storage: ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) · Ports: ${cs.totalComputeNicPorts} Compute NICs + ${cs.totalStorageRdmaPorts} Storage RDMA.`,
+    `FINAL VERIFIED NETWORK & CABLING (WAVE B2 · WBS-2.3): ${net.headlineSummary} | Copper Cables: ${net.totalCopperCables.toLocaleString()} (${net.copperSharePct}%) | Fiber Cables: ${net.totalFiberCables.toLocaleString()} (${net.fiberSharePct}%) | Optical Modules: ${net.totalOpticalTransceivers.toLocaleString()} | Total Linear Cable: ${net.totalCableLinearMeters.toLocaleString()} m | Optics+AEC Draw: ${net.opticsAndCablePowerKw} kW | AllReduce Hop Latency: ~${net.estimatedAllReduceHopLatencyUs} us | Spine Placement: ${netInput.spinePlacement.replace(/_/g, ' ')}.`,
   ].join(' ');
 }
 
@@ -782,3 +797,66 @@ export const KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT = [
 
 // Keep unused reference helper exported for existing callers
 export { evaluateStrategyWorkloadPhysics };
+
+
+export function parseStructuredNetworkToolArgs(
+  args: Record<string, unknown>
+): Partial<NetworkFabricDesignInput> {
+  const patch: Partial<NetworkFabricDesignInput> = {};
+
+  const techRaw = typeof args.scaleOutTech === 'string' ? args.scaleOutTech.trim().toLowerCase() : '';
+  if (techRaw === 'infiniband_xdr_800g' || techRaw.includes('infiniband') || techRaw.includes('xdr') || techRaw === 'ib') {
+    patch.scaleOutTech = 'infiniband_xdr_800g' as ScaleOutFabricTechId;
+  } else if (techRaw === 'spectrum_x_roce_800g' || techRaw.includes('spectrum') || (techRaw.includes('roce') && techRaw.includes('800')) || (techRaw.includes('ethernet') && techRaw.includes('800'))) {
+    patch.scaleOutTech = 'spectrum_x_roce_800g' as ScaleOutFabricTechId;
+  } else if (techRaw === 'roce_400g' || techRaw.includes('400')) {
+    patch.scaleOutTech = 'roce_400g' as ScaleOutFabricTechId;
+  }
+
+  const osNum = asFiniteNumber(args.oversubscriptionRatio);
+  if (osNum !== undefined) {
+    if (osNum <= 1.2) patch.oversubscriptionRatio = 1.0 as FabricOversubscriptionRatio;
+    else if (osNum <= 1.75) patch.oversubscriptionRatio = 1.5 as FabricOversubscriptionRatio;
+    else patch.oversubscriptionRatio = 2.0 as FabricOversubscriptionRatio;
+  }
+
+  const radixNum = asFiniteNumber(args.switchRadixPorts);
+  if (radixNum !== undefined) {
+    patch.switchRadixPorts = radixNum >= 96 ? 128 : 64;
+  }
+
+  const mediaRaw = typeof args.interconnectMedia === 'string' ? args.interconnectMedia.trim().toLowerCase() : '';
+  if (mediaRaw.includes('auto') || mediaRaw.includes('hybrid')) {
+    patch.interconnectMedia = 'auto_reach_hybrid' as InterconnectMediaType;
+  } else if (mediaRaw.includes('dac') || mediaRaw.includes('passive')) {
+    patch.interconnectMedia = 'dac_copper_short' as InterconnectMediaType;
+  } else if (mediaRaw.includes('aec') || mediaRaw.includes('active')) {
+    patch.interconnectMedia = 'aec_active_copper' as InterconnectMediaType;
+  } else if (mediaRaw.includes('opt') || mediaRaw.includes('osfp') || mediaRaw.includes('fiber')) {
+    patch.interconnectMedia = 'osfp_dr8_optical' as InterconnectMediaType;
+  }
+
+  const dedSto = asBoolean(args.dedicatedStorageFabric);
+  if (dedSto !== undefined) patch.dedicatedStorageFabric = dedSto;
+
+  const nsGbps = asFiniteNumber(args.northSouthUplinkGbps);
+  if (nsGbps !== undefined && nsGbps >= 100) patch.northSouthUplinkGbps = Math.round(nsGbps);
+
+  const pitch = asFiniteNumber(args.rackPitchMeters);
+  if (pitch !== undefined && pitch >= 0.5 && pitch <= 1.6) patch.rackPitchMeters = Number(pitch.toFixed(2));
+
+  const drop = asFiniteNumber(args.overheadTrayDropMeters);
+  if (drop !== undefined && drop >= 1.5 && drop <= 8.0) patch.overheadTrayDropMeters = Number(drop.toFixed(1));
+
+  const rpr = asFiniteNumber(args.racksPerRow);
+  if (rpr !== undefined && rpr >= 4 && rpr <= 24) patch.racksPerRow = Math.round(rpr);
+
+  const spRaw = typeof args.spinePlacement === 'string' ? args.spinePlacement.trim().toLowerCase() : '';
+  if (spRaw.includes('middle') || spRaw === 'mor') {
+    patch.spinePlacement = 'middle_of_row' as SpinePlacementMode;
+  } else if (spRaw.includes('end') || spRaw === 'eor') {
+    patch.spinePlacement = 'end_of_row' as SpinePlacementMode;
+  }
+
+  return patch;
+}

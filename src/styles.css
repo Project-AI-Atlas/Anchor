@@ -1727,3 +1727,13 @@ body {
   font-size: 12px;
   padding: 5px 8px;
 }
+
+
+/* =========================================================================
+   Phase B3 — Interactive Network Cable Diagram Scroll Container
+   ========================================================================= */
+.network-diagram-scroll {
+  width: 100%;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}

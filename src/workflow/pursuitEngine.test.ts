@@ -45,21 +45,19 @@ describe('Phase A — Pursuit Coordination Spine, Prerequisite DAG, Versioning &
     expect(branch.agents.role_7_mdc.status).toBe('waiting_prereq');
     expect(branch.agents.role_10_finance.status).toBe('waiting_prereq');
 
-    // Step 1 executes ONLY Wave A (3 agents)
+    // Step 1 executes ONLY active Wave A tracks (Bespoke Research & Sovereignty stay dormant unless opted in!)
     const step1 = stepNextAgentWave(branch);
     branch = step1.nextBranch;
-    expect(step1.executedAgents).toEqual([
-      'role_12_research',
-      'role_4_workload',
-      'role_3_sovereignty',
-    ]);
+    expect(step1.executedAgents).toEqual(['role_4_workload']);
+    expect(branch.agents.role_12_research.status).toBe('dormant_opt_in');
+    expect(branch.agents.role_3_sovereignty.status).toBe('dormant_opt_in');
     expect(branch.agents.role_6a_compute.status).toBe('waiting_prereq');
 
     // Step 2 executes ONLY Wave B1 (Compute + Runtime/Storage)
     const step2 = stepNextAgentWave(branch);
     branch = step2.nextBranch;
     expect(step2.executedAgents).toEqual(['role_6a_compute', 'role_5_runtime_storage']);
-    expect(branch.agents.role_6a_compute.memory.upstreamInputsReceived.length).toBe(2);
+    expect(branch.agents.role_6a_compute.memory.upstreamInputsReceived.length).toBe(1);
 
     // Step 3 executes ONLY Wave B2 (Network / Edge Interconnect)
     const step3 = stepNextAgentWave(branch);
@@ -154,7 +152,7 @@ describe('Phase A — Pursuit Coordination Spine, Prerequisite DAG, Versioning &
     // CoS compiles External client-safe proposal dossier masking internal margins/MCR
     forked = finalizeProposalWithCoS(forked, 'external');
     expect(forked.stageStatus).toBe('proposal_finalized');
-    expect(AGENT_DAG_SPECS.every((s) => forked.agents[s.agentId].status === 'finalized')).toBe(true);
+    expect(AGENT_DAG_SPECS.every((s) => forked.agents[s.agentId].status === 'finalized' || forked.agents[s.agentId].status === 'dormant_opt_in')).toBe(true);
     expect(forked.designDocument.cosCompiledMarkdown).toContain('EXTERNAL CLIENT-SAFE MASK');
   });
 
