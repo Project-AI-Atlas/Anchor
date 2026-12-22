@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateCalculationLedger } from './calculationLedger';
+import { createEmptyIntakeLedger, evaluateCalculationLedger } from './calculationLedger';
 import { STARTER_ANCHOR_PLAYBOOK } from './playbooksEngine';
 import {
   analyzeTurnDeletionImpact,
@@ -24,15 +24,16 @@ import {
 describe('Phase B4A — PUE 1.2 Ratio Fidelity, Site ASHRAE & Evolving PUE, Summary/Deletion Impact & System RAG', () => {
   it('enforces PUE 1.20 as exact ÷1.20 ratio (never -20% => 1.25) across voice tool & regex extractor', () => {
     const ext = extractIntakeLedgerPatchFromUtterance(
-      '10 MW total facility in Dharamshala with PUE 1.2 and 10% SLA allowance'
+      '10 MW total facility in Dharamshala with PUE 1.2 and 10% SLA allowance',
+      createEmptyIntakeLedger('', 'ai_factory')
     );
     expect(ext.ledgerPatch.pueMode).toBe('pue_ratio');
     expect(ext.ledgerPatch.pueValue).toBe(1.2);
     expect(ext.ledgerPatch.locationCity).toBe('Dharamshala');
 
     const guarded = parseStructuredIntakeToolArgs({ pueDeductionPct: 1.2 });
-    expect(guarded.pueMode).toBe('pue_ratio');
-    expect(guarded.pueValue).toBe(1.2);
+    expect(guarded.ledgerPatch.pueMode).toBe('pue_ratio');
+    expect(guarded.ledgerPatch.pueValue).toBe(1.2);
 
     const ws = createBlankDealWorkspace('Dharamshala AI Factory');
     const branch = updateIntakeLedgerAndSync(ws.branches[0], {

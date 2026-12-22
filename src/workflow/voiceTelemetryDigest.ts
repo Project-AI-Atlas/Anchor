@@ -397,7 +397,7 @@ export function parseStructuredIntakeToolArgs(
  */
 export function extractIntakeLedgerPatchFromUtterance(
   utterance: string,
-  currentLedger: AiFactoryIntakeLedger
+  currentLedger?: AiFactoryIntakeLedger
 ): {
   ledgerPatch: IntakeLedgerPatch;
   hasLedgerChange: boolean;
@@ -431,7 +431,7 @@ export function extractIntakeLedgerPatchFromUtterance(
   }
 
   // Client name if missing
-  if (!currentLedger.clientName) {
+  if (!currentLedger?.clientName) {
     const cMatch = utterance.match(
       /\b(?:deal|pursuit|project|factory|client|customer)\s+(?:for|called|named|is)\s+([A-Z][A-Za-z0-9&.\- ]{1,30}?)(?=[,.;]|\s+(?:in|at|with|running|that|over|\d)\b|$)/i
     );
@@ -538,7 +538,7 @@ export function extractIntakeLedgerPatchFromUtterance(
   const preset = findAcceleratorPresetByText(clean);
   if (preset) {
     patch.acceleratorLabel = preset.acceleratorName;
-    if (!currentLedger.acceleratorPresetId || patch.gpusPerRack === undefined) {
+    if (!currentLedger?.acceleratorPresetId || patch.gpusPerRack === undefined) {
       patch.acceleratorPresetId = preset.id;
     }
   }
