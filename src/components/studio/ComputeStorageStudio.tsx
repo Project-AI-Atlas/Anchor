@@ -7,11 +7,13 @@ import {
   type ComputeStorageDesignInput,
   type RuntimeOptimizationLadderConfig,
 } from '../../workflow/computeStorageEngine';
+import type { AiFactoryIntakeLedger } from '../../workflow/calculationLedger';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 
 export interface ComputeStorageStudioProps {
   strategyPhysics: StrategyWorkloadInput;
   designInput: ComputeStorageDesignInput;
+  intakeLedger?: AiFactoryIntakeLedger;
   onUpdateDesign: (patch: Partial<ComputeStorageDesignInput>) => void;
 }
 
@@ -26,12 +28,13 @@ const ELEVATION_COLORS: Record<string, { bg: string; border: string; ink: string
 export const ComputeStorageStudio: React.FC<ComputeStorageStudioProps> = ({
   strategyPhysics,
   designInput,
+  intakeLedger,
   onUpdateDesign,
 }) => {
   const safeInput = designInput ?? createDefaultComputeStorageInput(strategyPhysics);
   const res = useMemo(
-    () => evaluateComputeStorageDesign(strategyPhysics, safeInput),
-    [strategyPhysics, safeInput]
+    () => evaluateComputeStorageDesign(strategyPhysics, safeInput, intakeLedger),
+    [strategyPhysics, safeInput, intakeLedger]
   );
 
   const [selectedBlockIdx, setSelectedBlockIdx] = useState<number>(0);

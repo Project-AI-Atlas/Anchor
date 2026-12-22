@@ -1,5 +1,12 @@
 import type { DealViewMode } from '../types/anchorProject';
 import {
+  applyExplicitAssumptionsForMissing,
+  createEmptyIntakeLedger,
+  evaluateCalculationLedger,
+  mergeIntakeLedgerPatch,
+  type IntakeLedgerPatch,
+} from './calculationLedger';
+import {
   createDefaultComputeStorageInput,
   evaluateComputeStorageDesign,
   type ComputeStorageDesignInput,
@@ -8,7 +15,7 @@ import {
   evaluateStrategyWorkloadPhysics,
   type StrategyWorkloadInput,
 } from './strategyWorkloadEngine';
-import { extractPhysicsPatchFromUtterance } from './voiceTelemetryDigest';
+import { extractIntakeLedgerPatchFromUtterance, extractPhysicsPatchFromUtterance } from './voiceTelemetryDigest';
 import type {
   AgentComponentOutput,
   AgentRuntimeState,
@@ -361,6 +368,80 @@ function buildPhaseAPlaceholderOutput(
     (r) => r.provenance === 'provisional_assumed' || r.provenance === 'open_clarification'
   );
 
+  if (spec.agentId === 'role_4_workload' && branch.intakeLedger) {
+    const ledgerEval = evaluateCalculationLedger(branch.intakeLedger);
+    if (ledgerEval.gateStatus === 'calculated' && ledgerEval.computed) {
+      const c = ledgerEval.computed;
+      return {
+        agentId: spec.agentId,
+        outputVersionTag: outVer,
+        basedOnStrategyVersion: strat.versionTag,
+        basedOnReqSetVersion: branch.reqSetVersionTag,
+        basedOnReqVersions: reqVerMap,
+        basedOnUpstreamVersions: upVerMap,
+        publishedAt: now,
+        macro: {
+          headline: `${branch.intakeLedger.totalFacilityMw} MW @ ${branch.intakeLedger.locationCity || 'Site'} → ${c.wholeRacks} Racks · ${c.totalGpus.toLocaleString()} ${branch.intakeLedger.acceleratorLabel || 'GPUs'}`,
+          kpis: [
+            {
+              label: 'NET USABLE IT',
+              value: `${c.netUsableItMw} MW (${c.netUsableItKw.toLocaleString()} kW)`,
+              tag: 'CONFIRMED',
+            },
+            {
+              label: 'RACKS & GPUs',
+              value: `${c.wholeRacks} Racks · ${c.totalGpus.toLocaleString()} GPUs`,
+              tag: 'CONFIRMED',
+            },
+            {
+              label: 'HEADROOM & PUE',
+              value: `${c.unallocatedComputeHeadroomKw} kW Free · PUE ${c.effectivePueRatio}`,
+              tag: 'CONFIRMED',
+            },
+          ],
+          primaryTradeOffPlaceholder: `Strict user-locked calculation: ${branch.intakeLedger.totalFacilityMw} MW total → PUE ${c.effectivePueRatio} → -${branch.intakeLedger.slaAllowancePct ?? 0}% SLA → ${c.wholeRacks} racks of ${c.gpusPerRack} GPUs @ ${c.kwPerRack} kW/rack.`,
+          openCustomerInput: ledgerEval.bucketsBalanced
+            ? 'All 6 AI Factory building blocks confirmed and locked.'
+            : `Workload buckets currently sum to ${ledgerEval.bucketsTotalPct}% — confirm remaining allocation.`,
+          downstreamInterfaceSummary: `Hands locked ${c.wholeRacks} racks (${c.totalGpus} GPUs, ${c.actualComputeKwConsumed} kW, Site: ${branch.intakeLedger.locationCity || 'TBD'}) directly to Wave B1 Compute & Wave C MDC Thermal.`,
+        },
+        deepDive: {
+          architectureVisualSlotTitle: `Auditable Step-by-Step Calculation Ledger (${c.steps.length} Steps)`,
+          architectureLoremPlaceholder: c.steps
+            .map((s) => `Step ${s.stepNumber} — ${s.title}\n  Formula: ${s.formulaDisplay}\n  Result:  ${s.resultDisplay} [${s.provenance}]`)
+            .join('\n\n'),
+          inputProcessOutputContract: {
+            inputsConsumed: ledgerEval.checklist.map((i) => `${i.label}: ${i.displayValue}`),
+            processEnginePhaseB: 'Zero-Assumption Step-by-Step Calculation Ledger (LIVE)',
+            outputsEmitted: [
+              `${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} GPUs (${c.actualComputeKwConsumed.toLocaleString()} kW)`,
+              ...c.bucketRows.map((b) => `${b.label} (${b.sharePct}%): ${b.allocatedGpus} GPUs · ${b.allocatedKw} kW`),
+            ],
+          },
+          calculationsLoremPlaceholder: c.steps
+            .map((s) => `Step ${s.stepNumber}: ${s.formulaDisplay} => ${s.resultDisplay}`)
+            .join('\n'),
+          tradeOffsPlaceholder: [
+            {
+              decisionArea: 'Strict User-Locked Math vs Heuristic Auto-Balancing',
+              chosenStub: `${c.wholeRacks} Racks × ${c.gpusPerRack} GPUs @ ${c.kwPerRack} kW/rack`,
+              alternativeStub: 'Unverified Auto-Estimated Mixed Pools',
+              rationalePlaceholder: 'Zero hidden deductions applied; every kW from Total MW through PUE, SLA, and rack form factor is explicitly traceable.',
+            },
+          ],
+          bomStubs: c.bucketRows.map((b, idx) => ({
+            slotCode: `WBS-1.2-BKT-0${idx + 1}`,
+            subsystem: `Bucket: ${b.label} (${b.sharePct}%)`,
+            placeholderSpec: `${branch.intakeLedger?.acceleratorLabel || 'Selected SKU'} Allocation`,
+            qtyPlaceholder: `${b.allocatedGpus.toLocaleString()} GPUs · ${b.allocatedKw} kW (~${b.allocatedRacksExact} racks)`,
+            sourcingTier: 'Catalog Tier-1',
+            phaseBModelingNote: `Allocated directly from locked ${b.sharePct}% bucket share`,
+          })),
+        },
+      };
+    }
+  }
+
   if (spec.agentId === 'role_4_workload' && branch.strategyPhysics) {
     const phys = evaluateStrategyWorkloadPhysics(branch.strategyPhysics);
     return {
@@ -453,7 +534,7 @@ function buildPhaseAPlaceholderOutput(
   ) {
     const csInput =
       branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics);
-    const cs = evaluateComputeStorageDesign(branch.strategyPhysics, csInput);
+    const cs = evaluateComputeStorageDesign(branch.strategyPhysics, csInput, branch.intakeLedger);
 
     if (spec.agentId === 'role_6a_compute') {
       return {
@@ -1261,9 +1342,18 @@ export function processUnstructuredCommentaryTurn(
 
   const extractedIds: string[] = [];
 
+  const curLedger =
+    next.intakeLedger ?? createEmptyIntakeLedger(next.strategy.clientName, 'ai_factory');
+  const ledgerExt = extractIntakeLedgerPatchFromUtterance(clean, curLedger);
+  if (ledgerExt.hasLedgerChange) {
+    next = updateIntakeLedgerAndSync(next, ledgerExt.ledgerPatch, {
+      provenance: 'user_locked',
+      applyExplicitAssumptions: ledgerExt.shouldApplyAssumptions,
+    });
+  }
+
   const extracted = extractPhysicsPatchFromUtterance(clean, next);
   if (extracted.hasPhysicsChange) {
-    next.hasUserConfiguredPhysics = true;
     next.strategy = { ...next.strategy, ...extracted.strategyMetaPatch };
     if (
       next.strategy.narrativeVision.startsWith('Start speaking or typing') ||
@@ -1324,13 +1414,15 @@ export function processUnstructuredCommentaryTurn(
     (r) => r.provenance === 'open_clarification'
   );
 
-  const livePhys = evaluateStrategyWorkloadPhysics(next.strategyPhysics);
+  const ledgerEval = next.intakeLedger ? evaluateCalculationLedger(next.intakeLedger) : null;
   const consultativeReply =
-    next.hasUserConfiguredPhysics === false
-      ? `Logged into ${extractedIds.join(', ')}. Share your target sizing scale (peak sessions, MW envelope, or container count) so I can compute live hardware sizing.`
-      : remainingOpen.length > 0
-        ? `Captured into ${extractedIds.join(', ')} (${livePhys.headlineSummary}). Before freezing requirements, one swing clarification on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement}`
-        : `Captured into ${extractedIds.join(', ')} — live physics updated: ${livePhys.headlineSummary} (${livePhys.throughputValue}). Ready to Freeze Requirements and run Wave A → D whenever you say go.`;
+    ledgerEval && ledgerEval.gateStatus === 'calculated' && ledgerEval.computed
+      ? `Locked into ${extractedIds.join(', ')}. Verified Step-by-Step Result: ${ledgerEval.computed.wholeRacks} full racks · ${ledgerEval.computed.totalGpus.toLocaleString()} GPUs (${ledgerEval.computed.actualComputeKwConsumed.toLocaleString()} kW Compute IT, ${ledgerEval.computed.unallocatedComputeHeadroomKw} kW headroom).`
+      : ledgerEval && ledgerEval.missingBlocks.length > 0
+        ? `Captured into ${extractedIds.join(', ')}. ${ledgerEval.missingSummaryPrompt}`
+        : remainingOpen.length > 0
+          ? `Captured into ${extractedIds.join(', ')}. Swing clarification on ${remainingOpen[0].reqId}: ${remainingOpen[0].clarificationQuestion || remainingOpen[0].statement}`
+          : `Captured into ${extractedIds.join(', ')}. Ready to run Step-by-Step Calculation or Freeze Requirements.`;
 
   next.commentary.push({
     id: `cm-${Date.now()}-reply`,
@@ -1593,6 +1685,104 @@ export function updateComputeStorageAndRipple(
         summary: 'Adjusted Wave B1 Compute Rack / Runtime Ladder / Storage Tiers -> refreshed WBS-2.1/2.2 & flagged Wave B2..D OUT_OF_SYNC.',
         impactedAgents: downstream,
         author: 'User / Role 6a & Role 5',
+      });
+    }
+  }
+
+  return next;
+}
+
+
+/**
+ * Monotonic Gated Intake Ledger Updater:
+ * Merges newly supplied user fields WITHOUT wiping earlier locked fields, syncs client/location
+ * metadata, and refreshes Role 4 & Role 6a ONLY when the Calculation Gate opens.
+ */
+export function updateIntakeLedgerAndSync(
+  branch: PursuitBranchPayload,
+  patch: IntakeLedgerPatch,
+  opts?: {
+    provenance?: 'user_locked' | 'assumed_by_request';
+    applyExplicitAssumptions?: boolean;
+  }
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const baseLedger =
+    next.intakeLedger ?? createEmptyIntakeLedger(next.strategy.clientName, 'ai_factory');
+
+  let updatedLedger = mergeIntakeLedgerPatch(
+    baseLedger,
+    patch,
+    opts?.provenance || 'user_locked'
+  );
+  if (opts?.applyExplicitAssumptions) {
+    updatedLedger = applyExplicitAssumptionsForMissing(updatedLedger);
+  }
+  next.intakeLedger = updatedLedger;
+
+  if (updatedLedger.clientName) {
+    next.strategy.clientName = updatedLedger.clientName;
+    if (
+      next.strategy.mandateTitle === 'New Architecture Pursuit' ||
+      next.strategy.mandateTitle === 'Open Discovery Pursuit'
+    ) {
+      next.strategy.mandateTitle = `${updatedLedger.clientName} — AI Factory Architecture`;
+    }
+  }
+  if (updatedLedger.locationCity) {
+    next.strategy.deploymentFootprintLabel = `${updatedLedger.locationCity} Site · ${
+      updatedLedger.totalFacilityMw ? `${updatedLedger.totalFacilityMw} MW Facility` : 'Pending Power Budget'
+    }`;
+  }
+  if (updatedLedger.contractHorizonYears) {
+    next.strategy.contractDurationLabel = `${updatedLedger.contractHorizonYears}-Year Program Horizon`;
+    next.strategyPhysics.contractHorizonYears = updatedLedger.contractHorizonYears;
+  }
+
+  const evalRes = evaluateCalculationLedger(updatedLedger);
+  if (evalRes.gateStatus === 'calculated' && evalRes.computed) {
+    next.hasUserConfiguredPhysics = true;
+    next.strategy.sizingDirection = 'top_down_envelope';
+    next.strategy.workloadRegime = 'multi_tenant_aas';
+    next.strategy.pursuitArchetypeLabel = `AI Factory (${updatedLedger.totalFacilityMw} MW · ${updatedLedger.locationCity || 'Site TBD'})`;
+    next.strategyPhysics.sizingDirection = 'top_down_envelope';
+    next.strategyPhysics.workloadRegime = 'multi_tenant_aas';
+    next.strategyPhysics.targetItEnvelopeMw = evalRes.computed.grossItMw;
+
+    // Refresh Role 4 and Role 6a if already published, and flag downstream tracks OUT_OF_SYNC
+    const targetIds = ['role_4_workload', 'role_6a_compute', 'role_5_runtime_storage'] as const;
+    let refreshedAny = false;
+    targetIds.forEach((aid) => {
+      const st = next.agents[aid];
+      if (st.output !== null) {
+        const spec = getAgentSpec(aid);
+        const prevNum = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
+        st.output = buildPhaseAPlaceholderOutput(spec, next, st.memory.upstreamInputsReceived, prevNum);
+        st.status = 'published';
+        st.staleReason = null;
+        refreshedAny = true;
+      }
+    });
+
+    if (refreshedAny) {
+      const downstream = getTransitiveDependentAgents(['role_6a_compute', 'role_5_runtime_storage']).filter(
+        (id) => id !== 'role_6a_compute' && id !== 'role_5_runtime_storage'
+      );
+      downstream.forEach((aid) => {
+        if (next.agents[aid].output !== null) {
+          next.agents[aid].status = 'out_of_sync';
+          next.agents[aid].staleReason = 'Updated Step-by-Step Calculation Ledger';
+        }
+      });
+      next.changeLog.unshift({
+        id: `cl-${Date.now()}-ledger`,
+        versionTag: next.pursuitVersionTag,
+        timestamp: now,
+        layer: 'strategy',
+        summary: `Updated Calculation Ledger (${updatedLedger.totalFacilityMw} MW → ${evalRes.computed.wholeRacks} racks, ${evalRes.computed.totalGpus} GPUs).`,
+        impactedAgents: downstream,
+        author: 'User / Calculation Ledger',
       });
     }
   }

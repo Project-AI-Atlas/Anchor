@@ -1,4 +1,6 @@
 import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale';
+import type { LiveTranscriptTurn } from '../platform/models/liveVoiceAdapter';
+import type { AiFactoryIntakeLedger } from './calculationLedger';
 import type { DealViewMode } from '../types/anchorProject';
 import type { ComputeStorageDesignInput } from './computeStorageEngine';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
@@ -276,6 +278,8 @@ export interface PursuitBranchPayload {
   strategy: VisionStrategyBrief;
   /** False on a fresh blank deal until user speaks, types, or edits sizing inputs */
   hasUserConfiguredPhysics?: boolean;
+  /** Canonical gated, zero-assumption Step-by-Step Intake & Calculation Ledger */
+  intakeLedger?: AiFactoryIntakeLedger;
   strategyPhysics: StrategyWorkloadInput;
   computeStorageDesign: ComputeStorageDesignInput;
   requirements: PursuitRequirementItem[];
@@ -326,4 +330,8 @@ export interface PursuitWorkspaceState {
   checkpoints: PursuitCheckpointSnapshot[];
   /** Per-deal Principal Agent persona, voice & locale persisted with the deal */
   advisorProfile?: DealAdvisorProfileConfig;
+  /** Per-deal persisted voice transcript for inter- and intra-session continuity */
+  savedVoiceTranscript?: LiveTranscriptTurn[];
+  /** Cumulative rolling summary of prior session decisions for long multi-session memory */
+  cumulativeMemorySummary?: string;
 }

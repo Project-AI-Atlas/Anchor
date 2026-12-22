@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateComputeStorageDesign } from './computeStorageEngine';
 import {
   processUnstructuredCommentaryTurn,
   runAllPendingAgentWaves,
   updateComputeStorageAndRipple,
+  updateIntakeLedgerAndSync,
   updateStrategyPhysicsAndRipple,
 } from './pursuitEngine';
 import { createBlankDealWorkspace } from './pursuitScenarios';
@@ -12,88 +12,76 @@ import {
   normalizeSpokenNumbers,
   parseKoshExtractedStateJson,
   parseStructuredComputeToolArgs,
-  parseStructuredStrategyToolArgs,
+  parseStructuredIntakeToolArgs,
 } from './voiceTelemetryDigest';
 
-describe('Phase B2.3 — Clean Blank Deals, Single-Source Math, Spoken Normalization & Voice Telemetry Sync', () => {
-  it('blocks fake hardware figures on a brand-new blank deal until user gives sizing inputs', () => {
+describe('Phase B2.4 — Voice Tool Dispatch, Spoken Normalization & Gated Telemetry Digest', () => {
+  it('holds calculation gate locked on a fresh blank deal until all 6 building blocks are provided', () => {
     const ws = createBlankDealWorkspace('FreshClient');
-    const blankBranch = ws.branches[0];
-    expect(blankBranch.hasUserConfiguredPhysics).toBe(false);
-
-    const blankDigest = buildLiveTelemetryDigest(blankBranch, 'stage_1_reqs');
-    expect(blankDigest).toContain('BLANK DEAL, NO SIZING INPUTS YET');
-    expect(blankDigest).not.toContain('provisioned accelerators');
+    const blankDigest = buildLiveTelemetryDigest(ws.branches[0], 'stage_1_reqs');
+    expect(blankDigest).toContain('CALCULATION GATE: LOCKED');
+    expect(blankDigest).toContain('MISSING BUILDING BLOCKS');
   });
 
-  it('strictly caps Envelope-Down AI Factory IT power within sanctioned MW even with +5% hot spares', () => {
-    const ws = createBlankDealWorkspace('GridCo');
+  it('unlocks verified step-by-step telemetry when structured AI Factory inputs are recorded', () => {
+    const ws = createBlankDealWorkspace('GridCo Chennai');
     let branch = ws.branches[0];
 
-    const parsed = parseStructuredStrategyToolArgs(
-      {
-        clientName: 'GridCo Chennai',
-        sizingDirection: 'top_down_envelope',
-        scaleValue: 10,
-        contractHorizonYears: 5,
-        bareMetalGpuAasPct: 50,
-        serverlessMaasPct: 30,
-        agenticRagAasPct: 20,
-      },
-      branch
-    );
-    branch = { ...branch, strategy: { ...branch.strategy, ...parsed.strategyMetaPatch } };
-    branch = updateStrategyPhysicsAndRipple(branch, parsed.physicsPatch);
-    expect(branch.hasUserConfiguredPhysics).toBe(true);
+    const parsed = parseStructuredIntakeToolArgs({
+      clientName: 'GridCo Chennai',
+      locationCity: 'Chennai',
+      totalFacilityMw: 10,
+      pueRatio: 1.2,
+      slaAllowancePct: 10,
+      workloadBucketsSpec: 'GPUaaS:50, MaaS:30, Use Cases:20',
+      acceleratorLabel: 'VR NVL4',
+      gpusPerRack: 100,
+      kwPerRack: 265,
+    });
+    branch = updateIntakeLedgerAndSync(branch, parsed.ledgerPatch);
 
-    const cs = evaluateComputeStorageDesign(branch.strategyPhysics, branch.computeStorageDesign);
-    expect(cs.totalCombinedItKw).toBeLessThanOrEqual(10150);
-    expect(cs.totalCombinedItKw).toBeGreaterThan(8000);
-
-    const digest = buildLiveTelemetryDigest(branch, 'stage_2_wave_a');
-    expect(digest).toContain('[AUTHORITATIVE SCREEN STATE');
-    expect(digest).toContain('GridCo Chennai');
-    expect(digest).toContain('10 MW IT');
-    expect(digest).toContain(`${cs.finalProvisionedAccelerators} accelerators`);
-    expect(digest).toContain(`${cs.totalCombinedItKw} kW`);
+    const digest = buildLiveTelemetryDigest(branch, 'stage_1_reqs');
+    expect(digest).toContain('[AUTHORITATIVE VERIFIED STEP-BY-STEP CALCULATION LEDGER');
+    expect(digest).toContain('Chennai');
+    expect(digest).toContain('10 MW');
+    expect(digest).toContain('28 Full Racks');
+    expect(digest).toContain('2,800');
   });
 
-  it('normalizes spoken English numbers, bidirectional % phrases, and Kosh Fast-JSON extractor outputs', () => {
+  it('normalizes spoken English numbers, bidirectional % phrases, and Kosh JSON outputs', () => {
     expect(
-      normalizeSpokenNumbers('ten megawatts with fifty percent bare metal and one point five milliseconds')
-    ).toContain('10 MW');
+      normalizeSpokenNumbers('one point five megawatts with ten percent SLA and one hundred GPUs')
+    ).toContain('1.5 MW');
 
     const ws = createBlankDealWorkspace();
     let branch = ws.branches[0];
     branch = processUnstructuredCommentaryTurn(
       branch,
-      'Create an AI factory for BharatCloud with ten megawatts over five years, bare metal fifty percent, serverless MaaS thirty percent, agentic twenty percent, using NVL72 racks.'
+      'Deal for BharatCloud in Mumbai, total two megawatts, PUE 1.2, remove ten percent for SLA, 50% MaaS, 50% GPUaaS, VR NVL4 100 GPUs per rack at 265 kW per rack.'
     );
 
-    expect(branch.hasUserConfiguredPhysics).toBe(true);
-    expect(branch.strategy.clientName).toBe('BharatCloud');
-    expect(branch.strategyPhysics.sizingDirection).toBe('top_down_envelope');
-    expect(branch.strategyPhysics.targetItEnvelopeMw).toBe(10);
-    expect(branch.strategyPhysics.aasMix.bareMetalGpuAasPct).toBe(50);
-    expect(branch.strategyPhysics.aasMix.serverlessMaasPct).toBe(30);
-    expect(branch.strategyPhysics.aasMix.agenticRagAasPct).toBe(20);
-    expect(branch.computeStorageDesign.rackArchitecture).toBe('nvl72_135kw_liquid');
+    expect(branch.intakeLedger?.locationCity).toBe('Mumbai');
+    expect(branch.intakeLedger?.totalFacilityMw).toBe(2);
+    expect(branch.intakeLedger?.pueValue).toBe(1.2);
+    expect(branch.intakeLedger?.slaAllowancePct).toBe(10);
+    expect(branch.intakeLedger?.gpusPerRack).toBe(100);
+    expect(branch.intakeLedger?.kwPerRack).toBe(265);
 
     const extractedJson = parseKoshExtractedStateJson(
-      '```json\n{"clientName":"Kaveri AI","sizingDirection":"bottom_up_demand","totalPeakConcurrentSessions":1200}\n```'
+      '```json\n{"locationCity":"Hyderabad","totalFacilityMw":3.5,"pueRatio":1.2}\n```'
     );
-    expect(extractedJson?.clientName).toBe('Kaveri AI');
-    expect(extractedJson?.totalPeakConcurrentSessions).toBe(1200);
+    expect(extractedJson?.locationCity).toBe('Hyderabad');
+    expect(extractedJson?.totalFacilityMw).toBe(3.5);
   });
 
-  it('ripples Wave B1 compute edits and updates canonical telemetry cleanly', () => {
+  it('ripples Wave B1 compute edits downstream cleanly', () => {
     const ws = createBlankDealWorkspace('Apex Sovereign Cloud');
     let branch = ws.branches[0];
-    const stratArgs = parseStructuredStrategyToolArgs(
-      { sizingDirection: 'bottom_up_demand', scaleValue: 900, contractHorizonYears: 5 },
-      branch
-    );
-    branch = updateStrategyPhysicsAndRipple(branch, stratArgs.physicsPatch);
+    branch = updateStrategyPhysicsAndRipple(branch, {
+      sizingDirection: 'bottom_up_demand',
+      totalPeakConcurrentSessions: 900,
+      contractHorizonYears: 5,
+    });
     branch = runAllPendingAgentWaves(branch);
     const csPatch = parseStructuredComputeToolArgs(
       { rackArchitecture: 'nvl72_135kw_liquid', spareReservePct: 10 },
@@ -101,7 +89,5 @@ describe('Phase B2.3 — Clean Blank Deals, Single-Source Math, Spoken Normaliza
     );
     branch = updateComputeStorageAndRipple(branch, csPatch);
     expect(branch.agents.role_6b_network.status).toBe('out_of_sync');
-    const digest = buildLiveTelemetryDigest(branch, 'stage_3_wave_b1');
-    expect(digest).toContain('Out-of-Sync:');
   });
 });

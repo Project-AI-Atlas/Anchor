@@ -76,15 +76,21 @@ import {
   stepNextAgentWave,
   syncRequirementsIntoAgentMemory,
   updateComputeStorageAndRipple,
+  updateIntakeLedgerAndSync,
   updateStrategyPhysicsAndRipple,
 } from './workflow/pursuitEngine';
 import { createDefaultComputeStorageInput } from './workflow/computeStorageEngine';
 import {
+  createEmptyIntakeLedger,
+  evaluateCalculationLedger,
+  type IntakeLedgerPatch,
+} from './workflow/calculationLedger';
+import {
+  buildCanonicalDealMemoryPacket,
   buildLiveTelemetryDigest,
   KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT,
   parseKoshExtractedStateJson,
-  parseStructuredComputeToolArgs,
-  parseStructuredStrategyToolArgs,
+  parseStructuredIntakeToolArgs,
 } from './workflow/voiceTelemetryDigest';
 import {
   createBlankDealWorkspace,
@@ -167,6 +173,8 @@ function hydrateWorkspaceBackwardCompat(ws: PursuitWorkspaceState): PursuitWorks
           b.hasUserConfiguredPhysics !== undefined
             ? b.hasUserConfiguredPhysics
             : ws.scenarioId !== 'blank_open_discovery' || b.requirements.length > 0,
+        intakeLedger:
+          b.intakeLedger ?? createEmptyIntakeLedger(b.strategy.clientName, 'ai_factory'),
         strategyPhysics: phys,
         computeStorageDesign:
           b.computeStorageDesign ?? createDefaultComputeStorageInput(phys),
@@ -211,66 +219,72 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
   {
     name: 'start_new_blank_deal',
     description:
-      'Creates a clean blank deal with zero pre-filled assumptions and opens Stage 1.',
+      'Starts a brand-new clean blank deal with zero pre-filled assumptions and opens the 6-block Intake Checklist.',
     parameters: {
       type: 'OBJECT',
       properties: {
         clientName: { type: 'STRING', description: 'Customer or deal name.' },
-        mandateTitle: { type: 'STRING', description: 'Optional short mandate title.' },
+        locationCity: { type: 'STRING', description: 'Optional site city/location for thermal analysis.' },
       },
       required: ['clientName'],
     },
   },
   {
-    name: 'set_deal_sizing_inputs',
+    name: 'record_deal_inputs',
     description:
-      'Locks primary sizing inputs on screen (Demand-Up sessions, Envelope-Down MW AI Factory, or Mobile Classical-ML container count), recalculates hardware immediately, and returns exact canonical telemetry.',
+      'Records one or more user-stated AI Factory building blocks monotonically WITHOUT overwriting earlier locked inputs and WITHOUT assuming missing fields. Returns the updated [CALCULATION GATE] showing locked vs missing items (or verified Step 1..Step 6 math once all 6 blocks are locked).',
     parameters: {
       type: 'OBJECT',
       properties: {
-        clientName: { type: 'STRING', description: 'Customer or deal name if newly given.' },
-        sizingDirection: {
+        clientName: { type: 'STRING', description: 'Client or deal name.' },
+        locationCity: { type: 'STRING', description: 'Site city / region (needed for thermal & MDC analysis).' },
+        contractHorizonYears: { type: 'NUMBER', description: 'Contract duration in years.' },
+        totalFacilityMw: { type: 'NUMBER', description: 'Total facility power budget in MW (e.g. 1.5, 2.0, 10).' },
+        pueRatio: { type: 'NUMBER', description: 'PUE ratio (e.g. 1.2) if user gave a PUE ratio.' },
+        pueDeductionPct: { type: 'NUMBER', description: 'Percentage removed for PUE if user gave a %.' },
+        pueDeductionMw: { type: 'NUMBER', description: 'MW removed for PUE if user gave MW.' },
+        slaAllowancePct: { type: 'NUMBER', description: 'Percentage removed for SLA / redundancy headroom (e.g. 10).' },
+        nonComputeOverheadPct: { type: 'NUMBER', description: 'Optional explicit % removed for storage/network overhead (omit if user did not specify).' },
+        workloadBucketsSpec: {
           type: 'STRING',
-          description: 'bottom_up_demand, top_down_envelope, or fleet_unit_x_sites.',
+          description: 'Comma-separated workload bucket percentages exactly as user stated (e.g. "Use Cases:40, MaaS:30, GPUaaS:30"). Never rescale silently.',
         },
-        scaleValue: {
-          type: 'NUMBER',
-          description: 'Numeric scale: MW for top_down_envelope, peak sessions for bottom_up_demand, or container count for fleet_unit_x_sites.',
-        },
-        contractHorizonYears: { type: 'NUMBER', description: 'Contract duration in years (e.g. 5).' },
-        summaryNote: { type: 'STRING', description: '1-sentence summary of the user mandate or requirement.' },
+        acceleratorLabel: { type: 'STRING', description: 'Accelerator name (e.g. VR NVL4, NVL72, AMD MI455X, HGX B200).' },
+        rackFormFactorLabel: { type: 'STRING', description: 'Rack form factor description.' },
+        gpusPerRack: { type: 'NUMBER', description: 'Exact GPUs per rack specified by user (e.g. 100, 128, 72).' },
+        kwPerRack: { type: 'NUMBER', description: 'Exact power per rack in kW specified by user (e.g. 265, 135, 65).' },
+        kwPerGpu: { type: 'NUMBER', description: 'Optional exact kW per GPU if user gave per-GPU power instead of rack kW.' },
+        summaryNote: { type: 'STRING', description: 'Optional concise note captured from user.' },
       },
-      required: ['sizingDirection', 'scaleValue', 'summaryNote'],
     },
   },
   {
-    name: 'set_workload_and_hardware_mix',
+    name: 'run_step_by_step_calculation',
     description:
-      'Updates Model Selector %, AI Factory aaS %, latency ceiling ms, Coherent SMP, or Wave B1 rack/spare settings and returns exact recalculated telemetry.',
+      'Executes and returns the exact Step 1..Step 6 Calculation Ledger once the user confirms inputs are complete OR explicitly asks to estimate missing defaults.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        fastStructuredPct: { type: 'NUMBER', description: 'Model Selector % Fast Structured SLMs.' },
-        conversationalRagPct: { type: 'NUMBER', description: 'Model Selector % Conversational & RAG.' },
-        longContextAuditPct: { type: 'NUMBER', description: 'Model Selector % Long-Context Audit.' },
-        deepReasoningAgenticPct: { type: 'NUMBER', description: 'Model Selector % Deep Reasoning & Agents.' },
-        bareMetalGpuAasPct: { type: 'NUMBER', description: 'AI Factory % Bare-Metal GPUaaS.' },
-        serverlessMaasPct: { type: 'NUMBER', description: 'AI Factory % Serverless MaaS.' },
-        agenticRagAasPct: { type: 'NUMBER', description: 'AI Factory % Agentic & RAG-aaS.' },
-        latencyCeilingMs: { type: 'NUMBER', description: 'Edge Classical-ML latency ceiling in ms.' },
-        rackArchitecture: {
-          type: 'STRING',
-          description: 'flagship_265kw_w40_cdu, nvl72_135kw_liquid, or rdhx_65kw_modular.',
+        applyExplicitAssumptions: {
+          type: 'BOOLEAN',
+          description: 'Set true ONLY if the user explicitly asked the system to fill/assume missing inputs.',
         },
-        spareReservePct: { type: 'NUMBER', description: 'Spare reserve % (0, 5, or 10).' },
-        requiresCoherentSmpMemory: { type: 'BOOLEAN', description: 'True for 64 TB Coherent SMP nodes.' },
       },
+    },
+  },
+  {
+    name: 'get_current_deal_state',
+    description:
+      'Reads the canonical on-screen deal memory, locked inputs, missing building blocks, and verified step-by-step calculation ledger. Call this anytime to recall earlier facts accurately.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
     },
   },
   {
     name: 'advance_or_refresh_screen',
     description:
-      'Refreshes screen telemetry, freezes requirements, steps or runs waves A through D, compiles CoS proposal, or jumps to a stage.',
+      'Refreshes the screen from conversation, freezes requirements, steps or runs waves A through D, compiles CoS proposal, or switches stages.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -289,7 +303,7 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
   {
     name: 'stage_mid_pursuit_change',
     description:
-      'Stages a mid-pursuit Strategy, Requirement, or Design change and displays the Principal Architect blast-radius preview on screen.',
+      'Stages a mid-pursuit Strategy, Requirement, or Design change with Principal Architect blast-radius preview.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -340,6 +354,27 @@ export default function App() {
     [vault]
   );
   const memory = useMemo(() => new ScopedMemoryManager(driver), [driver]);
+
+  // Live Duplex Voice Adapter Setup
+  const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
+  const liveSnapRef = useRef<LiveSessionSnapshot | null>(null);
+  liveSnapRef.current = liveSnap;
+  const micBarDomRef = useRef<HTMLDivElement>(null);
+
+  const voiceRuntime = useMemo(
+    () =>
+      new VoiceAgentRuntime({
+        vaultManager: vault,
+        appId: 'anchor',
+        initialPersona: GLOBAL_PERSONA_REGISTRY[0],
+        toolDeclarations: ANCHOR_LIVE_TOOLS,
+        initialAcousticsMode: roomAcousticsMode,
+        transcriptNormalizer: (raw, spk) =>
+          vault.normalizeTranscriptTurnToEnglish(raw, spk),
+      }),
+    [vault]
+  );
+  const liveVoice = useMemo(() => voiceRuntime.getUnderlyingAdapter(), [voiceRuntime]);
 
   // Catalog & Memory Ledgers (Retained for Phase B integration!)
   const [catalog, setCatalog] = useState<MasterCatalog>(STARTER_MASTER_CATALOG);
@@ -492,6 +527,9 @@ export default function App() {
           if (activeEntry.workspace.advisorProfile) {
             advisorProfileRef.current = activeEntry.workspace.advisorProfile;
             setAdvisorProfile(activeEntry.workspace.advisorProfile);
+          }
+          if (Array.isArray(activeEntry.workspace.savedVoiceTranscript)) {
+            voiceRuntime.restoreDealSessionHistory(activeEntry.workspace.savedVoiceTranscript, false);
           }
         } else if (legacyRec?.data && Array.isArray(legacyRec.data.branches) && legacyRec.data.branches.length > 0) {
           const hydrated = hydrateWorkspaceBackwardCompat(legacyRec.data);
@@ -650,12 +688,13 @@ export default function App() {
         hydratedWs,
         true
       );
+      voiceRuntime.restoreDealSessionHistory(hydratedWs.savedVoiceTranscript || [], true);
       setActiveStageId('stage_1_reqs');
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
     },
-    [persistRegistryAndWorkspace]
+    [persistRegistryAndWorkspace, voiceRuntime]
   );
 
   const createNewBlankDeal = useCallback(
@@ -687,13 +726,14 @@ export default function App() {
         ],
       };
       persistRegistryAndWorkspace(nextReg, freshWs, true);
+      voiceRuntime.restoreDealSessionHistory([], true);
       setActiveStageId('stage_1_reqs');
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
       return freshWs;
     },
-    [persistRegistryAndWorkspace]
+    [persistRegistryAndWorkspace, voiceRuntime]
   );
 
   const createDealFromSampleTemplate = useCallback(
@@ -866,26 +906,6 @@ export default function App() {
     void refreshMemoryLedgers(workspace.scenarioId);
   }, [workspace.scenarioId, refreshMemoryLedgers]);
 
-  // Live Duplex Voice Adapter Setup
-  const [liveSnap, setLiveSnap] = useState<LiveSessionSnapshot | null>(null);
-  const liveSnapRef = useRef<LiveSessionSnapshot | null>(null);
-  liveSnapRef.current = liveSnap;
-  const micBarDomRef = useRef<HTMLDivElement>(null);
-
-  const voiceRuntime = useMemo(
-    () =>
-      new VoiceAgentRuntime({
-        vaultManager: vault,
-        appId: 'anchor',
-        initialPersona: GLOBAL_PERSONA_REGISTRY[0],
-        toolDeclarations: ANCHOR_LIVE_TOOLS,
-        initialAcousticsMode: roomAcousticsMode,
-        transcriptNormalizer: (raw, spk) =>
-          vault.normalizeTranscriptTurnToEnglish(raw, spk),
-      }),
-    [vault]
-  );
-  const liveVoice = useMemo(() => voiceRuntime.getUnderlyingAdapter(), [voiceRuntime]);
 
   useEffect(() => {
     return liveVoice.subscribe((s) => setLiveSnap(s));
@@ -936,94 +956,100 @@ export default function App() {
     setScreenSyncStatus(msg);
   }, []);
 
+  const persistVoiceTranscriptForActiveDeal = useCallback(() => {
+    const turns = (liveSnapRef.current?.recentTranscript || []).filter((t) => !t.silent).slice(-50);
+    if (turns.length === 0) return;
+    const curWs = workspaceRef.current;
+    const curBranch =
+      curWs.branches.find((b) => b.branchId === curWs.activeBranchId) ?? curWs.branches[0];
+    const ledgerEval = curBranch.intakeLedger
+      ? evaluateCalculationLedger(curBranch.intakeLedger)
+      : null;
+    const summaryText =
+      ledgerEval && ledgerEval.gateStatus === 'calculated' && ledgerEval.computed
+        ? `Locked ${curBranch.intakeLedger?.totalFacilityMw} MW @ ${curBranch.intakeLedger?.locationCity || 'Site'} -> ${ledgerEval.computed.wholeRacks} racks, ${ledgerEval.computed.totalGpus} GPUs.`
+        : ledgerEval
+          ? `Intake in progress (${6 - ledgerEval.missingBlocks.length}/6 building blocks locked).`
+          : curBranch.strategy.narrativeVision;
+
+    persistWorkspace(
+      {
+        ...curWs,
+        savedVoiceTranscript: turns,
+        cumulativeMemorySummary: summaryText,
+      },
+      false
+    );
+  }, [persistWorkspace]);
+
   const syncScreenFromConversation = useCallback(
     async (utteranceOverride?: string) => {
       if (syncingScreen) return;
       setSyncingScreen(true);
       try {
         const curBranch = getLatestActiveBranch();
-        const recentTranscriptLines = (liveSnapRef.current?.recentTranscript || [])
-          .filter((t) => !t.silent && t.speaker === 'user')
-          .slice(-4)
-          .map((t) => t.text);
-        const recentCommentaryLines = curBranch.commentary
-          .filter((c) => c.kind === 'user_turn')
-          .slice(-4)
-          .map((c) => c.message);
+        const latestUserText =
+          (utteranceOverride || '').trim() ||
+          (liveSnapRef.current?.recentTranscript || [])
+            .filter((t) => !t.silent && t.speaker === 'user')
+            .slice(-2)
+            .map((t) => t.text)
+            .join('\n') ||
+          curBranch.commentary
+            .filter((c) => c.kind === 'user_turn')
+            .slice(-2)
+            .map((c) => c.message)
+            .join('\n');
 
-        const combinedSnippet = [
-          ...(utteranceOverride ? [utteranceOverride] : []),
-          ...recentTranscriptLines,
-          ...recentCommentaryLines,
-        ]
-          .filter(Boolean)
-          .slice(-5)
-          .join('\n');
-
-        if (!combinedSnippet.trim()) {
-          flashScreenSyncBadge('Screen is already up to date.');
+        if (!latestUserText.trim()) {
+          flashScreenSyncBadge('Intake checklist is up to date.');
           return;
         }
 
+        // Layer B: Fast Kosh Slot-2 Monotonic JSON Extractor (fed current locked state so it NEVER wipes earlier facts!)
         if (vault.isVaultUnlocked()) {
+          const curDigest = buildLiveTelemetryDigest(curBranch, activeStageId);
           const rawJson = await vault.runDeepSynthesis({
             appId: 'anchor',
             dealId: activeDealIdRef.current,
-            agentRole: 'Screen State Extractor',
+            agentRole: 'Intake Ledger Extractor',
             slot: 'decision_triage',
             temperature: 0.0,
-            maxOutputTokens: 320,
+            maxOutputTokens: 340,
             systemPrompt: KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT,
-            userPrompt: `Current Deal: "${curBranch.strategy.clientName}" (Sizing: ${curBranch.strategyPhysics.sizingDirection}, Blank=${curBranch.hasUserConfiguredPhysics === false}).\nRecent User Inputs:\n${combinedSnippet}`,
+            userPrompt: `Already Locked State:\n${curDigest}\n\nLatest User Turn:\n${latestUserText}`,
           });
+
           if (rawJson) {
             setVaultTick((t) => t + 1);
             const parsedObj = parseKoshExtractedStateJson(rawJson);
             if (parsedObj && Object.keys(parsedObj).length > 0) {
-              const latestB = getLatestActiveBranch();
-              const { strategyMetaPatch, physicsPatch, clientNameUpdated } =
-                parseStructuredStrategyToolArgs(parsedObj, latestB);
-              const csPatch = parseStructuredComputeToolArgs(parsedObj, latestB);
-              const reqSummary =
-                typeof parsedObj.summaryRequirement === 'string'
-                  ? parsedObj.summaryRequirement.trim()
-                  : '';
+              const { ledgerPatch, shouldApplyAssumptions, requirementNote } =
+                parseStructuredIntakeToolArgs(parsedObj);
+              const fieldCount =
+                Object.keys(ledgerPatch).length + (shouldApplyAssumptions ? 1 : 0);
 
-              const appliedFields =
-                Object.keys(strategyMetaPatch).length +
-                Object.keys(physicsPatch).length +
-                Object.keys(csPatch).length +
-                (reqSummary ? 1 : 0);
-
-              if (appliedFields > 0) {
+              if (fieldCount > 0 || requirementNote) {
                 mutateActiveBranch((b) => {
-                  let next: PursuitBranchPayload = {
-                    ...b,
-                    hasUserConfiguredPhysics: true,
-                    strategy: { ...b.strategy, ...strategyMetaPatch },
-                  };
-                  if (Object.keys(physicsPatch).length > 0) {
-                    next = updateStrategyPhysicsAndRipple(next, physicsPatch);
-                  }
-                  if (Object.keys(csPatch).length > 0) {
-                    next = updateComputeStorageAndRipple(next, csPatch);
-                  }
+                  let next = updateIntakeLedgerAndSync(b, ledgerPatch, {
+                    provenance: 'user_locked',
+                    applyExplicitAssumptions: shouldApplyAssumptions,
+                  });
                   if (
-                    reqSummary &&
+                    requirementNote &&
                     !next.requirements.some(
-                      (r) => r.statement.toLowerCase() === reqSummary.toLowerCase()
+                      (r) => r.statement.toLowerCase() === requirementNote.toLowerCase()
                     )
                   ) {
-                    const newReqId = `REQ-00${next.requirements.length + 1}`;
                     next.requirements = next.requirements.concat([
                       {
-                        reqId: newReqId,
-                        category: 'workload_latency',
-                        title: 'Voice-Captured Mandate Constraint',
-                        statement: reqSummary,
-                        targetMetric: reqSummary.slice(0, 42),
+                        reqId: `REQ-00${next.requirements.length + 1}`,
+                        category: 'strategy',
+                        title: 'Captured AI Factory Constraint',
+                        statement: requirementNote,
+                        targetMetric: requirementNote.slice(0, 42),
                         provenance: 'confirmed_user',
-                        assignedAgentIds: ['role_4_workload', 'role_6a_compute', 'role_5_runtime_storage'],
+                        assignedAgentIds: ['role_4_workload', 'role_6a_compute', 'role_7_mdc'],
                         version: 1,
                         updatedAt: new Date().toISOString(),
                       },
@@ -1033,14 +1059,18 @@ export default function App() {
                   return next;
                 });
 
-                if (clientNameUpdated) {
-                  syncDealNameInRegistry(clientNameUpdated);
+                const afterB = getLatestActiveBranch();
+                if (afterB.intakeLedger?.clientName) {
+                  syncDealNameInRegistry(afterB.intakeLedger.clientName);
                 }
-                const afterBranch = getLatestActiveBranch();
-                const freshDigest = buildLiveTelemetryDigest(afterBranch, activeStageId);
-                voiceRuntime.pushAuthoritativeStateUpdate(freshDigest);
+                persistVoiceTranscriptForActiveDeal();
+                const afterEval = afterB.intakeLedger
+                  ? evaluateCalculationLedger(afterB.intakeLedger)
+                  : null;
                 flashScreenSyncBadge(
-                  `✓ Screen Synced (${appliedFields} field${appliedFields > 1 ? 's' : ''} updated · ${afterBranch.strategy.clientName})`
+                  afterEval?.gateStatus === 'calculated' && afterEval.computed
+                    ? `✓ Calculated: ${afterEval.computed.wholeRacks} Racks · ${afterEval.computed.totalGpus.toLocaleString()} GPUs`
+                    : `✓ Locked ${fieldCount} input(s) · ${afterEval?.missingBlocks.length ?? 0} building block(s) remaining`
                 );
                 return;
               }
@@ -1048,14 +1078,17 @@ export default function App() {
           }
         }
 
-        mutateActiveBranch((b) =>
-          processUnstructuredCommentaryTurn(b, utteranceOverride || combinedSnippet)
+        // Layer A Fallback: Deterministic 6-block extractor
+        mutateActiveBranch((b) => processUnstructuredCommentaryTurn(b, latestUserText));
+        const afterB = getLatestActiveBranch();
+        syncDealNameInRegistry(afterB.strategy.clientName);
+        persistVoiceTranscriptForActiveDeal();
+        const afterEval = afterB.intakeLedger ? evaluateCalculationLedger(afterB.intakeLedger) : null;
+        flashScreenSyncBadge(
+          afterEval?.gateStatus === 'calculated' && afterEval.computed
+            ? `✓ Calculated: ${afterEval.computed.wholeRacks} Racks · ${afterEval.computed.totalGpus.toLocaleString()} GPUs`
+            : `✓ Captured inputs (${afterEval ? 6 - afterEval.missingBlocks.length : 0}/6 building blocks locked)`
         );
-        const afterBranch = getLatestActiveBranch();
-        syncDealNameInRegistry(afterBranch.strategy.clientName);
-        const freshDigest = buildLiveTelemetryDigest(afterBranch, activeStageId);
-        voiceRuntime.pushAuthoritativeStateUpdate(freshDigest);
-        flashScreenSyncBadge(`✓ Screen Synced (${afterBranch.strategy.clientName})`);
       } finally {
         setSyncingScreen(false);
       }
@@ -1064,13 +1097,14 @@ export default function App() {
       activeStageId,
       flashScreenSyncBadge,
       mutateActiveBranch,
+      persistVoiceTranscriptForActiveDeal,
       syncDealNameInRegistry,
       syncingScreen,
       vault,
-      voiceRuntime,
     ]
   );
 
+  // Live Voice Tool Dispatcher — Strictly Gated, Zero-Assumption Calculation Ledger
   const voiceToolHandlerRef = useRef<(name: string, args: Record<string, unknown>) => Promise<string>>(
     async () => 'OK'
   );
@@ -1080,105 +1114,103 @@ export default function App() {
         typeof args.clientName === 'string' && args.clientName.trim()
           ? args.clientName.trim()
           : 'Untitled Pursuit';
-      const mTitle = typeof args.mandateTitle === 'string' ? args.mandateTitle.trim() : undefined;
-      const freshWs = createNewBlankDeal(cName, mTitle);
-      const digest = buildLiveTelemetryDigest(freshWs.branches[0], 'stage_1_reqs');
-      voiceRuntime.pushAuthoritativeStateUpdate(digest);
-      flashScreenSyncBadge(`⚡ New Blank Deal: ${freshWs.branches[0].strategy.clientName}`);
-      return `Created blank deal "${freshWs.branches[0].strategy.clientName}" on screen. ${digest}`;
+      const loc = typeof args.locationCity === 'string' ? args.locationCity.trim() : '';
+      const freshWs = createNewBlankDeal(cName);
+      if (loc) {
+        mutateActiveBranch((b) => updateIntakeLedgerAndSync(b, { locationCity: loc }));
+      }
+      const curB = getLatestActiveBranch();
+      const digest = buildLiveTelemetryDigest(curB, 'stage_1_reqs');
+      flashScreenSyncBadge(`⚡ New Blank Deal: ${curB.strategy.clientName}`);
+      return `Started clean blank deal "${curB.strategy.clientName}". ${digest}`;
     }
 
-    if (toolName === 'set_deal_sizing_inputs') {
-      const beforeBranch = getLatestActiveBranch();
-      const { strategyMetaPatch, physicsPatch, clientNameUpdated } =
-        parseStructuredStrategyToolArgs(args, beforeBranch);
-      const note = typeof args.summaryNote === 'string' ? args.summaryNote.trim() : '';
+    if (toolName === 'record_deal_inputs') {
+      const { ledgerPatch, shouldApplyAssumptions, requirementNote } =
+        parseStructuredIntakeToolArgs(args);
 
       mutateActiveBranch((b) => {
-        let updated: PursuitBranchPayload = {
-          ...b,
-          hasUserConfiguredPhysics: true,
-          strategy: { ...b.strategy, ...strategyMetaPatch },
-        };
-        if (Object.keys(physicsPatch).length > 0) {
-          updated = updateStrategyPhysicsAndRipple(updated, physicsPatch);
-        }
-        if (note) {
-          const newReqId = `REQ-00${updated.requirements.length + 1}`;
-          updated.requirements = updated.requirements.concat([
+        let next = updateIntakeLedgerAndSync(b, ledgerPatch, {
+          provenance: 'user_locked',
+          applyExplicitAssumptions: shouldApplyAssumptions,
+        });
+        if (requirementNote) {
+          next.requirements = next.requirements.concat([
             {
-              reqId: newReqId,
+              reqId: `REQ-00${next.requirements.length + 1}`,
               category: 'strategy',
-              title: 'Primary Mandate & Sizing Input',
-              statement: note,
-              targetMetric: note.slice(0, 42),
+              title: 'Voice-Locked Input Note',
+              statement: requirementNote,
+              targetMetric: requirementNote.slice(0, 42),
               provenance: 'confirmed_user',
-              assignedAgentIds: ['role_4_workload', 'role_6a_compute', 'role_5_runtime_storage', 'role_6b_network'],
+              assignedAgentIds: ['role_4_workload', 'role_6a_compute', 'role_7_mdc'],
               version: 1,
               updatedAt: new Date().toISOString(),
             },
           ]);
-          updated = syncRequirementsIntoAgentMemory(updated);
+          next = syncRequirementsIntoAgentMemory(next);
         }
-        return updated;
+        return next;
       });
 
-      if (clientNameUpdated) {
-        syncDealNameInRegistry(clientNameUpdated);
+      const afterB = getLatestActiveBranch();
+      if (afterB.intakeLedger?.clientName) {
+        syncDealNameInRegistry(afterB.intakeLedger.clientName);
       }
-
-      const targetStage: StageViewId =
-        activeStageId === 'stage_1_reqs' ? 'stage_1_reqs' : 'stage_2_wave_a';
-      handleNavigateView(targetStage, null);
-      const freshBranch = getLatestActiveBranch();
-      const digest = buildLiveTelemetryDigest(freshBranch, targetStage);
-      voiceRuntime.pushAuthoritativeStateUpdate(digest);
+      persistVoiceTranscriptForActiveDeal();
+      const digest = buildLiveTelemetryDigest(afterB, activeStageId);
+      const evalRes = afterB.intakeLedger ? evaluateCalculationLedger(afterB.intakeLedger) : null;
       flashScreenSyncBadge(
-        `⚡ Screen Updated: ${freshBranch.strategy.clientName} (${freshBranch.strategyPhysics.sizingDirection.replace(/_/g, ' ')})`
+        evalRes?.gateStatus === 'calculated' && evalRes.computed
+          ? `⚡ Verified Math: ${evalRes.computed.wholeRacks} Racks · ${evalRes.computed.totalGpus.toLocaleString()} GPUs`
+          : `⚡ Locked Inputs (${evalRes ? 6 - evalRes.missingBlocks.length : 0}/6 blocks ready)`
       );
-      return `Screen refreshed with live calculations. ${digest}`;
+      return `Inputs locked on screen. ${digest}`;
     }
 
-    if (toolName === 'set_workload_and_hardware_mix') {
-      const beforeBranch = getLatestActiveBranch();
-      const { strategyMetaPatch, physicsPatch } = parseStructuredStrategyToolArgs(args, beforeBranch);
-      const csPatch = parseStructuredComputeToolArgs(args, beforeBranch);
+    if (toolName === 'run_step_by_step_calculation') {
+      const applyAssumptions = Boolean(args.applyExplicitAssumptions);
+      mutateActiveBranch((b) =>
+        updateIntakeLedgerAndSync(
+          b,
+          { userConfirmedCalculation: true },
+          { provenance: 'user_locked', applyExplicitAssumptions: applyAssumptions }
+        )
+      );
+      const afterB = getLatestActiveBranch();
+      persistVoiceTranscriptForActiveDeal();
+      const evalRes = afterB.intakeLedger ? evaluateCalculationLedger(afterB.intakeLedger) : null;
+      const digest = buildLiveTelemetryDigest(afterB, activeStageId);
+      if (evalRes?.gateStatus === 'calculated' && evalRes.computed) {
+        flashScreenSyncBadge(
+          `✓ Calculated: ${evalRes.computed.wholeRacks} Racks · ${evalRes.computed.totalGpus.toLocaleString()} GPUs`
+        );
+      } else {
+        flashScreenSyncBadge('⏳ Still missing required power or rack inputs');
+      }
+      return digest;
+    }
 
-      mutateActiveBranch((b) => {
-        let updated: PursuitBranchPayload = {
-          ...b,
-          hasUserConfiguredPhysics: true,
-          strategy: { ...b.strategy, ...strategyMetaPatch },
-        };
-        if (Object.keys(physicsPatch).length > 0) {
-          updated = updateStrategyPhysicsAndRipple(updated, physicsPatch);
-        }
-        if (Object.keys(csPatch).length > 0) {
-          updated = updateComputeStorageAndRipple(updated, csPatch);
-        }
-        return updated;
+    if (toolName === 'get_current_deal_state') {
+      const curB = getLatestActiveBranch();
+      return buildCanonicalDealMemoryPacket({
+        branch: curB,
+        activeStageLabel: activeStageId,
+        globalRules: globalMemoryEntries,
+        dealNotes: dealMemoryEntries,
+        savedTranscript: workspaceRef.current.savedVoiceTranscript,
+        cumulativeSummary: workspaceRef.current.cumulativeMemorySummary,
       });
-
-      const targetStage: StageViewId =
-        Object.keys(csPatch).length > 0 ? 'stage_3_wave_b1' : 'stage_2_wave_a';
-      handleNavigateView(targetStage, null);
-      const freshBranch = getLatestActiveBranch();
-      const digest = buildLiveTelemetryDigest(freshBranch, targetStage);
-      voiceRuntime.pushAuthoritativeStateUpdate(digest);
-      flashScreenSyncBadge(`⚡ Updated Model Selector / Hardware Mix on ${targetStage}`);
-      return `Recalculated workload and hardware mix on screen. ${digest}`;
     }
 
     if (toolName === 'advance_or_refresh_screen') {
       const act = String(args.action || 'refresh_screen').toLowerCase();
       let nextStage: StageViewId = activeStageId;
-      let summary = 'Screen telemetry refreshed.';
+      let summary = 'Screen synchronized.';
 
       if (act === 'refresh_screen') {
         await syncScreenFromConversation();
-        const freshB = getLatestActiveBranch();
-        const digest = buildLiveTelemetryDigest(freshB, activeStageId);
-        return `Screen synchronized with latest inputs. ${digest}`;
+        return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
       } else if (act === 'jump_to_stage' && typeof args.targetStage === 'string') {
         const candidate = args.targetStage.trim() as StageViewId;
         if (
@@ -1191,12 +1223,12 @@ export default function App() {
           candidate === 'stage_7_dossier'
         ) {
           nextStage = candidate;
-          summary = `Switched screen to ${candidate}.`;
+          summary = `Opened ${candidate}.`;
         }
       } else if (act === 'freeze_requirements') {
         mutateActiveBranch((b) => freezeRequirementsAndInjectMemory(b, true));
         nextStage = 'stage_2_wave_a';
-        summary = 'Requirements frozen & WBS memory injected; switched to Wave A.';
+        summary = 'Requirements frozen; switched to Wave A.';
       } else if (act === 'step_next_wave') {
         let executedList: SpecialistAgentId[] = [];
         mutateActiveBranch((b) => {
@@ -1212,23 +1244,21 @@ export default function App() {
         summary =
           executedList.length > 0
             ? `Executed ${executedList.length} agent(s) and opened ${nextStage}.`
-            : 'All unblocked waves are already published.';
+            : 'All unblocked waves are published.';
       } else if (act === 'run_all_waves') {
         mutateActiveBranch((b) => runAllPendingAgentWaves(b));
         nextStage = 'stage_7_dossier';
-        summary = 'Executed Waves A through D across all 11 tracks.';
+        summary = 'Executed Waves A through D.';
       } else if (act === 'compile_cos_proposal') {
         mutateActiveBranch((b) => finalizeProposalWithCoS(b, dealViewMode));
         nextStage = 'stage_7_dossier';
-        summary = 'Chief of Staff compiled the Deal Design Document.';
+        summary = 'Chief of Staff compiled Deal Design Document.';
       }
 
       handleNavigateView(nextStage, null);
-      const freshBranch = getLatestActiveBranch();
-      const digest = buildLiveTelemetryDigest(freshBranch, nextStage);
-      voiceRuntime.pushAuthoritativeStateUpdate(digest);
+      const freshB = getLatestActiveBranch();
       flashScreenSyncBadge(`⚡ ${summary}`);
-      return `${summary} ${digest}`;
+      return `${summary} ${buildLiveTelemetryDigest(freshB, nextStage)}`;
     }
 
     if (toolName === 'stage_mid_pursuit_change') {
@@ -1247,11 +1277,9 @@ export default function App() {
           newStatement: detail,
         })
       );
-      const freshBranch = getLatestActiveBranch();
-      const digest = buildLiveTelemetryDigest(freshBranch, activeStageId);
-      voiceRuntime.pushAuthoritativeStateUpdate(digest);
+      const freshB = getLatestActiveBranch();
       flashScreenSyncBadge(`⚡ Staged ${layer} change: ${title}`);
-      return `Staged ${layer} change "${title}" with blast-radius preview on screen. ${digest}`;
+      return `Staged ${layer} change "${title}". ${buildLiveTelemetryDigest(freshB, activeStageId)}`;
     }
 
     return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
@@ -1339,20 +1367,25 @@ export default function App() {
     ).join(', ');
 
     const liveTelemetry = buildLiveTelemetryDigest(activeBranch, activeStageId);
-    const contextSummary = [
-      liveTelemetry,
-      `Requirements (${activeBranch.requirements.length}): ${activeBranch.requirements.map((r) => `${r.reqId} ${r.title} [${r.targetMetric}, ${r.provenance}]`).join(' ; ')}.`,
-      `11-Agent DAG States: ${agentSummary}.`,
-    ].join(' ');
+    const canonicalMemory = buildCanonicalDealMemoryPacket({
+      branch: activeBranch,
+      activeStageLabel: activeStageId,
+      globalRules: globalMemoryEntries,
+      dealNotes: dealMemoryEntries,
+      savedTranscript: workspace.savedVoiceTranscript,
+      cumulativeSummary: workspace.cumulativeMemorySummary,
+    });
+    const contextSummary = [liveTelemetry, `11-Agent DAG States: ${agentSummary}.`].join(' ');
 
     liveVoice.setHandlers({
       toolHandler: (name, args) => voiceToolHandlerRef.current(name, args),
       fallbackHandler: async (spoken) => {
         await handleCommentarySubmit(spoken);
         const latestB = getLatestActiveBranch();
-        return `${persona.name}: Updated the workspace. ${buildLiveTelemetryDigest(latestB, activeStageId)}`;
+        return `${persona.name}: ${buildLiveTelemetryDigest(latestB, activeStageId)}`;
       },
       spokenTurnCompletedHandler: ({ userText, hadToolCall }) => {
+        persistVoiceTranscriptForActiveDeal();
         if (!hadToolCall && userText && userText.trim().length >= 5) {
           void syncScreenFromConversation(userText.trim());
         }
@@ -1360,6 +1393,7 @@ export default function App() {
       transcriptNormalizer: (raw, spk) => vault.normalizeTranscriptTurnToEnglish(raw, spk),
       toolDeclarations: ANCHOR_LIVE_TOOLS,
       systemContext: contextSummary,
+      persistentMemory: canonicalMemory,
       localeConfig: {
         bcp47LanguageCode: resolvedAdvisor.effectiveBcp47,
         voiceEngine: advisorCfg.voiceEngine,
@@ -1380,10 +1414,15 @@ export default function App() {
     liveVoice,
     mutateActiveBranch,
     persona,
+    dealMemoryEntries,
+    globalMemoryEntries,
+    persistVoiceTranscriptForActiveDeal,
     resolvedAdvisor.effectiveBcp47,
     syncScreenFromConversation,
     vault,
     voiceRuntime,
+    workspace.cumulativeMemorySummary,
+    workspace.savedVoiceTranscript,
   ]);
 
   // Save & Cmd+S Shortcut
@@ -1807,6 +1846,13 @@ export default function App() {
               };
               return syncRequirementsIntoAgentMemory(next);
             });
+          }}
+          onUpdateIntakeLedger={(patch: IntakeLedgerPatch) => {
+            mutateActiveBranch((b) => updateIntakeLedgerAndSync(b, patch, { provenance: 'user_locked' }));
+            if (patch.clientName) syncDealNameInRegistry(patch.clientName);
+          }}
+          onApplyExplicitAssumptions={() => {
+            mutateActiveBranch((b) => updateIntakeLedgerAndSync(b, {}, { applyExplicitAssumptions: true }));
           }}
           onUpdateStrategyPhysics={(patch) => {
             mutateActiveBranch((b) => updateStrategyPhysicsAndRipple(b, patch));

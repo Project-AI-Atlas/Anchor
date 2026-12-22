@@ -1,3 +1,12 @@
+import type { MemoryEntry } from '../platform/memory/scopedMemory';
+import type { LiveTranscriptTurn } from '../platform/models/liveVoiceAdapter';
+import {
+  createEmptyIntakeLedger,
+  evaluateCalculationLedger,
+  findAcceleratorPresetByText,
+  type AiFactoryIntakeLedger,
+  type IntakeLedgerPatch,
+} from './calculationLedger';
 import {
   createDefaultComputeStorageInput,
   evaluateComputeStorageDesign,
@@ -16,14 +25,17 @@ import {
 } from './strategyWorkloadEngine';
 
 /**
- * Normalizes common spoken English numbers ("ten megawatts", "five hundred users",
- * "fifty percent", "one point five ms") into digit strings for reliable extraction.
+ * Normalizes common spoken English numbers ("one point five megawatts", "ten percent",
+ * "one hundred GPUs") into digit strings for reliable extraction.
  */
 export function normalizeSpokenNumbers(raw: string): string {
   let text = raw;
   const wordPairs: Array<[RegExp, string]> = [
     [/\bpoint\s+five\b/gi, '.5'],
+    [/\bpoint\s+two\s+five\b/gi, '.25'],
     [/\bpoint\s+two\b/gi, '.2'],
+    [/\bpoint\s+one\s+five\b/gi, '.15'],
+    [/\bpoint\s+one\b/gi, '.1'],
     [/\bpoint\s+eight\b/gi, '.8'],
     [/\bpercent\b/gi, '%'],
     [/\bper\s+cent\b/gi, '%'],
@@ -67,27 +79,41 @@ export function normalizeSpokenNumbers(raw: string): string {
 }
 
 /**
- * Single Authoritative Canonical Telemetry Digest:
- * Gives the Voice Advisor ONE unified set of exact on-screen numbers — never conflicting
- * dual sets, and explicitly blocks quoting fake numbers on a brand-new blank deal.
+ * Single Authoritative Gated Telemetry Digest:
+ * - While required building blocks are missing, strictly locks calculation and tells the Voice Advisor
+ *   exactly which inputs are LOCKED vs MISSING so it NEVER improvises numbers.
+ * - Once all inputs are present (or user confirms calculation), returns the exact Step 1 -> Step 6
+ *   auditable calculation ledger verbatim.
  */
 export function buildLiveTelemetryDigest(
   branch: PursuitBranchPayload,
   activeStageLabel = 'stage_1_reqs'
 ): string {
-  if (branch.hasUserConfiguredPhysics === false) {
+  const ledger =
+    branch.intakeLedger ?? createEmptyIntakeLedger(branch.strategy.clientName, 'ai_factory');
+  const evalRes = evaluateCalculationLedger(ledger);
+
+  const lockedList = evalRes.checklist
+    .filter((c) => c.status === 'locked' || c.status === 'assumed')
+    .map((c) => `${c.label}=${c.displayValue}${c.status === 'assumed' ? ' [ASSUMED]' : ''}`);
+  const missingList = evalRes.missingBlocks.map((m) => `${m.label} (${m.missingPrompt})`);
+
+  if (evalRes.gateStatus !== 'calculated' || !evalRes.computed) {
     return [
-      `[AUTHORITATIVE SCREEN STATE — BLANK DEAL, NO SIZING INPUTS YET]`,
-      `Deal: "${branch.strategy.clientName}" (${branch.pursuitVersionTag}, UI Stage: ${activeStageLabel}).`,
-      `Requirements Captured: ${branch.requirements.length}.`,
-      `IMPORTANT: No sizing inputs have been locked yet. Ask the user for client name, sizing path (Demand-Up sessions, Envelope-Down MW AI Factory, or Mobile Classical-ML pods), and horizon, then call set_deal_sizing_inputs BEFORE stating any GPU, rack, kW, or storage numbers.`,
+      `[CALCULATION GATE: LOCKED — DO NOT ESTIMATE OR QUOTE ANY RACK/GPU/KW TOTALS YET]`,
+      `Deal: "${ledger.clientName || branch.strategy.clientName}" | Location: ${ledger.locationCity || 'MISSING'} | Stage: ${activeStageLabel} | Reqs: ${branch.requirements.length}.`,
+      lockedList.length > 0
+        ? `User-Locked Inputs So Far: ${lockedList.join(' ; ')}.`
+        : 'User-Locked Inputs So Far: None yet.',
+      `MISSING BUILDING BLOCKS REQUIRED BEFORE CALCULATION: ${missingList.join(' ; ')}.`,
+      `PROTOCOL: Acknowledge what you just locked, briefly ask the user for the missing building blocks (or ask if they finished giving inputs / want you to suggest explicit assumptions), and wait. NEVER calculate or invent GPU/rack counts before inputs are locked.`,
     ].join(' ');
   }
 
+  const c = evalRes.computed;
   const csInput =
     branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics);
-  const phys = evaluateStrategyWorkloadPhysics(branch.strategyPhysics);
-  const cs = evaluateComputeStorageDesign(branch.strategyPhysics, csInput);
+  const cs = evaluateComputeStorageDesign(branch.strategyPhysics, csInput, ledger);
 
   const agentValues = Object.values(branch.agents);
   const publishedCount = agentValues.filter(
@@ -102,29 +128,78 @@ export function buildLiveTelemetryDigest(
     )
     .map((a) => a.memory.wbsCode);
 
-  const ms = phys.normalizedModelSelector;
-  const aas = phys.normalizedAasMix;
-
-  const sizingDetail =
-    phys.sizingDirection === 'fleet_unit_x_sites'
-      ? `Fleet Pods: ${branch.strategyPhysics.edgeFleet.fleetContainerCount} rugged containers, <=${branch.strategyPhysics.edgeFleet.latencyCeilingMs}ms p99.9, ${branch.strategyPhysics.edgeFleet.sensorIngressGbpsPerPod} Gbps/pod, ${branch.strategyPhysics.edgeFleet.offlineRingBufferHours}h offline ring buffer`
-      : phys.sizingDirection === 'top_down_envelope'
-        ? `AI Factory Envelope: ${branch.strategyPhysics.targetItEnvelopeMw} MW IT | aaS Split: Bare-Metal ${aas.bareMetalGpuAasPct}%, Fine-Tuning ${aas.fineTuningAasPct}%, Serverless MaaS ${aas.serverlessMaasPct}%, Agentic ${aas.agenticRagAasPct}% | Model Selector: Fast ${ms.fastStructuredPct}%, Conv ${ms.conversationalRagPct}%, Audit ${ms.longContextAuditPct}%, Reasoning ${ms.deepReasoningAgenticPct}%`
-        : `Mission Sovereign DC: ${branch.strategyPhysics.totalPeakConcurrentSessions} peak sessions | Model Selector: Fast ${ms.fastStructuredPct}%, Conv ${ms.conversationalRagPct}%, Audit ${ms.longContextAuditPct}%, Reasoning ${ms.deepReasoningAgenticPct}% | Coherent SMP: ${branch.strategyPhysics.requiresCoherentSmpMemory ? 'Yes (2x 64TB)' : 'No'}`;
-
-  const canonicalGridMw = Number(((cs.totalCombinedItKw * (cs.isEdgeFleet ? 1.28 : 1.15)) / 1000).toFixed(2));
-  const poolBreakdown = phys.pools
-    .map((p) => `${p.poolLabel.split('·').pop()?.trim() || p.poolLabel}: ${p.unitCount} ${p.unitLabel}`)
-    .join('; ');
+  const stepLines = c.steps
+    .map((s) => `Step ${s.stepNumber} (${s.title}): ${s.formulaDisplay} => ${s.resultDisplay}`)
+    .join(' | ');
 
   return [
-    `[AUTHORITATIVE SCREEN STATE — QUOTE ONLY THESE EXACT CANONICAL NUMBERS]`,
-    `Deal: "${branch.strategy.clientName}" (${branch.pursuitVersionTag}, Screen: ${activeStageLabel}, Stage: ${branch.stageStatus}).`,
-    `Horizon: ${branch.strategyPhysics.contractHorizonYears} yrs | Reqs: ${branch.requirements.length} | Published Waves: ${publishedCount}/11${outOfSyncIds.length > 0 ? ` | Out-of-Sync: ${outOfSyncIds.join(', ')}` : ''}.`,
-    `Locked Inputs: ${sizingDetail}.`,
-    `Canonical Provisioned Build: ${cs.finalProvisionedAccelerators} accelerators (${cs.acceleratorsSavedByRuntime} saved via ${cs.effectiveThroughputMultiplier}x runtime ladder, ${cs.spareAcceleratorsAdded} hot-spare reserve) | ${cs.totalComputeRacks} compute racks + ${cs.totalStorageRacks} storage racks = ${cs.totalRacksCombined} total racks | Total IT Power: ${cs.totalCombinedItKw} kW (~${canonicalGridMw} MW est. grid) | Max Rack Weight: ${cs.maxRackPointLoadKg} kg | Throughput/SLA: ${phys.throughputValue} | Storage: ${phys.recommendedG35KvStorageTb} TB G3.5 KV + ${phys.recommendedG4CorpusStorageTb} TB G4 | Fabric Ports: ${cs.totalComputeNicPorts} compute NICs + ${cs.totalStorageRdmaPorts} storage RDMA.`,
-    `Pool Split: ${poolBreakdown}.`,
+    `[AUTHORITATIVE VERIFIED STEP-BY-STEP CALCULATION LEDGER — QUOTE ONLY THESE EXACT FIGURES]`,
+    `Deal: "${ledger.clientName || branch.strategy.clientName}" | Site Location: ${ledger.locationCity || 'TBD'} | Horizon: ${ledger.contractHorizonYears ?? branch.strategyPhysics.contractHorizonYears} yrs | Screen: ${activeStageLabel} | Published Waves: ${publishedCount}/11${outOfSyncIds.length > 0 ? ` | Out-of-Sync: ${outOfSyncIds.join(', ')}` : ''}.`,
+    `Locked Inputs: ${lockedList.join(' ; ')}.`,
+    `STEP-BY-STEP MATH: ${stepLines}.`,
+    `FINAL VERIFIED BUILD: ${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} ${ledger.acceleratorLabel || 'GPUs'} (${c.actualComputeKwConsumed.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw.toLocaleString()} kW Headroom · Cooling: ${c.coolingClass}) | Wave B1 Storage: ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) · Fabric Ports: ${cs.totalComputeNicPorts} Compute NICs + ${cs.totalStorageRdmaPorts} Storage RDMA.`,
   ].join(' ');
+}
+
+/**
+ * Durable Intra- & Inter-Session Canonical Memory Packet:
+ * Injected directly into `liveVoice.setHandlers({ persistentMemory })` so every reconnect,
+ * 10-minute WebSocket rollover, deal switch, or next-day reload restores 100% of locked facts,
+ * global standing rules, calculation steps, and conversation continuity without sliding-window amnesia.
+ */
+export function buildCanonicalDealMemoryPacket(params: {
+  branch: PursuitBranchPayload;
+  activeStageLabel: string;
+  globalRules: MemoryEntry[];
+  dealNotes: MemoryEntry[];
+  savedTranscript?: LiveTranscriptTurn[];
+  cumulativeSummary?: string;
+}): string {
+  const parts: string[] = [];
+
+  if (params.globalRules.length > 0) {
+    parts.push(
+      `GLOBAL ARCHITECT RULES: ${params.globalRules
+        .slice(0, 8)
+        .map((r) => r.statement)
+        .join(' | ')}`
+    );
+  }
+
+  parts.push(buildLiveTelemetryDigest(params.branch, params.activeStageLabel));
+
+  if (params.branch.requirements.length > 0) {
+    parts.push(
+      `LOCKED REQUIREMENTS (${params.branch.requirements.length}): ${params.branch.requirements
+        .slice(-10)
+        .map((r) => `${r.reqId} ${r.title} [${r.targetMetric}]`)
+        .join(' ; ')}`
+    );
+  }
+
+  if (params.cumulativeSummary && params.cumulativeSummary.trim()) {
+    parts.push(`PRIOR SESSION SUMMARY: ${params.cumulativeSummary.trim()}`);
+  } else if (params.dealNotes.length > 0) {
+    parts.push(
+      `RECORDED STAKEHOLDER NOTES: ${params.dealNotes
+        .filter((n) => n.status === 'active')
+        .slice(-6)
+        .map((n) => n.statement)
+        .join(' | ')}`
+    );
+  }
+
+  const visibleTurns = (params.savedTranscript || []).filter((t) => !t.silent);
+  if (visibleTurns.length > 0) {
+    parts.push(
+      `PRIOR CONVERSATION CONTINUITY (${visibleTurns.length} total turns, showing latest): ${visibleTurns
+        .slice(-14)
+        .map((t) => `${t.speaker.toUpperCase()}: ${t.text}`)
+        .join(' | ')}`
+    );
+  }
+
+  return parts.join('\n');
 }
 
 function asFiniteNumber(val: unknown): number | undefined {
@@ -145,6 +220,315 @@ function asBoolean(val: unknown): boolean | undefined {
     if (low === 'false' || low === 'no') return false;
   }
   return undefined;
+}
+
+/**
+ * Converts structured tool or Kosh-extracted JSON fields into a clean `IntakeLedgerPatch`.
+ */
+export function parseStructuredIntakeToolArgs(
+  args: Record<string, unknown>
+): {
+  ledgerPatch: IntakeLedgerPatch;
+  shouldApplyAssumptions: boolean;
+  shouldRunCalculation: boolean;
+  requirementNote?: string;
+} {
+  const ledgerPatch: IntakeLedgerPatch = {};
+
+  if (typeof args.clientName === 'string' && args.clientName.trim()) {
+    ledgerPatch.clientName = args.clientName.trim();
+  }
+  if (typeof args.locationCity === 'string' && args.locationCity.trim()) {
+    ledgerPatch.locationCity = args.locationCity.trim();
+  } else if (typeof args.location === 'string' && args.location.trim()) {
+    ledgerPatch.locationCity = args.location.trim();
+  }
+
+  const horizon = asFiniteNumber(args.contractHorizonYears);
+  if (horizon !== undefined && horizon >= 1 && horizon <= 15) {
+    ledgerPatch.contractHorizonYears = Math.round(horizon);
+  }
+
+  const totalMw = asFiniteNumber(args.totalFacilityMw ?? args.totalMw ?? args.targetItEnvelopeMw);
+  if (totalMw !== undefined && totalMw > 0) {
+    ledgerPatch.totalFacilityMw = totalMw;
+  }
+
+  const pueRatio = asFiniteNumber(args.pueRatio);
+  const puePct = asFiniteNumber(args.pueDeductionPct);
+  const pueMw = asFiniteNumber(args.pueDeductionMw);
+  if (pueRatio !== undefined && pueRatio >= 1.0 && pueRatio <= 3.0) {
+    ledgerPatch.pueMode = 'pue_ratio';
+    ledgerPatch.pueValue = pueRatio;
+  } else if (puePct !== undefined && puePct > 0 && puePct < 80) {
+    ledgerPatch.pueMode = 'deduct_pct';
+    ledgerPatch.pueValue = puePct;
+  } else if (pueMw !== undefined && pueMw > 0) {
+    ledgerPatch.pueMode = 'deduct_mw';
+    ledgerPatch.pueValue = pueMw;
+  } else if (typeof args.pueMode === 'string' && asFiniteNumber(args.pueValue) !== undefined) {
+    const pm = args.pueMode.trim().toLowerCase();
+    if (pm === 'pue_ratio' || pm === 'deduct_pct' || pm === 'deduct_mw') {
+      ledgerPatch.pueMode = pm;
+      ledgerPatch.pueValue = asFiniteNumber(args.pueValue);
+    }
+  }
+
+  const slaPct = asFiniteNumber(args.slaAllowancePct ?? args.slaPct);
+  if (slaPct !== undefined && slaPct >= 0 && slaPct < 85) {
+    ledgerPatch.slaAllowancePct = slaPct;
+  }
+
+  const ovhPct = asFiniteNumber(args.nonComputeOverheadPct);
+  if (ovhPct !== undefined && ovhPct >= 0 && ovhPct < 70) {
+    ledgerPatch.nonComputeOverheadPct = ovhPct;
+  }
+
+  // Workload buckets: accepts array of `{ label, sharePct }` OR flat string like `"Use Cases:40, MaaS:30, GPUaaS:30"`
+  if (Array.isArray(args.workloadBuckets)) {
+    const cleanBuckets: Array<{ label: string; sharePct: number }> = [];
+    for (let i = 0; i < args.workloadBuckets.length; i++) {
+      const raw = args.workloadBuckets[i] as Record<string, unknown>;
+      const lbl = typeof raw?.label === 'string' ? raw.label.trim() : '';
+      const pct = asFiniteNumber(raw?.sharePct ?? raw?.pct);
+      if (lbl && pct !== undefined && pct >= 0) {
+        cleanBuckets.push({ label: lbl, sharePct: pct });
+      }
+    }
+    if (cleanBuckets.length > 0) {
+      ledgerPatch.workloadBuckets = cleanBuckets;
+    }
+  } else if (typeof args.workloadBucketsSpec === 'string' && args.workloadBucketsSpec.trim()) {
+    const parsedBuckets: Array<{ label: string; sharePct: number }> = [];
+    const segs = args.workloadBucketsSpec.split(/[,;|]+/);
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i].trim();
+      const m = seg.match(/^(.+?)[:=\-\s]+(\d+(?:\.\d+)?)\s*%?$/);
+      if (m && m[1] && m[2]) {
+        parsedBuckets.push({ label: m[1].trim(), sharePct: Number(m[2]) });
+      }
+    }
+    if (parsedBuckets.length > 0) {
+      ledgerPatch.workloadBuckets = parsedBuckets;
+    }
+  }
+
+  if (typeof args.acceleratorLabel === 'string' && args.acceleratorLabel.trim()) {
+    ledgerPatch.acceleratorLabel = args.acceleratorLabel.trim();
+  } else if (typeof args.accelerator === 'string' && args.accelerator.trim()) {
+    ledgerPatch.acceleratorLabel = args.accelerator.trim();
+  }
+  if (typeof args.acceleratorPresetId === 'string' && args.acceleratorPresetId.trim()) {
+    ledgerPatch.acceleratorPresetId = args.acceleratorPresetId.trim();
+  }
+  if (typeof args.rackFormFactorLabel === 'string' && args.rackFormFactorLabel.trim()) {
+    ledgerPatch.rackFormFactorLabel = args.rackFormFactorLabel.trim();
+  } else if (typeof args.rackFormFactor === 'string' && args.rackFormFactor.trim()) {
+    ledgerPatch.rackFormFactorLabel = args.rackFormFactor.trim();
+  }
+
+  const gpr = asFiniteNumber(args.gpusPerRack);
+  if (gpr !== undefined && gpr > 0) ledgerPatch.gpusPerRack = gpr;
+
+  const kpr = asFiniteNumber(args.kwPerRack);
+  if (kpr !== undefined && kpr > 0) ledgerPatch.kwPerRack = kpr;
+
+  const kpg = asFiniteNumber(args.kwPerGpu);
+  if (kpg !== undefined && kpg > 0) ledgerPatch.kwPerGpu = kpg;
+
+  const shouldRunCalculation = asBoolean(args.confirmCalculateNow ?? args.runCalculationNow) === true;
+  const shouldApplyAssumptions = asBoolean(args.applyExplicitAssumptions ?? args.useDefaultEstimates) === true;
+  if (shouldRunCalculation) {
+    ledgerPatch.userConfirmedCalculation = true;
+  }
+
+  const requirementNote =
+    typeof args.summaryNote === 'string' && args.summaryNote.trim()
+      ? args.summaryNote.trim()
+      : typeof args.summaryRequirement === 'string' && args.summaryRequirement.trim()
+        ? args.summaryRequirement.trim()
+        : undefined;
+
+  return {
+    ledgerPatch,
+    shouldApplyAssumptions,
+    shouldRunCalculation,
+    requirementNote,
+  };
+}
+
+/**
+ * Deterministic Spoken/Typed Extractor for all 6 AI Factory Building Blocks.
+ */
+export function extractIntakeLedgerPatchFromUtterance(
+  utterance: string,
+  currentLedger: AiFactoryIntakeLedger
+): {
+  ledgerPatch: IntakeLedgerPatch;
+  hasLedgerChange: boolean;
+  shouldApplyAssumptions: boolean;
+} {
+  const clean = normalizeSpokenNumbers(utterance.trim());
+  const low = clean.toLowerCase();
+  const patch: IntakeLedgerPatch = {};
+
+  // 1. Location detection (cities / explicit "location is X" / "in <City>")
+  const knownCities = [
+    'Mumbai', 'Navi Mumbai', 'Thane', 'Pune', 'Bengaluru', 'Bangalore', 'Hyderabad',
+    'Chennai', 'Delhi', 'New Delhi', 'Noida', 'Gurugram', 'Gurgaon', 'Guwahati',
+    'Kolkata', 'Ahmedabad', 'Jaipur', 'Kochi', 'Shimla', 'Himachal', 'Nagpur',
+    'Singapore', 'Dubai', 'Abu Dhabi', 'Frankfurt', 'London', 'Paris', 'Tokyo', 'Zurich',
+  ];
+  for (let i = 0; i < knownCities.length; i++) {
+    const city = knownCities[i];
+    if (new RegExp(`\\b${city.replace(/\s+/g, '\\s+')}\\b`, 'i').test(utterance)) {
+      patch.locationCity = city;
+      break;
+    }
+  }
+  if (!patch.locationCity) {
+    const locMatch = utterance.match(
+      /\b(?:location|site|city)\s*(?:is|at|in|:)?\s+([A-Z][A-Za-z\- ]{2,24}?)(?=[,.;]|\s+(?:with|and|for|total|\d)\b|$)/
+    );
+    if (locMatch && locMatch[1]) {
+      patch.locationCity = locMatch[1].trim();
+    }
+  }
+
+  // Client name if missing
+  if (!currentLedger.clientName) {
+    const cMatch = utterance.match(
+      /\b(?:deal|pursuit|project|factory|client|customer)\s+(?:for|called|named|is)\s+([A-Z][A-Za-z0-9&.\- ]{1,30}?)(?=[,.;]|\s+(?:in|at|with|running|that|over|\d)\b|$)/i
+    );
+    if (cMatch && cMatch[1]) {
+      patch.clientName = cMatch[1].trim();
+    }
+  }
+
+  // 2. Total Facility MW (avoid confusing PUE MW deduction with Total Facility MW)
+  const pueMwMatch = clean.match(/(?:remove|deduct|minus|subtract)\s+(\d+(?:\.\d+)?)\s*mw\s*(?:for\s*)?pue/i)
+    || clean.match(/pue\s*(?:of|is|deduction|removal)?\s*(\d+(?:\.\d+)?)\s*mw\b/i);
+  if (pueMwMatch) {
+    patch.pueMode = 'deduct_mw';
+    patch.pueValue = Number(pueMwMatch[1]);
+  }
+
+  const totalMwMatch =
+    clean.match(/(?:total|facility|data\s*center|dc|factory|budget|envelope|power)\s*(?:of|is|at|:)?\s*(\d+(?:\.\d+)?)\s*mw\b/i) ||
+    clean.match(/(\d+(?:\.\d+)?)\s*mw\s*(?:total|facility|data\s*center|dc|ai\s*factory|power|budget)/i) ||
+    (!pueMwMatch ? clean.match(/(\d+(?:\.\d+)?)\s*mw\b/i) : null);
+  if (totalMwMatch) {
+    patch.totalFacilityMw = Number(totalMwMatch[1]);
+  }
+
+  // 3. PUE Ratio or Percentage
+  if (!pueMwMatch) {
+    const puePctMatch =
+      clean.match(/(\d+(?:\.\d+)?)\s*%\s*(?:removed\s*|deducted\s*)?(?:for\s*)?pue\b/i) ||
+      clean.match(/pue\s*(?:deduction|allowance|overhead|is|at|of)?\s*(\d+(?:\.\d+)?)\s*%/i);
+    const pueRatioMatch =
+      clean.match(/\bpue\s*(?:of|is|at|=|:)?\s*(1\.\d{1,3}|2\.\d{1,3})\b/i) ||
+      clean.match(/\b(1\.\d{1,3}|2\.\d{1,3})\s*pue\b/i);
+    if (puePctMatch) {
+      patch.pueMode = 'deduct_pct';
+      patch.pueValue = Number(puePctMatch[1]);
+    } else if (pueRatioMatch) {
+      patch.pueMode = 'pue_ratio';
+      patch.pueValue = Number(pueRatioMatch[1]);
+    }
+  }
+
+  // 4. SLA / Redundancy Allowance %
+  const slaMatch =
+    clean.match(/(\d+(?:\.\d+)?)\s*%\s*(?:removed\s*|deducted\s*|for\s*)?(?:sla|redundancy|allowance|headroom|maintenance)/i) ||
+    clean.match(/(?:sla|redundancy|allowance)\s*(?:of|is|at|=|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
+  if (slaMatch) {
+    patch.slaAllowancePct = Number(slaMatch[1]);
+  }
+
+  // Horizon years
+  const durMatch = clean.match(/(\d+)\s*[- ]?\s*year/i);
+  if (durMatch) {
+    patch.contractHorizonYears = Math.max(1, Math.min(15, Number(durMatch[1])));
+  }
+
+  // 5. Workload Buckets (strictly preserve user's exact percentages — NEVER rescale!)
+  const pickPct = (pattern: string): number | undefined => {
+    const m1 = clean.match(new RegExp(`(\\d{1,3}(?:\\.\\d+)?)\\s*%\\s*(?:for\\s+|to\\s+|in\\s+|of\\s+)?(?:${pattern})`, 'i'));
+    if (m1) return Number(m1[1]);
+    const m2 = clean.match(new RegExp(`(?:${pattern})\\s*(?:bucket|allocation)?\\s*(?:at|is|to|:|=)?\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*%`, 'i'));
+    if (m2) return Number(m2[1]);
+    return undefined;
+  };
+
+  const detectedBuckets: Array<{ label: string; sharePct: number }> = [];
+  const ucPct = pickPct('use[\\s-]?cases?(?:\\s*bucket)?|mission|internal');
+  const maasPct = pickPct('(?:serverless\\s*)?maas(?:\\s*bucket)?|mass(?:\\s*bucket)?|model[\\s-]?as[\\s-]?a[\\s-]?service');
+  const gpuaasPct = pickPct('(?:bare[\\s-]?metal\\s*)?gpu(?:\\s*as\\s*a\\s*service|aas)(?:\\s*bucket)?|bare[\\s-]?metal');
+  const agPct = pickPct('agentic(?:[\\s-]?aas)?(?:\\s*bucket)?');
+  const ftPct = pickPct('fine[\\s-]?tun(?:ing|e)(?:[\\s-]?aas)?(?:\\s*bucket)?');
+
+  if (ucPct !== undefined) detectedBuckets.push({ label: 'Use Cases', sharePct: ucPct });
+  if (maasPct !== undefined) detectedBuckets.push({ label: 'MaaS', sharePct: maasPct });
+  if (gpuaasPct !== undefined) detectedBuckets.push({ label: 'GPUaaS', sharePct: gpuaasPct });
+  if (agPct !== undefined) detectedBuckets.push({ label: 'Agentic', sharePct: agPct });
+  if (ftPct !== undefined) detectedBuckets.push({ label: 'Fine-Tuning', sharePct: ftPct });
+
+  if (detectedBuckets.length >= 2) {
+    patch.workloadBuckets = detectedBuckets;
+  } else if (detectedBuckets.length === 1) {
+    patch.upsertBucket = detectedBuckets[0];
+  }
+
+  // 6. Accelerator & Rack Form Factor (GPUs/rack & kW/rack)
+  const gprMatch =
+    clean.match(/(\d{1,3})\s*gpus?\s*(?:per|\/)\s*rack/i) ||
+    clean.match(/rack\s*(?:of|with|at)\s*(\d{1,3})\s*gpus?/i);
+  if (gprMatch) {
+    patch.gpusPerRack = Number(gprMatch[1]);
+  }
+
+  const kprMatch =
+    clean.match(/(\d{2,3}(?:\.\d+)?)\s*kw\s*(?:per|\/)\s*rack/i) ||
+    clean.match(/(\d{2,3}(?:\.\d+)?)\s*kw\s*(?:liquid|dlc|rdhx|air)?\s*rack/i);
+  if (kprMatch) {
+    patch.kwPerRack = Number(kprMatch[1]);
+  }
+
+  const kpgMatch = clean.match(/(\d(?:\.\d+)?)\s*kw\s*(?:per|\/)\s*gpu/i);
+  if (kpgMatch) {
+    patch.kwPerGpu = Number(kpgMatch[1]);
+  }
+
+  const preset = findAcceleratorPresetByText(clean);
+  if (preset) {
+    patch.acceleratorLabel = preset.acceleratorName;
+    if (!currentLedger.acceleratorPresetId || patch.gpusPerRack === undefined) {
+      patch.acceleratorPresetId = preset.id;
+    }
+  }
+
+  // Explicit user confirmation to run calculation or apply assumptions
+  if (
+    low.includes('do the calculation') ||
+    low.includes('run the calculation') ||
+    low.includes('calculate now') ||
+    low.includes('show me the calculation') ||
+    low.includes('finished all inputs') ||
+    low.includes('done with inputs')
+  ) {
+    patch.userConfirmedCalculation = true;
+  }
+
+  const shouldApplyAssumptions =
+    low.includes('do your own calculation') ||
+    low.includes('use your own assumption') ||
+    low.includes('suggest defaults') ||
+    low.includes('assume defaults') ||
+    low.includes('fill the missing');
+
+  const hasLedgerChange = Object.keys(patch).length > 0 || shouldApplyAssumptions;
+  return { ledgerPatch: patch, hasLedgerChange, shouldApplyAssumptions };
 }
 
 export function parseStructuredStrategyToolArgs(
@@ -169,71 +553,13 @@ export function parseStructuredStrategyToolArgs(
   }
   if (typeof args.narrativeVision === 'string' && args.narrativeVision.trim()) {
     strategyMetaPatch.narrativeVision = args.narrativeVision.trim();
-  } else if (typeof args.summaryNote === 'string' && args.summaryNote.trim()) {
-    strategyMetaPatch.narrativeVision = args.summaryNote.trim();
   }
 
   const sdRaw =
     typeof args.sizingDirection === 'string' ? args.sizingDirection.trim().toLowerCase() : '';
-  let resolvedDirection: SizingDirectionMode | undefined;
-  if (
-    sdRaw === 'bottom_up_demand' ||
-    sdRaw.includes('demand') ||
-    sdRaw.includes('sovereign') ||
-    sdRaw.includes('sdc')
-  ) {
-    resolvedDirection = 'bottom_up_demand';
-  } else if (
-    sdRaw === 'top_down_envelope' ||
-    sdRaw.includes('envelope') ||
-    sdRaw.includes('factory') ||
-    sdRaw.includes('aas')
-  ) {
-    resolvedDirection = 'top_down_envelope';
-  } else if (
-    sdRaw === 'fleet_unit_x_sites' ||
-    sdRaw.includes('fleet') ||
-    sdRaw.includes('edge') ||
-    sdRaw.includes('classical') ||
-    sdRaw.includes('mobile')
-  ) {
-    resolvedDirection = 'fleet_unit_x_sites';
-  }
-
-  if (resolvedDirection) {
-    physicsPatch.sizingDirection = resolvedDirection;
-    strategyMetaPatch.sizingDirection = resolvedDirection;
-    if (resolvedDirection === 'top_down_envelope') {
-      strategyMetaPatch.pursuitArchetypeLabel = 'Commercial Multi-Tenant AI Factory (Envelope-Down)';
-      physicsPatch.workloadRegime = 'multi_tenant_aas';
-      strategyMetaPatch.workloadRegime = 'multi_tenant_aas';
-    } else if (resolvedDirection === 'fleet_unit_x_sites') {
-      strategyMetaPatch.pursuitArchetypeLabel = 'Distributed / Mobile Real-Time Classical-ML Fleet';
-      physicsPatch.workloadRegime = 'classical_ml_realtime';
-      physicsPatch.spatialTopology = 'mobile_relocatable_fleet';
-      strategyMetaPatch.workloadRegime = 'classical_ml_realtime';
-      strategyMetaPatch.spatialTopology = 'mobile_relocatable_fleet';
-    } else {
-      strategyMetaPatch.pursuitArchetypeLabel = 'Sovereign AI Data Center (Demand-Up Mission)';
-      physicsPatch.workloadRegime = 'agentic_multistep';
-      strategyMetaPatch.workloadRegime = 'agentic_multistep';
-    }
-  }
-
-  // Compact `scaleValue` shorthand from `set_deal_sizing_inputs`
-  const scaleVal = asFiniteNumber(args.scaleValue);
-  const effDir = resolvedDirection ?? current.strategyPhysics.sizingDirection;
-  if (scaleVal !== undefined && scaleVal > 0) {
-    if (effDir === 'top_down_envelope') {
-      physicsPatch.targetItEnvelopeMw = Number(scaleVal.toFixed(2));
-    } else if (effDir === 'fleet_unit_x_sites') {
-      physicsPatch.edgeFleet = {
-        ...current.strategyPhysics.edgeFleet,
-        fleetContainerCount: Math.max(1, Math.round(scaleVal)),
-      };
-    } else {
-      physicsPatch.totalPeakConcurrentSessions = Math.max(20, Math.round(scaleVal));
-    }
+  if (sdRaw === 'bottom_up_demand' || sdRaw === 'top_down_envelope' || sdRaw === 'fleet_unit_x_sites') {
+    physicsPatch.sizingDirection = sdRaw as SizingDirectionMode;
+    strategyMetaPatch.sizingDirection = sdRaw as SizingDirectionMode;
   }
 
   const wrRaw =
@@ -271,48 +597,14 @@ export function parseStructuredStrategyToolArgs(
     physicsPatch.totalPeakConcurrentSessions = Math.round(sessions);
   }
 
-  const mw = asFiniteNumber(args.targetItEnvelopeMw);
+  const mw = asFiniteNumber(args.targetItEnvelopeMw ?? args.totalFacilityMw);
   if (mw !== undefined && mw >= 0.5) {
     physicsPatch.targetItEnvelopeMw = Number(mw.toFixed(2));
-  }
-
-  const util = asFiniteNumber(args.targetUtilizationPct);
-  if (util !== undefined && util >= 10 && util <= 100) {
-    physicsPatch.targetUtilizationPct = Math.round(util);
   }
 
   const smp = asBoolean(args.requiresCoherentSmpMemory);
   if (smp !== undefined) {
     physicsPatch.requiresCoherentSmpMemory = smp;
-  }
-
-  const steps = asFiniteNumber(args.avgAgentStepsPerTask);
-  if (steps !== undefined && steps >= 1 && steps <= 60) {
-    physicsPatch.avgAgentStepsPerTask = Math.round(steps);
-  }
-
-  const dwell = asFiniteNumber(args.toolWaitDwellSec);
-  if (dwell !== undefined && dwell >= 0 && dwell <= 60) {
-    physicsPatch.toolWaitDwellSec = Math.round(dwell);
-  }
-
-  const corpus = asFiniteNumber(args.corpusSizeTb);
-  if (corpus !== undefined && corpus >= 1) {
-    physicsPatch.corpusSizeTb = Math.round(corpus);
-  }
-
-  const nestedMs = (args.modelSelector as Record<string, unknown> | undefined) || {};
-  const msPatch: Partial<StrategyWorkloadInput['modelSelector']> = {};
-  const msFast = asFiniteNumber(args.fastStructuredPct ?? nestedMs.fastStructuredPct);
-  const msConv = asFiniteNumber(args.conversationalRagPct ?? nestedMs.conversationalRagPct);
-  const msAudit = asFiniteNumber(args.longContextAuditPct ?? nestedMs.longContextAuditPct);
-  const msReason = asFiniteNumber(args.deepReasoningAgenticPct ?? nestedMs.deepReasoningAgenticPct);
-  if (msFast !== undefined) msPatch.fastStructuredPct = Math.max(0, Math.min(100, Math.round(msFast)));
-  if (msConv !== undefined) msPatch.conversationalRagPct = Math.max(0, Math.min(100, Math.round(msConv)));
-  if (msAudit !== undefined) msPatch.longContextAuditPct = Math.max(0, Math.min(100, Math.round(msAudit)));
-  if (msReason !== undefined) msPatch.deepReasoningAgenticPct = Math.max(0, Math.min(100, Math.round(msReason)));
-  if (Object.keys(msPatch).length > 0) {
-    physicsPatch.modelSelector = { ...current.strategyPhysics.modelSelector, ...msPatch };
   }
 
   const nestedAas = (args.aasMix as Record<string, unknown> | undefined) || {};
@@ -327,25 +619,6 @@ export function parseStructuredStrategyToolArgs(
   if (ag !== undefined) aasPatch.agenticRagAasPct = Math.max(0, Math.min(100, Math.round(ag)));
   if (Object.keys(aasPatch).length > 0) {
     physicsPatch.aasMix = { ...current.strategyPhysics.aasMix, ...aasPatch };
-  }
-
-  const nestedEdge = (args.edgeFleet as Record<string, unknown> | undefined) || {};
-  const edgePatch: Partial<StrategyWorkloadInput['edgeFleet']> = {};
-  const pods = asFiniteNumber(args.fleetContainerCount ?? nestedEdge.fleetContainerCount);
-  const lat = asFiniteNumber(args.latencyCeilingMs ?? nestedEdge.latencyCeilingMs);
-  const gbps = asFiniteNumber(args.sensorIngressGbpsPerPod ?? nestedEdge.sensorIngressGbpsPerPod);
-  const hrs = asFiniteNumber(args.offlineRingBufferHours ?? nestedEdge.offlineRingBufferHours);
-  const maxKw = asFiniteNumber(args.maxItPowerKwPerPod ?? nestedEdge.maxItPowerKwPerPod);
-  if (pods !== undefined && pods >= 1) edgePatch.fleetContainerCount = Math.round(pods);
-  if (lat !== undefined && lat > 0) edgePatch.latencyCeilingMs = Number(lat.toFixed(2));
-  if (gbps !== undefined && gbps >= 1) edgePatch.sensorIngressGbpsPerPod = Math.round(gbps);
-  if (hrs !== undefined && hrs >= 1) edgePatch.offlineRingBufferHours = Math.round(hrs);
-  if (maxKw !== undefined && maxKw >= 1) edgePatch.maxItPowerKwPerPod = Number(maxKw.toFixed(1));
-  if (Object.keys(edgePatch).length > 0) {
-    physicsPatch.edgeFleet = {
-      ...(physicsPatch.edgeFleet ?? current.strategyPhysics.edgeFleet),
-      ...edgePatch,
-    };
   }
 
   return { strategyMetaPatch, physicsPatch, clientNameUpdated };
@@ -404,11 +677,6 @@ export function parseStructuredComputeToolArgs(
   return patch;
 }
 
-/**
- * Enhanced Deterministic Spoken/Typed Extractor (Layer A):
- * Normalizes spoken words ("ten megawatts", "five hundred users", "bare metal 50%")
- * and extracts strategy, Model Selector, aaS split, edge pods, and compute rack cues.
- */
 export function extractPhysicsPatchFromUtterance(
   utterance: string,
   current: PursuitBranchPayload
@@ -424,28 +692,11 @@ export function extractPhysicsPatchFromUtterance(
   const physicsPatch: Partial<StrategyWorkloadInput> = {};
   const computePatch: Partial<ComputeStorageDesignInput> = {};
 
-  const isUntitled =
-    current.strategy.clientName === 'Untitled Pursuit' ||
-    current.strategy.clientName === 'New Customer Pursuit';
-  if (isUntitled) {
-    const clientMatch = utterance.trim().match(
-      /\b(?:deal|pursuit|project|factory|dc|hub|fleet|system|client|customer)\s+(?:for|called|named|is)\s+([A-Z][A-Za-z0-9&.\- ]{1,34}?)(?=[,.;]|\s+(?:in|with|running|that|which|at|over|\d)\b|$)/i
-    );
-    if (clientMatch && clientMatch[1]) {
-      strategyMetaPatch.clientName = clientMatch[1].trim();
-    }
-  }
-
   const durMatch = clean.match(/(\d+)\s*[- ]?\s*year/i);
   if (durMatch) {
     const yrs = Math.max(1, Math.min(15, Number(durMatch[1])));
     physicsPatch.contractHorizonYears = yrs;
     strategyMetaPatch.contractDurationLabel = `${yrs}-Year Program Horizon`;
-  }
-
-  const mwMatch = clean.match(/(\d+(?:\.\d+)?)\s*mw\b/i);
-  if (mwMatch) {
-    physicsPatch.targetItEnvelopeMw = Number(mwMatch[1]);
   }
 
   const sessMatch = clean.match(/(\d{2,5})\s*(?:peak\s*)?(?:concurrent\s*)?(?:sessions?|users?)\b/i);
@@ -464,62 +715,7 @@ export function extractPhysicsPatchFromUtterance(
     physicsPatch.edgeFleet = { ...current.strategyPhysics.edgeFleet, ...edgePatch };
   }
 
-  // Bidirectional percentage parser: matches BOTH "50% bare metal" AND "bare metal 50%"!
-  const pickPct = (labelPattern: string): number | undefined => {
-    const m1 = clean.match(new RegExp(`(\\d{1,3})\\s*%\\s*(?:for\\s+|of\\s+)?(?:${labelPattern})`, 'i'));
-    if (m1) return Number(m1[1]);
-    const m2 = clean.match(new RegExp(`(?:${labelPattern})\\s*(?:at|is|to|:|=)?\\s*(\\d{1,3})\\s*%`, 'i'));
-    if (m2) return Number(m2[1]);
-    return undefined;
-  };
-
-  const aasPatch: Partial<StrategyWorkloadInput['aasMix']> = {};
-  const bm = pickPct('bare[\\s-]?metal|gpuaas|training');
-  const ft = pickPct('fine[\\s-]?tun(?:ing|e)');
-  const maas = pickPct('(?:serverless\\s*)?maas|token\\s*api');
-  const ag = pickPct('(?:managed\\s*)?(?:enterprise\\s*)?agentic(?:[\\s-]?aas)?');
-  if (bm !== undefined) aasPatch.bareMetalGpuAasPct = bm;
-  if (ft !== undefined) aasPatch.fineTuningAasPct = ft;
-  if (maas !== undefined) aasPatch.serverlessMaasPct = maas;
-  if (ag !== undefined) aasPatch.agenticRagAasPct = ag;
-  if (Object.keys(aasPatch).length > 0) {
-    physicsPatch.aasMix = { ...current.strategyPhysics.aasMix, ...aasPatch };
-  }
-
-  const msPatch: Partial<StrategyWorkloadInput['modelSelector']> = {};
-  const msFast = pickPct('fast\\s*structured|slms?|ocr');
-  const msConv = pickPct('conversational|chat|standard\\s*rag');
-  const msAudit = pickPct('long[\\s-]?context|audit|analytics');
-  const msReason = pickPct('deep\\s*reasoning|reasoning');
-  if (msFast !== undefined) msPatch.fastStructuredPct = msFast;
-  if (msConv !== undefined) msPatch.conversationalRagPct = msConv;
-  if (msAudit !== undefined) msPatch.longContextAuditPct = msAudit;
-  if (msReason !== undefined) msPatch.deepReasoningAgenticPct = msReason;
-  if (Object.keys(msPatch).length > 0) {
-    physicsPatch.modelSelector = { ...current.strategyPhysics.modelSelector, ...msPatch };
-  }
-
-  if (low.includes('coherent smp') || low.includes('64 tb') || low.includes('16-socket')) {
-    physicsPatch.requiresCoherentSmpMemory = true;
-  }
-
-  // Rack architecture cues
-  if (low.includes('nvl72') || low.includes('135 kw') || low.includes('135kw')) {
-    computePatch.rackArchitecture = 'nvl72_135kw_liquid';
-  } else if (low.includes('rdhx') || low.includes('65 kw') || low.includes('65kw')) {
-    computePatch.rackArchitecture = 'rdhx_65kw_modular';
-  } else if (low.includes('265 kw') || low.includes('265kw') || low.includes('w40')) {
-    computePatch.rackArchitecture = 'flagship_265kw_w40_cdu';
-  }
-
-  if (
-    low.includes('classical ml') ||
-    low.includes('sub-ms') ||
-    low.includes('real-time') ||
-    low.includes('moving container') ||
-    low.includes('mobile container') ||
-    (podsMatch && msMatch && Number(msMatch[1]) <= 5)
-  ) {
+  if (low.includes('classical ml') || low.includes('sub-ms') || (podsMatch && msMatch && Number(msMatch[1]) <= 5)) {
     physicsPatch.sizingDirection = 'fleet_unit_x_sites';
     physicsPatch.workloadRegime = 'classical_ml_realtime';
     physicsPatch.spatialTopology = 'mobile_relocatable_fleet';
@@ -527,24 +723,6 @@ export function extractPhysicsPatchFromUtterance(
     strategyMetaPatch.workloadRegime = 'classical_ml_realtime';
     strategyMetaPatch.spatialTopology = 'mobile_relocatable_fleet';
     strategyMetaPatch.pursuitArchetypeLabel = 'Distributed / Mobile Real-Time Classical-ML Fleet';
-  } else if (
-    low.includes('ai factory') ||
-    low.includes('aas') ||
-    low.includes('maas') ||
-    low.includes('gpuaas') ||
-    (mwMatch && Object.keys(aasPatch).length > 0)
-  ) {
-    physicsPatch.sizingDirection = 'top_down_envelope';
-    physicsPatch.workloadRegime = 'multi_tenant_aas';
-    strategyMetaPatch.sizingDirection = 'top_down_envelope';
-    strategyMetaPatch.workloadRegime = 'multi_tenant_aas';
-    strategyMetaPatch.pursuitArchetypeLabel = 'Commercial Multi-Tenant AI Factory (Envelope-Down)';
-  } else if (low.includes('sovereign') || low.includes('citizen') || low.includes('agentic') || sessMatch) {
-    physicsPatch.sizingDirection = 'bottom_up_demand';
-    physicsPatch.workloadRegime = low.includes('agentic') ? 'agentic_multistep' : 'llm_moe_frontier';
-    strategyMetaPatch.sizingDirection = 'bottom_up_demand';
-    strategyMetaPatch.workloadRegime = physicsPatch.workloadRegime;
-    strategyMetaPatch.pursuitArchetypeLabel = 'Sovereign AI Data Center (Demand-Up Mission)';
   }
 
   const hasPhysicsChange =
@@ -554,10 +732,6 @@ export function extractPhysicsPatchFromUtterance(
   return { strategyMetaPatch, physicsPatch, computePatch, hasPhysicsChange };
 }
 
-/**
- * Safely parses a JSON object returned by the Kosh Fast-JSON State Extractor (Layer B),
- * stripping markdown code fences if present.
- */
 export function parseKoshExtractedStateJson(rawText: string): Record<string, unknown> | null {
   const cleaned = (rawText || '')
     .trim()
@@ -579,32 +753,32 @@ export function parseKoshExtractedStateJson(rawText: string): Record<string, unk
 }
 
 export const KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT = [
-  'You are a strict JSON state extractor for an AI infrastructure architecture studio.',
-  'Read the user conversation snippet and extract ONLY fields explicitly stated or changed by the user.',
-  'Return ONLY a single raw JSON object (no prose, no markdown). Omit any field the user did not mention.',
-  'Allowed keys:',
+  'You are a strict monotonic JSON input extractor for an AI Factory engineering calculator.',
+  'Read the latest user utterance and extract ONLY inputs explicitly stated or modified by the user.',
+  'CRITICAL: NEVER invent, estimate, or assume missing values. Omit any key the user did not explicitly state.',
+  'Return ONLY a single raw JSON object (no markdown, no prose). Allowed keys:',
   '{',
   '  "clientName": string,',
-  '  "mandateTitle": string,',
-  '  "narrativeVision": string,',
-  '  "sizingDirection": "bottom_up_demand" | "top_down_envelope" | "fleet_unit_x_sites",',
+  '  "locationCity": string,',
   '  "contractHorizonYears": number,',
-  '  "totalPeakConcurrentSessions": number,',
-  '  "targetItEnvelopeMw": number,',
-  '  "requiresCoherentSmpMemory": boolean,',
-  '  "fastStructuredPct": number,',
-  '  "conversationalRagPct": number,',
-  '  "longContextAuditPct": number,',
-  '  "deepReasoningAgenticPct": number,',
-  '  "bareMetalGpuAasPct": number,',
-  '  "fineTuningAasPct": number,',
-  '  "serverlessMaasPct": number,',
-  '  "agenticRagAasPct": number,',
-  '  "fleetContainerCount": number,',
-  '  "latencyCeilingMs": number,',
-  '  "rackArchitecture": "flagship_265kw_w40_cdu" | "nvl72_135kw_liquid" | "rdhx_65kw_modular",',
-  '  "spareReservePct": number,',
+  '  "totalFacilityMw": number,',
+  '  "pueRatio": number (e.g. 1.2 if user gave PUE ratio),',
+  '  "pueDeductionPct": number (e.g. 15 if user said remove 15% for PUE),',
+  '  "pueDeductionMw": number (e.g. 0.25 if user said remove 0.25 MW for PUE),',
+  '  "slaAllowancePct": number (e.g. 10 if user said remove 10% for SLA),',
+  '  "nonComputeOverheadPct": number,',
+  '  "workloadBuckets": [{ "label": string, "sharePct": number }],',
+  '  "acceleratorLabel": string (e.g. "VR NVL4", "NVL72", "AMD MI455X", "HGX B200"),',
+  '  "rackFormFactorLabel": string,',
+  '  "gpusPerRack": number,',
+  '  "kwPerRack": number,',
+  '  "kwPerGpu": number,',
+  '  "confirmCalculateNow": boolean (true ONLY if user explicitly asked to run/show calculation now),',
+  '  "applyExplicitAssumptions": boolean (true ONLY if user explicitly asked AI to assume/estimate missing inputs),',
   '  "summaryRequirement": string',
   '}',
-  'If the user gave no architectural data or changes, return {}.',
+  'If the user gave no architectural inputs, return {}.',
 ].join('\n');
+
+// Keep unused reference helper exported for existing callers
+export { evaluateStrategyWorkloadPhysics };

@@ -3,6 +3,7 @@ import {
   LiveVoiceAdapter,
   type FallbackUtteranceHandler,
   type LiveSessionSnapshot,
+  type LiveTranscriptTurn,
   type LiveToolDeclaration,
   type NonBlockingToolHandler,
   type SpokenTurnCompletedHandler,
@@ -129,6 +130,13 @@ export class VoiceAgentRuntime {
 
   public pushAuthoritativeStateUpdate(digest: string): void {
     this.adapter.pushAuthoritativeStateUpdate(digest);
+  }
+
+  public restoreDealSessionHistory(
+    turns: LiveTranscriptTurn[],
+    resetResumptionHandle = false
+  ): void {
+    this.adapter.restoreDealSessionHistory(turns, resetResumptionHandle);
   }
 
   public async narrateThroughApi(text: string): Promise<void> {

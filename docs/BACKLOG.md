@@ -1,17 +1,17 @@
-# Anchor — Master Architecture Backlog & Phase B Execution Roadmap (Rev 14.3)
+# Anchor — Master Architecture Backlog & Phase B Execution Roadmap (Rev 14.4)
 
-Last Updated: 2026-12-22 (Rev 14.3 — Phase B2.3 Shipped: Reliable Voice-to-Screen Refresh via Compact 5-Tool Contract + 2-Layer Kosh Fast-JSON State Extractor, Live Mid-Session WebSocket Telemetry Push, True Empty Blank Deals & Strict Envelope-Down MW Power Alignment)
+Last Updated: 2026-12-22 (Rev 14.4 — Phase B2.4 Shipped: Gated Zero-Assumption Step-by-Step Calculation Ledger for AI Factory Building Blocks, 1:1 Wave B1 Hardware Alignment, Durable Intra- & Inter-Session Deal Memory Spine & Removal of Unstable Mid-Stream Frames)
 
 ---
 
-## 1. Phase A -> B2.3 — Completed Milestones
+## 1. Phase A -> B2.4 — Completed Milestones
 - [x] **Brand Master v2 & Shell:** Official ANCHOR Brand Master v2 SVG/PWA + Shweta White header + Option 2 dark lockup + Split-Seam Speaker toggle (`Cmd/Ctrl + \`) + Safe Top-Bar/Back navigation + Graceful Exit modal.
-- [x] **Phase B1 (Role 1 + Role 4):** Live Strategy & Model Selector Physics Engine (Demand-Up SDC, Envelope-Down AI Factory `aaS`, Mobile Classical-ML Fleet Pods) + From-To Voice Catch-Up Flow.
-- [x] **Phase B2 (Role 6a + Role 5):** Core Compute Rack Packing, Interactive `42U`/`18U` U-Elevations, 6-Rung Runtime Optimization Ladder, 5-Tier Storage Matrix (`G1`–`G5`) + RDMA Port Injection + Local/Cloud Deal Manager.
-- [x] **Phase B2.1–B2.3 (Voice Grounding, Accurate Math & Guaranteed Screen Refresh):**
-  - **True Blank Deals (`hasUserConfiguredPhysics`):** Fresh blank deals display clean `—` awaiting-input states and instruct the voice advisor to quote zero hardware figures until user inputs are captured.
-  - **Single-Source Envelope-Down Math:** AI Factory `top_down_envelope` reserves storage, fabric, CPU sandboxes, and hot spares *within* the sanctioned MW IT envelope so compute + storage never silently breach the user's MW cap; telemetry emits ONE canonical on-screen build summary.
-  - **Compact 5-Tool Live Contract + Guaranteed 2-Layer Screen Synchronizer:** Replaces 26-field optional schema with 5 tight live tools (`start_new_blank_deal`, `set_deal_sizing_inputs`, `set_workload_and_hardware_mix`, `advance_or_refresh_screen`, `stage_mid_pursuit_change`), backed by spoken-English number normalization + automatic Kosh Slot-2 Fast-JSON extraction (`↻ Sync Screen` button & live sync badge) and idle-safe live WebSocket telemetry pushes (`pushAuthoritativeStateUpdate`).
+- [x] **Phase B2.4 (Zero-Assumption Step-by-Step Calculation Ledger & Durable Memory Spine):**
+  - **Listen-First 6-Block Gated Intake (`calculationLedger.ts`, `CalculationLedgerStudio.tsx`):** Explicitly collects **1. Client & Location**, **2. Total Facility MW**, **3. PUE** (Ratio, `%`, or `MW` removal), **4. SLA Allowance %**, **5. Flexible Workload Buckets** (Use Cases, MaaS, GPUaaS, Agentic — zero silent rescaling!), and **6. Accelerator & Rack Form Factor** (`VR NVL4`, `NVL72`, `AMD MI455X/Helios`, `HGX`, `PCIe GDDR7`, or custom `GPUs/rack` + `kW/rack`) before running math.
+  - **Auditable Step 1 → Step 6 Derivation & 1:1 Wave B1 Alignment:** Executes exact deterministic formulas strictly from user-locked inputs (zero hidden carve-outs; explicit opt-in only for AI assumptions) and propagates the exact rack count, GPU count, kW, and site location directly into Wave B1 Compute & Wave C MDC.
+  - **Intrasession & Intersession Memory Continuity (`liveVoiceAdapter.ts`, `voiceTelemetryDigest.ts`, `App.tsx`):**
+    - Removed unstable mid-stream `sendSilentStateSyncFrame` (`turnComplete: false`) frames that caused Gemini Live stalls.
+    - Wired `buildCanonicalDealMemoryPacket()` directly into `liveVoice.setHandlers({ persistentMemory })` on every connect/rollover/reload, persisted per-deal `savedVoiceTranscript` + `cumulativeMemorySummary` in IndexedDB, added `restoreDealSessionHistory()` on deal switches, and enforced monotonic fact merging so earlier locked numbers are never lost.
 
 ---
 

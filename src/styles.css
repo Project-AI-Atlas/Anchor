@@ -1675,3 +1675,55 @@ body {
   padding: 20px 22px;
   box-shadow: 0 22px 48px rgba(0, 0, 0, 0.25);
 }
+
+
+/* =========================================================================
+   Phase B2.4 — Gated 6-Block Intake Checklist & Step-by-Step Formula Ledger
+   ========================================================================= */
+.intake-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  gap: 8px;
+}
+
+.intake-check-tile {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--anvaya-border);
+  background: var(--anvaya-bg);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.intake-check-tile:hover {
+  border-color: var(--anvaya-accent);
+}
+
+.intake-editor-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--anvaya-bg);
+  border: 1px solid var(--anvaya-border);
+}
+
+.intake-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.intake-field {
+  display: grid;
+  gap: 4px;
+  font-size: 11.2px;
+  font-weight: 600;
+  color: var(--anvaya-ink-muted);
+}
+
+.intake-field input,
+.intake-field select {
+  font-size: 12px;
+  padding: 5px 8px;
+}

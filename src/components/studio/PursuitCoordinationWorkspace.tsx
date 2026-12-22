@@ -23,9 +23,11 @@ import {
   type PursuitStorylinePlan,
   type StorylineAnchorId,
 } from '../../workflow/pursuitNarrator';
+import type { IntakeLedgerPatch } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 import { ViewportPopover } from '../shell/ViewportPopover';
+import { CalculationLedgerStudio } from './CalculationLedgerStudio';
 import { ComputeStorageStudio } from './ComputeStorageStudio';
 import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
 
@@ -63,6 +65,8 @@ export interface PursuitCoordinationWorkspaceProps {
   onDiscardStagedChange: () => void;
   onConfirmRequirement: (reqId: string) => void;
   onAddCustomRequirement: (title: string, metric: string, statement: string) => void;
+  onUpdateIntakeLedger: (patch: IntakeLedgerPatch) => void;
+  onApplyExplicitAssumptions: () => void;
   onUpdateStrategyPhysics: (patch: Partial<StrategyWorkloadInput>) => void;
   onUpdateComputeStorage: (patch: Partial<ComputeStorageDesignInput>) => void;
   onIssuePrincipalRework: (agentId: SpecialistAgentId, directive: string) => void;
@@ -187,6 +191,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onDiscardStagedChange,
   onConfirmRequirement,
   onAddCustomRequirement,
+  onUpdateIntakeLedger,
+  onApplyExplicitAssumptions,
   onUpdateStrategyPhysics,
   onUpdateComputeStorage,
   onIssuePrincipalRework,
@@ -1312,26 +1318,37 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               )}
             </div>
 
-            <StrategyWorkloadStudio
-              physics={branch.strategyPhysics}
-              onUpdatePhysics={onUpdateStrategyPhysics}
-              compactMode
-              isBlankUnconfigured={branch.hasUserConfiguredPhysics === false}
+            <CalculationLedgerStudio
+              ledger={branch.intakeLedger}
+              fallbackClientName={branch.strategy.clientName}
+              onUpdateLedger={onUpdateIntakeLedger}
+              onApplyExplicitAssumptions={onApplyExplicitAssumptions}
             />
           </div>
         ) : activeStageEntry.waveId ? (
           <div style={{ display: 'grid', gap: 12 }}>
             {activeStageEntry.waveId === 'wave_a' && (
-              <StrategyWorkloadStudio
-                physics={branch.strategyPhysics}
-                onUpdatePhysics={onUpdateStrategyPhysics}
-                isBlankUnconfigured={branch.hasUserConfiguredPhysics === false}
-              />
+              <div style={{ display: 'grid', gap: 12 }}>
+                <CalculationLedgerStudio
+                  ledger={branch.intakeLedger}
+                  fallbackClientName={branch.strategy.clientName}
+                  onUpdateLedger={onUpdateIntakeLedger}
+                  onApplyExplicitAssumptions={onApplyExplicitAssumptions}
+                />
+                {branch.hasUserConfiguredPhysics !== false && (
+                  <StrategyWorkloadStudio
+                    physics={branch.strategyPhysics}
+                    onUpdatePhysics={onUpdateStrategyPhysics}
+                    isBlankUnconfigured={false}
+                  />
+                )}
+              </div>
             )}
             {activeStageEntry.waveId === 'wave_b1' && (
               <ComputeStorageStudio
                 strategyPhysics={branch.strategyPhysics}
                 designInput={branch.computeStorageDesign}
+                intakeLedger={branch.intakeLedger}
                 onUpdateDesign={onUpdateComputeStorage}
               />
             )}

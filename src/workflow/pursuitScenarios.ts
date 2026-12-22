@@ -1,4 +1,5 @@
 import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale';
+import { createEmptyIntakeLedger, mergeIntakeLedgerPatch, type AiFactoryIntakeLedger } from './calculationLedger';
 import { createDefaultComputeStorageInput } from './computeStorageEngine';
 import {
   createCheckpointSnapshot,
@@ -26,12 +27,53 @@ function makeWorkspaceFromBranch(
     computeStorageDesign?: PursuitBranchPayload['computeStorageDesign'];
   }
 ): PursuitWorkspaceState {
+  const defaultLedger: AiFactoryIntakeLedger =
+    scenarioId === 'commercial_aif_10mw'
+      ? mergeIntakeLedgerPatch(createEmptyIntakeLedger(branch.strategy.clientName, 'ai_factory'), {
+          locationCity: 'Chennai',
+          contractHorizonYears: 4,
+          totalFacilityMw: 11.5,
+          pueMode: 'pue_ratio',
+          pueValue: 1.15,
+          slaAllowancePct: 10,
+          workloadBuckets: [
+            { label: 'Bare-Metal GPUaaS', sharePct: 50 },
+            { label: 'Serverless MaaS', sharePct: 30 },
+            { label: 'Agentic & RAG-aaS', sharePct: 20 },
+          ],
+          acceleratorPresetId: 'vr_nvl4_265kw',
+          gpusPerRack: 120,
+          kwPerRack: 265,
+          userConfirmedCalculation: true,
+        })
+      : scenarioId === 'sovereign_dc_mission'
+        ? mergeIntakeLedgerPatch(createEmptyIntakeLedger(branch.strategy.clientName, 'sovereign_dc'), {
+            locationCity: 'Guwahati',
+            contractHorizonYears: 5,
+            totalFacilityMw: 3.5,
+            pueMode: 'pue_ratio',
+            pueValue: 1.16,
+            slaAllowancePct: 10,
+            workloadBuckets: [
+              { label: 'Citizen Multilingual RAG', sharePct: 45 },
+              { label: 'Fast OCR & Voice SLMs', sharePct: 20 },
+              { label: 'Policy & Tender Audit', sharePct: 20 },
+              { label: 'Autonomous Geospatial Agents', sharePct: 15 },
+            ],
+            acceleratorPresetId: 'vr_nvl4_265kw',
+            gpusPerRack: 100,
+            kwPerRack: 265,
+            userConfirmedCalculation: true,
+          })
+        : createEmptyIntakeLedger(branch.strategy.clientName, 'ai_factory');
+
   const fullBranch: PursuitBranchPayload = {
     ...branch,
     hasUserConfiguredPhysics:
       branch.hasUserConfiguredPhysics !== undefined
         ? branch.hasUserConfiguredPhysics
         : scenarioId !== 'blank_open_discovery',
+    intakeLedger: branch.intakeLedger ?? defaultLedger,
     computeStorageDesign:
       branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics),
   };
@@ -728,6 +770,7 @@ export function createBlankDealWorkspace(
   const ws = blankDef.buildWorkspace();
   const cleanName = (customClientName || '').trim() || 'Untitled Pursuit';
   ws.branches[0].hasUserConfiguredPhysics = false;
+  ws.branches[0].intakeLedger = createEmptyIntakeLedger(cleanName, 'ai_factory');
   ws.branches[0].strategy.clientName = cleanName;
   ws.branches[0].strategy.mandateTitle =
     cleanName === 'Untitled Pursuit' ? 'New Architecture Pursuit' : `${cleanName} — AI Infrastructure Pursuit`;

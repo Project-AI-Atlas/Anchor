@@ -1,3 +1,4 @@
+import { evaluateCalculationLedger, type AiFactoryIntakeLedger } from './calculationLedger';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
 import { evaluateStrategyWorkloadPhysics } from './strategyWorkloadEngine';
 
@@ -210,7 +211,8 @@ export const RACK_ARCHITECTURE_SPECS: Record<
 
 export function evaluateComputeStorageDesign(
   strategyInput: StrategyWorkloadInput,
-  designInput: ComputeStorageDesignInput
+  designInput: ComputeStorageDesignInput,
+  intakeLedger?: AiFactoryIntakeLedger
 ): ComputeStorageDesignResult {
   const mandate = evaluateStrategyWorkloadPhysics(strategyInput);
   const isEdgeFleet = mandate.sizingDirection === 'fleet_unit_x_sites';
@@ -451,6 +453,188 @@ export function evaluateComputeStorageDesign(
         },
       ],
     };
+  }
+
+  // 2B. User-Driven Step-by-Step Calculation Ledger Override (ZERO Hidden Rescaling!)
+  if (intakeLedger && !isEdgeFleet) {
+    const ledgerEval = evaluateCalculationLedger(intakeLedger);
+    if (ledgerEval.gateStatus === 'calculated' && ledgerEval.computed) {
+      const c = ledgerEval.computed;
+      const racks = Math.max(1, c.wholeRacks);
+      const totalGpus = c.totalGpus;
+      const computeKw = Math.round(c.actualComputeKwConsumed);
+      const nodesTotal = Math.max(racks, Math.ceil(totalGpus / 8));
+      const nicPorts = totalGpus;
+      const skuTitle = `${intakeLedger.acceleratorLabel || 'Selected Accelerator'} (${c.gpusPerRack} GPUs/rack @ ${c.kwPerRack} kW)`;
+
+      computeBlocks.push({
+        blockId: 'blk-user-locked-primary',
+        title: `Block 1 · ${intakeLedger.acceleratorLabel || 'Primary Compute'} (${racks} Full Racks · User-Locked Form Factor)`,
+        skuName: `${skuTitle} · ${intakeLedger.rackFormFactorLabel || '42U Liquid Rack'}`,
+        coolingClass: c.coolingClass,
+        rackCount: racks,
+        fractionalFillPct: 100,
+        uUsedPerRack: 40,
+        uTotalPerRack: 42,
+        acceleratorsTotal: totalGpus,
+        nodesTotal,
+        itPowerPerRackKw: Math.round(c.kwPerRack),
+        totalItPowerKw: computeKw,
+        weightPerRackKg: c.weightKgPerRack,
+        nicPortsTotal: nicPorts,
+        nicSpeedLabel: '800G XDR / RoCEv2',
+        elevationTemplate: [
+          { uRange: 'U40-U42', uHeight: 3, label: 'In-Row Scale-Out Leaf / OOB Mgmt Switches', subsystem: 'switch', powerKw: 6.0 },
+          { uRange: 'U23-U39', uHeight: 17, label: `Upper Compute Tray (${Math.ceil(c.gpusPerRack / 2)} GPUs · ${intakeLedger.acceleratorLabel || 'GPU'})`, subsystem: 'compute', powerKw: Number((c.kwPerRack * 0.46).toFixed(1)) },
+          { uRange: 'U18-U22', uHeight: 5, label: 'Scale-Up Switch / Manifold Spine', subsystem: 'switch', powerKw: Number((c.kwPerRack * 0.08).toFixed(1)) },
+          { uRange: 'U05-U17', uHeight: 13, label: `Lower Compute Tray (${Math.floor(c.gpusPerRack / 2)} GPUs · ${intakeLedger.acceleratorLabel || 'GPU'})`, subsystem: 'compute', powerKw: Number((c.kwPerRack * 0.42).toFixed(1)) },
+          { uRange: 'U01-U04', uHeight: 4, label: 'CDU / Power Shelf & Busbar Distribution', subsystem: 'cdu_power', powerKw: Number((c.kwPerRack * 0.04).toFixed(1)) },
+        ],
+      });
+
+      const g4UsableTb = Math.max(120, Math.round(strategyInput.corpusSizeTb * 2.4));
+      const g4RawTb = Math.round(g4UsableTb * designInput.storageResiliencyFactor);
+      const g4BwGbs = Math.max(120, Math.round(totalGpus * designInput.g4BandwidthGbPerGpu));
+      const g4Nodes = Math.max(4, Math.max(Math.ceil(g4UsableTb / 120), Math.ceil(g4BwGbs / 90)));
+      const g4RdmaPorts = g4Nodes * 2;
+      const g4Kw = Math.round(g4Nodes * 1.4);
+      const g4Racks = Math.max(1, Math.ceil(g4Nodes / 14));
+      const g35UsableTb = designInput.runtimeLadder.warmKvRdmaOffload
+        ? Math.max(32, Math.ceil((totalGpus * 0.25) / 16) * 16)
+        : 0;
+      const g35Nodes = g35UsableTb > 0 ? Math.max(2, Math.ceil(g35UsableTb / 64)) : 0;
+      const g35RdmaPorts = g35Nodes * 4;
+      const g35Kw = Math.round(g35Nodes * 1.8);
+      const g35Racks = g35Nodes > 0 ? Math.max(1, Math.ceil(g35Nodes / 12)) : 0;
+      const g5UsableTb = Math.max(300, Math.round(strategyInput.corpusSizeTb * designInput.g5ArchiveMultiplier));
+      const g5RawTb = Math.round(g5UsableTb * 1.3);
+      const g5Racks = Math.max(1, Math.ceil(g5RawTb / 1800));
+      const g5Kw = Math.round(g5Racks * 9.5);
+      const g5Ports = g5Racks * 4;
+
+      storageTiers.push(
+        {
+          tierCode: 'G1',
+          tierName: 'On-Package Accelerator HBM Active Memory',
+          mediaTech: `${intakeLedger.acceleratorLabel || 'Accelerator'} HBM`,
+          usableTb: Number(((totalGpus * 288) / 1024).toFixed(1)),
+          rawTb: Number(((totalGpus * 288) / 1024).toFixed(1)),
+          aggregateBandwidthGbs: Math.round(totalGpus * 6800),
+          enduranceSpec: 'In-Package Volatile',
+          rdmaPortsRequired: 0,
+          powerKw: 0,
+          rackCount: 0,
+          roleNote: `Exact memory footprint across ${totalGpus.toLocaleString()} user-sized accelerators.`,
+        },
+        {
+          tierCode: 'G2',
+          tierName: 'Local Node NVMe Scratch',
+          mediaTech: 'In-Server Gen5 NVMe',
+          usableTb: Math.max(32, Math.round(nodesTotal * 15.36)),
+          rawTb: Math.max(40, Math.round(nodesTotal * 17.6)),
+          aggregateBandwidthGbs: Math.round(nodesTotal * 28),
+          enduranceSpec: '1-DWPD Local Scratch',
+          rdmaPortsRequired: 0,
+          powerKw: 0,
+          rackCount: 0,
+          roleNote: 'Local ephemeral checkpoint & staging tier.',
+        },
+        {
+          tierCode: 'G3.5',
+          tierName: 'Warm KV-Cache RDMA Offload Tier',
+          mediaTech: g35UsableTb > 0 ? '3-DWPD RDMA NVMe KV Tier' : 'Disabled',
+          usableTb: g35UsableTb,
+          rawTb: Math.round(g35UsableTb * designInput.storageResiliencyFactor),
+          aggregateBandwidthGbs: g35Nodes * 160,
+          enduranceSpec: g35UsableTb > 0 ? '3-DWPD High-Churn KV' : 'N/A',
+          rdmaPortsRequired: g35RdmaPorts,
+          powerKw: g35Kw,
+          rackCount: g35Racks,
+          roleNote: 'Warm KV offload sized cleanly from locked GPU count.',
+        },
+        {
+          tierCode: 'G4',
+          tierName: 'Parallel All-NVMe AI Filesystem',
+          mediaTech: 'Shared NVMe-oF Parallel Fabric',
+          usableTb: g4UsableTb,
+          rawTb: g4RawTb,
+          aggregateBandwidthGbs: g4BwGbs,
+          enduranceSpec: '1-DWPD Corpus & Checkpoints',
+          rdmaPortsRequired: g4RdmaPorts,
+          powerKw: g4Kw,
+          rackCount: g4Racks,
+          roleNote: `${designInput.g4BandwidthGbPerGpu} GB/s per GPU aggregate parallel throughput.`,
+        },
+        {
+          tierCode: 'G5',
+          tierName: 'Sovereign Object Archive',
+          mediaTech: 'Erasure-Coded S3 Object Store',
+          usableTb: g5UsableTb,
+          rawTb: g5RawTb,
+          aggregateBandwidthGbs: g5Racks * 40,
+          enduranceSpec: 'Immutable Retention',
+          rdmaPortsRequired: g5Ports,
+          powerKw: g5Kw,
+          rackCount: g5Racks,
+          roleNote: 'Long-term dataset, model & audit archive.',
+        }
+      );
+
+      const totalStorageRacks = g35Racks + g4Racks + g5Racks;
+      const totalStorageKw = g35Kw + g4Kw + g5Kw;
+      const totalStorageRdmaPorts = g35RdmaPorts + g4RdmaPorts + g5Ports;
+
+      return {
+        isEdgeFleet: false,
+        runtimeRungs,
+        effectiveThroughputMultiplier,
+        effectiveHbmSavingsPct,
+        baselineAcceleratorsBeforeOpt: totalGpus,
+        optimizedAcceleratorsAfterOpt: totalGpus,
+        acceleratorsSavedByRuntime: 0,
+        spareAcceleratorsAdded: 0,
+        finalProvisionedAccelerators: totalGpus,
+        computeBlocks,
+        storageTiers,
+        totalComputeRacks: racks,
+        totalStorageRacks,
+        totalRacksCombined: racks + totalStorageRacks,
+        totalComputeItKw: computeKw,
+        totalStorageItKw: totalStorageKw,
+        totalCombinedItKw: computeKw + totalStorageKw,
+        maxRackPointLoadKg: c.weightKgPerRack,
+        totalComputeNicPorts: nicPorts,
+        totalStorageRdmaPorts,
+        computeHeadline: `${racks} Racks · ${totalGpus.toLocaleString()} ${intakeLedger.acceleratorLabel || 'GPUs'} (${computeKw.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw} kW Headroom)`,
+        storageHeadline: `5-Tier Storage (${g35UsableTb} TB G3.5 + ${g4UsableTb} TB G4) · ${totalStorageRdmaPorts} RDMA Ports`,
+        computeTradeOff: `Derived strictly from your locked inputs (${intakeLedger.totalFacilityMw} MW total → ${c.grossItMw} MW Gross IT @ PUE ${c.effectivePueRatio} → ${c.netUsableItMw} MW after ${intakeLedger.slaAllowancePct ?? 0}% SLA → ${racks} racks × ${c.gpusPerRack} GPUs @ ${c.kwPerRack} kW/rack).`,
+        storageTradeOff: `Storage power (${totalStorageKw} kW across ${totalStorageRacks} racks) reported transparently alongside your ${c.unallocatedComputeHeadroomKw} kW compute headroom.`,
+        networkHandoffContract: `Wave B2 Handoff [Locked Ledger]: ${nicPorts.toLocaleString()} compute NICs + ${totalStorageRdmaPorts} storage RDMA ports.`,
+        mdcHandoffContract: `Wave C Handoff [Site ${intakeLedger.locationCity || 'TBD'}]: ${racks} compute racks (${c.coolingClass}, ${c.weightKgPerRack} kg/rack) + ${totalStorageRacks} storage racks within ${intakeLedger.totalFacilityMw} MW @ PUE ${c.effectivePueRatio}.`,
+        computeEquationsText: c.steps.map((s) => `Step ${s.stepNumber} (${s.title}): ${s.formulaDisplay} => ${s.resultDisplay}`).join('\n'),
+        storageEquationsText: `G3.5=${g35UsableTb} TB (${g35RdmaPorts} ports) | G4=${g4UsableTb} TB @ ${g4BwGbs} GB/s (${g4RdmaPorts} ports) | G5=${g5UsableTb} TB`,
+        computeBomRows: [
+          {
+            slotCode: 'WBS-2.1-LOCKED-01',
+            subsystem: `${intakeLedger.acceleratorLabel || 'Primary Compute'} Racks`,
+            spec: `${skuTitle} · ${c.coolingClass}`,
+            qty: `${racks} Racks · ${totalGpus.toLocaleString()} GPUs (${computeKw.toLocaleString()} kW)`,
+            tier: 'Catalog Tier-1',
+            note: `Exact user-locked ledger math (${c.unallocatedComputeHeadroomKw} kW headroom)`,
+          },
+        ],
+        storageBomRows: storageTiers
+          .filter((t) => t.usableTb > 0 && t.tierCode !== 'G1')
+          .map((t, idx) => ({
+            slotCode: `WBS-2.2-STO-0${idx + 1}`,
+            subsystem: `${t.tierCode} · ${t.tierName}`,
+            spec: `${t.mediaTech} (${t.enduranceSpec})`,
+            qty: `${t.usableTb.toLocaleString()} TB Usable / ${t.rawTb.toLocaleString()} TB Raw`,
+            tier: t.tierCode === 'G3.5' ? 'Advisory Tier-2' : 'Catalog Tier-1',
+            note: `${t.aggregateBandwidthGbs.toLocaleString()} GB/s · ${t.rdmaPortsRequired} RDMA ports`,
+          })),
+      };
+    }
   }
 
   // 3. Datacenter Path (Sovereign DC Demand-Up OR Commercial AI Factory Envelope-Down)

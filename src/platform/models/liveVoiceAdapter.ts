@@ -270,7 +270,6 @@ export class LiveVoiceAdapter {
   private noReplyRecoverTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingRecoveryUtterance: string | null = null;
   private lastPushedStateDigest = '';
-  private pendingStateSyncDigest: string | null = null;
   private activeApiKey = '';
   private speechRec: SpeechRecognitionLike | null = null;
   private pendingInputTranscript = '';
@@ -739,8 +738,8 @@ export class LiveVoiceAdapter {
       silent,
     };
     this.state.recentTranscript.push(entry);
-    if (this.state.recentTranscript.length > 35) {
-      this.state.recentTranscript.splice(0, this.state.recentTranscript.length - 35);
+    if (this.state.recentTranscript.length > 50) {
+      this.state.recentTranscript.splice(0, this.state.recentTranscript.length - 50);
     }
     this.emit();
 
@@ -893,9 +892,6 @@ export class LiveVoiceAdapter {
                 : 'idle';
             this.emitLifecycleEvent('AgentAudioDone', 'Playback finished');
             this.emit();
-            if (this.pendingStateSyncDigest) {
-              this.sendSilentStateSyncFrame(this.pendingStateSyncDigest);
-            }
             this.flushPendingRolloverIfSafe();
           }
         }, 180);
@@ -1665,7 +1661,7 @@ export class LiveVoiceAdapter {
                   this.localeConfig.geoDictionInstruction ||
                     `You are ${this.state.persona.name}, candid executive AI infrastructure co-architect.`,
                   'Keep spoken responses natural, warm, and concise (2 to 3 sentences).',
-                  'STRICT GROUNDING & TOOL EXECUTION RULE: Whenever the user starts a deal, gives or changes client name, MW envelope, peak sessions, container count, horizon, Model Selector %, aaS %, rack type, spares, or asks to refresh/advance the screen, you MUST invoke the matching tool (start_new_blank_deal, set_deal_sizing_inputs, set_workload_and_hardware_mix, advance_or_refresh_screen, or stage_mid_pursuit_change) BEFORE speaking. NEVER invent, estimate, or iterate on imagined GPU counts, rack counts, power kW/MW, or storage TB—ONLY read exact numbers from the latest [AUTHORITATIVE SCREEN STATE] digest. If the digest says BLANK DEAL — NO SIZING INPUTS YET, ask for inputs and quote ZERO hardware figures. Always refer to the workload profile matrix as "Model Selector".',
+                  'LISTEN-FIRST GATED INTAKE & ZERO-ASSUMPTION PROTOCOL: You are collaborating with a senior HPC/AI infrastructure architect who knows exact engineering math. When building an AI Factory or deal: (1) Record every input the user gives (client, location/city, total MW, PUE ratio/%/MW, SLA %, workload buckets like Use Cases/MaaS/GPUaaS, accelerator & rack form factor with GPUs/rack & kW/rack) immediately via `record_deal_inputs`. (2) NEVER make silent assumptions or fire calculations prematurely when any building block is missing—check the [CALCULATION GATE] returned by the tool and politely ask the user for the missing items, or ask if they are done giving inputs / want you to suggest explicit assumptions. (3) Once all inputs are locked or the user says calculate, call `run_step_by_step_calculation` and walk through ONLY the exact Step 1..Step 6 numbers returned in [AUTHORITATIVE VERIFIED STEP-BY-STEP CALCULATION LEDGER]. Never invent or round away user numbers. Always call `get_current_deal_state` if you are unsure of any locked value from earlier in the session.',
                   this.systemPromptExtra,
                   this.persistentMemoryBlock
                     ? `[PERSISTENT ARCHITECT & DEAL MEMORY — HONOR ACROSS SESSIONS]: ${this.persistentMemoryBlock}`
@@ -1673,7 +1669,7 @@ export class LiveVoiceAdapter {
                   this.state.recentTranscript.filter((t) => !t.silent).length > 0
                     ? `[RECENT CONVERSATION CONTINUITY]: ${this.state.recentTranscript
                         .filter((t) => !t.silent)
-                        .slice(-12)
+                        .slice(-20)
                         .map((t) => `${t.speaker.toUpperCase()}: ${t.text}`)
                         .join(' | ')}`
                     : '',
@@ -2145,54 +2141,32 @@ export class LiveVoiceAdapter {
   }
 
   /**
-   * Pushes updated authoritative on-screen telemetry to the open Live WebSocket cleanly between turns
-   * so the voice advisor NEVER stays stuck on stale numbers after UI edits or post-turn extraction.
+   * Updates in-memory authoritative state cleanly WITHOUT injecting unclosed mid-stream frames
+   * into the active live audio WebSocket (prevents Gemini Live turn-machine stalls).
    */
   public pushAuthoritativeStateUpdate(digest: string): void {
     const clean = (digest || '').trim();
     if (!clean || clean === this.lastPushedStateDigest) return;
     this.systemPromptExtra = clean;
     this.lastPushedStateDigest = clean;
-    if (
-      !this.ws ||
-      this.ws.readyState !== WebSocket.OPEN ||
-      !this.setupDone ||
-      this.state.paused
-    ) {
-      return;
-    }
-    if (this.state.agentSpeaking || this.userSpeechDetectedInCurrentTurn) {
-      this.pendingStateSyncDigest = clean;
-      return;
-    }
-    this.sendSilentStateSyncFrame(clean);
+    this.state.contextUpdatesSent += 1;
   }
 
-  private sendSilentStateSyncFrame(digest: string): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
-    try {
-      this.ws.send(
-        JSON.stringify({
-          clientContent: {
-            turns: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: `[SILENT SYSTEM STATE UPDATE — DO NOT REPLY TO THIS MESSAGE, USE THESE EXACT FIGURES ON NEXT USER TURN]: ${digest}`,
-                  },
-                ],
-              },
-            ],
-            turnComplete: false,
-          },
-        })
-      );
-      this.state.contextUpdatesSent += 1;
-      this.pendingStateSyncDigest = null;
-    } catch {
-      // ignore closed socket
+  /**
+   * Restores a deal's persisted voice transcript history on reload or deal switch
+   * and resets sessionResumptionHandle when switching deals so Deal A never bleeds into Deal B.
+   */
+  public restoreDealSessionHistory(
+    turns: LiveTranscriptTurn[],
+    resetResumptionHandle = false
+  ): void {
+    this.state.recentTranscript = Array.isArray(turns) ? turns.slice(-50).map((t) => ({ ...t })) : [];
+    if (resetResumptionHandle) {
+      this.sessionResumptionHandle = null;
+      this.pendingInputTranscript = '';
+      this.pendingOutputTranscript = '';
     }
+    this.emit();
   }
 
   public sendContextUpdate(_contextDelta: string): void {
