@@ -229,7 +229,11 @@ export function sanitizeToolDeclarationsForGeminiLive(
     .map((d) => {
       const props = d.parameters?.properties;
       const hasNonEmptyProps =
-        Boolean(props) && typeof props === 'object' && Object.keys(props).length > 0;
+        props !== null &&
+        props !== undefined &&
+        typeof props === 'object' &&
+        !Array.isArray(props) &&
+        Object.keys(props as Record<string, unknown>).length > 0;
       if (!hasNonEmptyProps) {
         return {
           name: d.name.trim(),
