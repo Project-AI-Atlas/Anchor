@@ -20,6 +20,7 @@ import type {
   AgentComponentOutput,
   AgentRuntimeState,
   AgentSpecDefinition,
+  AgentWaveId,
   ImpactBlastRadiusReport,
   PursuitBranchPayload,
   PursuitCheckpointDiff,
@@ -1779,7 +1780,7 @@ export function updateIntakeLedgerAndSync(
       AGENT_DAG_SPECS.filter((s) => s.wave === wId).forEach((spec) => {
         const st = next.agents[spec.agentId];
         if (st.output !== null) {
-          const freshUpstreams: UpstreamHandoffSummary[] = spec.dependsOn
+          const freshUpstreams: UpstreamHandoffDigest[] = spec.dependsOn
             .map((depId) => {
               const depSpec = getAgentSpec(depId);
               const depOut = next.agents[depId].output;
@@ -1791,7 +1792,7 @@ export function updateIntakeLedgerAndSync(
                 interfaceContractNote: depOut.macro.downstreamInterfaceSummary,
               };
             })
-            .filter((x): x is UpstreamHandoffSummary => x !== null);
+            .filter((x): x is UpstreamHandoffDigest => x !== null);
           st.memory.upstreamInputsReceived = freshUpstreams;
           const prevNum = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
           st.output = buildPhaseAPlaceholderOutput(spec, next, freshUpstreams, prevNum);
@@ -1807,7 +1808,7 @@ export function updateIntakeLedgerAndSync(
       // Clear stale compiled proposal Markdown so old numbers are never displayed in Stage 7!
       next.designDocument.cosCompiledMarkdown = null;
       if (next.stageStatus === 'proposal_finalized') {
-        next.stageStatus = 'ready_for_sync';
+        next.stageStatus = 'principal_review';
       }
       next.changeLog.unshift({
         id: `cl-${Date.now()}-ledger`,
@@ -1824,7 +1825,7 @@ export function updateIntakeLedgerAndSync(
     // WIPE all prior calculated outputs so ZERO numbers derived from old parameters remain on screen!
     next.hasUserConfiguredPhysics = false;
     next.designDocument.cosCompiledMarkdown = null;
-    next.designDocument.principalCoherenceStatus = 'pending';
+    next.designDocument.principalCoherenceStatus = 'pending_waves';
     AGENT_DAG_SPECS.forEach((spec) => {
       const st = next.agents[spec.agentId];
       if (st.output !== null) {
