@@ -221,6 +221,35 @@ function b64ToArrayBuffer(b64: string): ArrayBuffer {
   return buf;
 }
 
+export function sanitizeToolDeclarationsForGeminiLive(
+  declarations: LiveToolDeclaration[]
+): Array<Record<string, unknown>> {
+  return declarations
+    .filter((d) => Boolean(d && d.name && d.name.trim()))
+    .map((d) => {
+      const props = d.parameters?.properties;
+      const hasNonEmptyProps =
+        Boolean(props) && typeof props === 'object' && Object.keys(props).length > 0;
+      if (!hasNonEmptyProps) {
+        return {
+          name: d.name.trim(),
+          description: d.description || '',
+        };
+      }
+      return {
+        name: d.name.trim(),
+        description: d.description || '',
+        parameters: {
+          type: 'OBJECT',
+          properties: props,
+          ...(Array.isArray(d.parameters?.required) && d.parameters.required.length > 0
+            ? { required: d.parameters.required }
+            : {}),
+        },
+      };
+    });
+}
+
 export class LiveVoiceAdapter {
   private readonly vault?: VaultBridgeLike;
   private readonly appId: string;
@@ -1269,7 +1298,50 @@ export class LiveVoiceAdapter {
     this.speakWithBrowserTts(clean, true);
   }
 
-  private startBrowserSpeechFallback(startListening: boolean): void {
+  private releaseMicCaptureResources(): void {
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.workletNode = null;
+    }
+    if (this.processorNode) {
+      try {
+        this.processorNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.processorNode.onaudioprocess = null;
+      this.processorNode = null;
+    }
+    if (this.silentSinkGain) {
+      try {
+        this.silentSinkGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.silentSinkGain = null;
+    }
+    if (this.micStream) {
+      this.micStream.getTracks().forEach((t) => t.stop());
+      this.micStream = null;
+    }
+    if (this.captureCtx) {
+      void this.captureCtx.close().catch(() => {});
+      this.captureCtx = null;
+    }
+    this.emitMicLevel(0);
+  }
+
+  private startBrowserSpeechFallback(startListening: boolean, reasonNote?: string): void {
+    // Release any open WebAudio/getUserMedia capture first so SpeechRecognition is never mic-starved!
+    this.releaseMicCaptureResources();
+    if (reasonNote) {
+      this.state.lastError = reasonNote;
+    }
     const WinSpeech =
       typeof window !== 'undefined'
         ? ((
@@ -1498,9 +1570,10 @@ export class LiveVoiceAdapter {
     this.activeSocketSignature = this.computeSocketSignature();
 
     await this.openGeminiLiveWebSocket(apiKey, [
-      { model: 'gemini-live-1', includeLanguageCode: true },
-      { model: 'gemini-live-1', includeLanguageCode: false },
-      { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false },
+      { model: 'gemini-live-1', includeLanguageCode: true, includeTools: true },
+      { model: 'gemini-live-1', includeLanguageCode: false, includeTools: true },
+      { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false, includeTools: true },
+      { model: 'gemini-live-1', includeLanguageCode: false, includeTools: false },
     ]);
   }
 
@@ -1601,18 +1674,23 @@ export class LiveVoiceAdapter {
     }
     this.emitLifecycleEvent('SettingsApplied', 'Seamless session rollover in progress');
     await this.openGeminiLiveWebSocket(apiKey, [
-      { model: 'gemini-live-1', includeLanguageCode: true },
-      { model: 'gemini-live-1', includeLanguageCode: false },
-      { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false },
+      { model: 'gemini-live-1', includeLanguageCode: true, includeTools: true },
+      { model: 'gemini-live-1', includeLanguageCode: false, includeTools: true },
+      { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false, includeTools: true },
+      { model: 'gemini-live-1', includeLanguageCode: false, includeTools: false },
     ]);
   }
 
   private async openGeminiLiveWebSocket(
     apiKey: string,
-    attempts: Array<{ model: string; includeLanguageCode: boolean }>
+    attempts: Array<{ model: string; includeLanguageCode: boolean; includeTools?: boolean }>
   ): Promise<void> {
     this.activeApiKey = apiKey;
-    const current = attempts[0] || { model: 'gemini-live-1', includeLanguageCode: true };
+    const current = attempts[0] || {
+      model: 'gemini-live-1',
+      includeLanguageCode: true,
+      includeTools: true,
+    };
     const useSarvamHybrid =
       this.localeConfig.voiceEngine === 'sarvam_bulbul' &&
       Boolean(this.resolveSarvamKey());
@@ -1679,8 +1757,16 @@ export class LiveVoiceAdapter {
               },
             ],
           },
-          ...(this.toolDeclarations.length > 0
-            ? { tools: [{ functionDeclarations: this.toolDeclarations }] }
+          ...(current.includeTools !== false && this.toolDeclarations.length > 0
+            ? {
+                tools: [
+                  {
+                    functionDeclarations: sanitizeToolDeclarationsForGeminiLive(
+                      this.toolDeclarations
+                    ),
+                  },
+                ],
+              }
             : {}),
         },
       };
@@ -1976,7 +2062,10 @@ export class LiveVoiceAdapter {
         return;
       }
       if (!this.setupDone && ev.code !== 1000) {
-        this.startBrowserSpeechFallback(this.state.listeningEnabled);
+        const reasonDetail = ev.reason ? ` (${ev.reason.slice(0, 120)})` : '';
+        const errMsg = `Gemini Live handshake closed with code ${ev.code}${reasonDetail} — switched to browser fallback.`;
+        this.emitLifecycleEvent('AgentWarning', errMsg);
+        this.startBrowserSpeechFallback(this.state.listeningEnabled, errMsg);
         return;
       }
       if (this.ws === sock) {

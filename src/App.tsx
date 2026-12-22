@@ -278,7 +278,13 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
       'Reads the canonical on-screen deal memory, locked inputs, missing building blocks, and verified step-by-step calculation ledger. Call this anytime to recall earlier facts accurately.',
     parameters: {
       type: 'OBJECT',
-      properties: {},
+      properties: {
+        scope: {
+          type: 'STRING',
+          description: 'Use "full" to retrieve all locked building blocks, missing inputs, and step-by-step math.',
+        },
+      },
+      required: ['scope'],
     },
   },
   {

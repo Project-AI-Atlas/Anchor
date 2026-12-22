@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeToolDeclarationsForGeminiLive } from '../platform/models/liveVoiceAdapter';
 import {
   processUnstructuredCommentaryTurn,
   runAllPendingAgentWaves,
@@ -89,5 +90,26 @@ describe('Phase B2.4 — Voice Tool Dispatch, Spoken Normalization & Gated Telem
     );
     branch = updateComputeStorageAndRipple(branch, csPatch);
     expect(branch.agents.role_6b_network.status).toBe('out_of_sync');
+  });
+
+  it('strips empty OBJECT properties from tool declarations so Gemini Live never rejects setup with WS 1007', () => {
+    const sanitized = sanitizeToolDeclarationsForGeminiLive([
+      {
+        name: 'empty_obj_tool',
+        description: 'No args',
+        parameters: { type: 'OBJECT', properties: {} },
+      },
+      {
+        name: 'valid_tool',
+        description: 'With args',
+        parameters: {
+          type: 'OBJECT',
+          properties: { scope: { type: 'STRING', description: 'full' } },
+          required: ['scope'],
+        },
+      },
+    ]);
+    expect(sanitized[0]).not.toHaveProperty('parameters');
+    expect(sanitized[1]).toHaveProperty('parameters');
   });
 });
