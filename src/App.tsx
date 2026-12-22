@@ -47,6 +47,11 @@ import {
   resolveEffectivePersonaAndLocale,
   type DealAdvisorProfileConfig,
 } from './platform/locale/geoVoiceLocale';
+import {
+  buildSpecialistVoicePersona,
+  resolveSpecialistAgentIdFromQuery,
+  SPECIALIST_VOICE_PROFILES,
+} from './platform/personas/specialistVoicePersonas';
 import { ScopedMemoryManager, type MemoryEntry } from './platform/memory/scopedMemory';
 import { Decision2Adapter } from './platform/models/decision2Adapter';
 import type {

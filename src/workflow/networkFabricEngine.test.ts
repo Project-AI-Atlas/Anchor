@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GLOBAL_PERSONA_REGISTRY } from '../platform/personas/agentPersonas';
+import { GLOBAL_PERSONA_REGISTRY } from '../platform/locale/geoVoiceLocale';
 import {
   buildSpecialistVoicePersona,
   resolveSpecialistAgentIdFromQuery,

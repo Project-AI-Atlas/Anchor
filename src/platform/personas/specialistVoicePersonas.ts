@@ -152,9 +152,8 @@ export function buildSpecialistVoicePersona(
     ...principalPersona,
     id: `specialist-${agentId}`,
     name: `${sp.shortName} (${sp.wbsCode})`,
-    gender: sp.gender,
-    voiceId: distinctVoiceId,
-    roleTitle: sp.title,
+    gender: sp.gender as AgentPersonaConfig['gender'],
+    voiceId: distinctVoiceId as AgentPersonaConfig['voiceId'],
   };
 }
 
