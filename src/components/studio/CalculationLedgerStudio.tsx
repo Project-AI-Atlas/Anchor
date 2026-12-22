@@ -189,6 +189,10 @@ export const CalculationLedgerStudio: React.FC<CalculationLedgerStudioProps> = (
                   placeholder="e.g. 1.5, 2.0, 10"
                   value={safeLedger.totalFacilityMw ?? ''}
                   onChange={(e) => {
+                    if (e.target.value.trim() === '') {
+                      onUpdateLedger({ totalFacilityMw: null });
+                      return;
+                    }
                     const v = Number(e.target.value);
                     if (Number.isFinite(v) && v > 0) onUpdateLedger({ totalFacilityMw: v });
                   }}
@@ -223,6 +227,10 @@ export const CalculationLedgerStudio: React.FC<CalculationLedgerStudioProps> = (
                     }
                     value={safeLedger.pueValue ?? ''}
                     onChange={(e) => {
+                      if (e.target.value.trim() === '') {
+                        onUpdateLedger({ pueValue: null });
+                        return;
+                      }
                       const v = Number(e.target.value);
                       if (Number.isFinite(v) && v > 0) onUpdateLedger({ pueValue: v });
                     }}
@@ -241,6 +249,10 @@ export const CalculationLedgerStudio: React.FC<CalculationLedgerStudioProps> = (
                   placeholder="e.g. 10"
                   value={safeLedger.slaAllowancePct ?? ''}
                   onChange={(e) => {
+                    if (e.target.value.trim() === '') {
+                      onUpdateLedger({ slaAllowancePct: null });
+                      return;
+                    }
                     const v = Number(e.target.value);
                     if (Number.isFinite(v) && v >= 0) onUpdateLedger({ slaAllowancePct: v });
                   }}
@@ -258,6 +270,10 @@ export const CalculationLedgerStudio: React.FC<CalculationLedgerStudioProps> = (
                   placeholder="0 (no hidden carve-out)"
                   value={safeLedger.nonComputeOverheadPct ?? ''}
                   onChange={(e) => {
+                    if (e.target.value.trim() === '') {
+                      onUpdateLedger({ nonComputeOverheadPct: null });
+                      return;
+                    }
                     const v = Number(e.target.value);
                     if (Number.isFinite(v) && v >= 0) onUpdateLedger({ nonComputeOverheadPct: v });
                   }}
@@ -298,6 +314,10 @@ export const CalculationLedgerStudio: React.FC<CalculationLedgerStudioProps> = (
                   placeholder="e.g. 100, 128, 72"
                   value={safeLedger.gpusPerRack ?? ''}
                   onChange={(e) => {
+                    if (e.target.value.trim() === '') {
+                      onUpdateLedger({ gpusPerRack: null });
+                      return;
+                    }
                     const v = Number(e.target.value);
                     if (Number.isFinite(v) && v > 0) onUpdateLedger({ gpusPerRack: v });
                   }}
@@ -315,6 +335,10 @@ export const CalculationLedgerStudio: React.FC<CalculationLedgerStudioProps> = (
                   placeholder="e.g. 265, 135, 65"
                   value={safeLedger.kwPerRack ?? ''}
                   onChange={(e) => {
+                    if (e.target.value.trim() === '') {
+                      onUpdateLedger({ kwPerRack: null });
+                      return;
+                    }
                     const v = Number(e.target.value);
                     if (Number.isFinite(v) && v > 0) onUpdateLedger({ kwPerRack: v });
                   }}

@@ -498,7 +498,15 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
           );
         })}
 
-        {visibleVoiceTurns.map((t) => {
+        {visibleVoiceTurns
+          .filter((t) => {
+            if (t.speaker !== 'user') return true;
+            const norm = t.text.trim().toLowerCase();
+            return !filteredCommentary.some(
+              (c) => c.kind === 'user_turn' && c.message.trim().toLowerCase() === norm
+            );
+          })
+          .map((t) => {
           const showRaw = Boolean(expandedRawTurnIds[t.id]);
           return (
             <div

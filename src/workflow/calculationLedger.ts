@@ -256,14 +256,14 @@ export function createEmptyIntakeLedger(
 export interface IntakeLedgerPatch {
   regime?: PursuitSizingRegime;
   userConfirmedCalculation?: boolean;
-  clientName?: string;
-  locationCity?: string;
-  contractHorizonYears?: number;
-  totalFacilityMw?: number;
+  clientName?: string | null;
+  locationCity?: string | null;
+  contractHorizonYears?: number | null;
+  totalFacilityMw?: number | null;
   pueMode?: PueInputMode;
-  pueValue?: number;
-  slaAllowancePct?: number;
-  nonComputeOverheadPct?: number;
+  pueValue?: number | null;
+  slaAllowancePct?: number | null;
+  nonComputeOverheadPct?: number | null;
   /** Replaces or merges workload buckets without ever rescaling user percentages silently */
   workloadBuckets?: Array<{ label: string; sharePct: number }>;
   /** Adds or updates a single named workload bucket while keeping all other buckets untouched */
@@ -272,9 +272,9 @@ export interface IntakeLedgerPatch {
   acceleratorPresetId?: string;
   acceleratorLabel?: string;
   rackFormFactorLabel?: string;
-  gpusPerRack?: number;
-  kwPerRack?: number;
-  kwPerGpu?: number;
+  gpusPerRack?: number | null;
+  kwPerRack?: number | null;
+  kwPerGpu?: number | null;
   coolingClass?: AcceleratorRackPreset['coolingClass'];
   weightKgPerRack?: number;
 }
@@ -325,54 +325,63 @@ export function mergeIntakeLedgerPatch(
     next.userConfirmedCalculation = patch.userConfirmedCalculation;
   }
 
-  if (patch.clientName !== undefined && patch.clientName.trim()) {
-    next.clientName = patch.clientName.trim();
-    next.fieldProvenance.clientName = provenance;
+  if (patch.clientName !== undefined) {
+    const c = (patch.clientName || '').trim();
+    next.clientName = c || null;
+    next.fieldProvenance.clientName = c ? provenance : 'missing';
   }
-  if (patch.locationCity !== undefined && patch.locationCity.trim()) {
-    next.locationCity = patch.locationCity.trim();
-    next.fieldProvenance.locationCity = provenance;
+  if (patch.locationCity !== undefined) {
+    const loc = (patch.locationCity || '').trim();
+    next.locationCity = loc || null;
+    next.fieldProvenance.locationCity = loc ? provenance : 'missing';
   }
-  if (
-    patch.contractHorizonYears !== undefined &&
-    Number.isFinite(patch.contractHorizonYears) &&
-    patch.contractHorizonYears > 0
-  ) {
-    next.contractHorizonYears = Math.round(patch.contractHorizonYears);
-    next.fieldProvenance.contractHorizonYears = provenance;
+  if (patch.contractHorizonYears !== undefined) {
+    if (patch.contractHorizonYears !== null && Number.isFinite(patch.contractHorizonYears) && patch.contractHorizonYears > 0) {
+      next.contractHorizonYears = Math.round(patch.contractHorizonYears);
+      next.fieldProvenance.contractHorizonYears = provenance;
+    } else {
+      next.contractHorizonYears = null;
+      next.fieldProvenance.contractHorizonYears = 'missing';
+    }
   }
-  if (
-    patch.totalFacilityMw !== undefined &&
-    Number.isFinite(patch.totalFacilityMw) &&
-    patch.totalFacilityMw > 0
-  ) {
-    next.totalFacilityMw = Number(patch.totalFacilityMw.toFixed(4));
-    next.fieldProvenance.totalFacilityMw = provenance;
+  if (patch.totalFacilityMw !== undefined) {
+    if (patch.totalFacilityMw !== null && Number.isFinite(patch.totalFacilityMw) && patch.totalFacilityMw > 0) {
+      next.totalFacilityMw = Number(patch.totalFacilityMw.toFixed(4));
+      next.fieldProvenance.totalFacilityMw = provenance;
+    } else {
+      next.totalFacilityMw = null;
+      next.fieldProvenance.totalFacilityMw = 'missing';
+    }
   }
   if (patch.pueMode) {
     next.pueMode = patch.pueMode;
   }
-  if (patch.pueValue !== undefined && Number.isFinite(patch.pueValue) && patch.pueValue > 0) {
-    next.pueValue = Number(patch.pueValue.toFixed(4));
-    next.fieldProvenance.pue = provenance;
+  if (patch.pueValue !== undefined) {
+    if (patch.pueValue !== null && Number.isFinite(patch.pueValue) && patch.pueValue > 0) {
+      next.pueValue = Number(patch.pueValue.toFixed(4));
+      next.fieldProvenance.pue = provenance;
+    } else {
+      next.pueValue = null;
+      next.fieldProvenance.pue = 'missing';
+    }
   }
-  if (
-    patch.slaAllowancePct !== undefined &&
-    Number.isFinite(patch.slaAllowancePct) &&
-    patch.slaAllowancePct >= 0 &&
-    patch.slaAllowancePct < 90
-  ) {
-    next.slaAllowancePct = Number(patch.slaAllowancePct.toFixed(2));
-    next.fieldProvenance.slaAllowancePct = provenance;
+  if (patch.slaAllowancePct !== undefined) {
+    if (patch.slaAllowancePct !== null && Number.isFinite(patch.slaAllowancePct) && patch.slaAllowancePct >= 0 && patch.slaAllowancePct < 90) {
+      next.slaAllowancePct = Number(patch.slaAllowancePct.toFixed(2));
+      next.fieldProvenance.slaAllowancePct = provenance;
+    } else {
+      next.slaAllowancePct = null;
+      next.fieldProvenance.slaAllowancePct = 'missing';
+    }
   }
-  if (
-    patch.nonComputeOverheadPct !== undefined &&
-    Number.isFinite(patch.nonComputeOverheadPct) &&
-    patch.nonComputeOverheadPct >= 0 &&
-    patch.nonComputeOverheadPct < 80
-  ) {
-    next.nonComputeOverheadPct = Number(patch.nonComputeOverheadPct.toFixed(2));
-    next.fieldProvenance.nonComputeOverheadPct = provenance;
+  if (patch.nonComputeOverheadPct !== undefined) {
+    if (patch.nonComputeOverheadPct !== null && Number.isFinite(patch.nonComputeOverheadPct) && patch.nonComputeOverheadPct >= 0 && patch.nonComputeOverheadPct < 80) {
+      next.nonComputeOverheadPct = Number(patch.nonComputeOverheadPct.toFixed(2));
+      next.fieldProvenance.nonComputeOverheadPct = provenance;
+    } else {
+      next.nonComputeOverheadPct = null;
+      next.fieldProvenance.nonComputeOverheadPct = 'missing';
+    }
   }
 
   if (Array.isArray(patch.workloadBuckets)) {
@@ -465,28 +474,42 @@ export function mergeIntakeLedgerPatch(
     next.fieldProvenance.acceleratorAndRack = provenance;
   }
 
-  if (patch.gpusPerRack !== undefined && Number.isFinite(patch.gpusPerRack) && patch.gpusPerRack > 0) {
-    next.gpusPerRack = Math.round(patch.gpusPerRack);
-    next.fieldProvenance.acceleratorAndRack = provenance;
-    if (next.kwPerGpu !== null && patch.kwPerRack === undefined) {
-      next.kwPerRack = Number((next.gpusPerRack * next.kwPerGpu).toFixed(2));
+  if (patch.gpusPerRack !== undefined) {
+    if (patch.gpusPerRack !== null && Number.isFinite(patch.gpusPerRack) && patch.gpusPerRack > 0) {
+      next.gpusPerRack = Math.round(patch.gpusPerRack);
+      next.fieldProvenance.acceleratorAndRack = provenance;
+      if (next.kwPerGpu !== null && patch.kwPerRack === undefined) {
+        next.kwPerRack = Number((next.gpusPerRack * next.kwPerGpu).toFixed(2));
+      }
+    } else {
+      next.gpusPerRack = null;
+      next.fieldProvenance.acceleratorAndRack = 'missing';
     }
   }
 
-  if (patch.kwPerGpu !== undefined && Number.isFinite(patch.kwPerGpu) && patch.kwPerGpu > 0) {
-    next.kwPerGpu = Number(patch.kwPerGpu.toFixed(3));
-    if (next.gpusPerRack !== null && patch.kwPerRack === undefined) {
-      next.kwPerRack = Number((next.gpusPerRack * next.kwPerGpu).toFixed(2));
+  if (patch.kwPerGpu !== undefined) {
+    if (patch.kwPerGpu !== null && Number.isFinite(patch.kwPerGpu) && patch.kwPerGpu > 0) {
+      next.kwPerGpu = Number(patch.kwPerGpu.toFixed(3));
+      if (next.gpusPerRack !== null && patch.kwPerRack === undefined) {
+        next.kwPerRack = Number((next.gpusPerRack * next.kwPerGpu).toFixed(2));
+      }
+      next.fieldProvenance.acceleratorAndRack = provenance;
+    } else {
+      next.kwPerGpu = null;
     }
-    next.fieldProvenance.acceleratorAndRack = provenance;
   }
 
-  if (patch.kwPerRack !== undefined && Number.isFinite(patch.kwPerRack) && patch.kwPerRack > 0) {
-    next.kwPerRack = Number(patch.kwPerRack.toFixed(2));
-    if (next.gpusPerRack !== null && next.gpusPerRack > 0) {
-      next.kwPerGpu = Number((next.kwPerRack / next.gpusPerRack).toFixed(3));
+  if (patch.kwPerRack !== undefined) {
+    if (patch.kwPerRack !== null && Number.isFinite(patch.kwPerRack) && patch.kwPerRack > 0) {
+      next.kwPerRack = Number(patch.kwPerRack.toFixed(2));
+      if (next.gpusPerRack !== null && next.gpusPerRack > 0) {
+        next.kwPerGpu = Number((next.kwPerRack / next.gpusPerRack).toFixed(3));
+      }
+      next.fieldProvenance.acceleratorAndRack = provenance;
+    } else {
+      next.kwPerRack = null;
+      next.fieldProvenance.acceleratorAndRack = 'missing';
     }
-    next.fieldProvenance.acceleratorAndRack = provenance;
   }
 
   if (patch.coolingClass) next.coolingClass = patch.coolingClass;

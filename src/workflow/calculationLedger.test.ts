@@ -6,7 +6,7 @@ import {
   mergeIntakeLedgerPatch,
 } from './calculationLedger';
 import { evaluateComputeStorageDesign } from './computeStorageEngine';
-import { updateIntakeLedgerAndSync } from './pursuitEngine';
+import { finalizeProposalWithCoS, runAllPendingAgentWaves, updateIntakeLedgerAndSync } from './pursuitEngine';
 import { createBlankDealWorkspace } from './pursuitScenarios';
 import {
   buildCanonicalDealMemoryPacket,
@@ -127,5 +127,56 @@ describe('Phase B2.4 — Gated Zero-Assumption Step-by-Step Calculation Ledger &
     expect(packet).toContain('Pune');
     expect(packet).toContain('5 MW');
     expect(buildLiveTelemetryDigest(ws.branches[0], 'stage_1_reqs')).toContain('CALCULATION GATE: LOCKED');
+  });
+
+  it('waterfalls refined parameters automatically across ALL published waves and wipes outputs when a required input is cleared', () => {
+    const ws = createBlankDealWorkspace('Dharamshala AI Factory');
+    let branch = ws.branches[0];
+
+    // 1. Lock initial 10 MW parameters & run ALL waves A -> D + compile proposal
+    branch = updateIntakeLedgerAndSync(branch, {
+      locationCity: 'Dharamshala, Himachal',
+      totalFacilityMw: 10,
+      pueMode: 'deduct_pct',
+      pueValue: 20,
+      slaAllowancePct: 10,
+      workloadBuckets: [
+        { label: 'MaaS', sharePct: 85 },
+        { label: 'Use Cases', sharePct: 15 },
+      ],
+      acceleratorPresetId: 'vr_nvl4_265kw',
+      gpusPerRack: 80,
+      kwPerRack: 265,
+    });
+    branch = runAllPendingAgentWaves(branch);
+    branch = finalizeProposalWithCoS(branch, 'internal');
+
+    expect(branch.agents.role_4_workload.output?.macro.headline).toContain('27 Racks');
+    expect(branch.agents.role_6a_compute.output?.macro.headline).toContain('27 Racks');
+    expect(branch.agents.role_6a_compute.output?.macro.headline).toContain('2,160');
+    expect(branch.designDocument.cosCompiledMarkdown).not.toBeNull();
+
+    // 2. Refine Total MW from 10 MW -> 5 MW: MUST waterfall immediately to Wave A, B1, B2, C, D & clear stale proposal!
+    branch = updateIntakeLedgerAndSync(branch, { totalFacilityMw: 5 });
+    const eval5 = evaluateCalculationLedger(branch.intakeLedger!);
+    expect(eval5.computed!.wholeRacks).toBe(13);
+    expect(eval5.computed!.totalGpus).toBe(1040);
+    expect(branch.agents.role_4_workload.output?.macro.headline).toContain('13 Racks');
+    expect(branch.agents.role_6a_compute.output?.macro.headline).toContain('13 Racks');
+    expect(branch.agents.role_6a_compute.output?.macro.headline).toContain('1,040');
+    expect(branch.agents.role_6b_network.status).toBe('published');
+    expect(branch.agents.role_7_mdc.status).toBe('published');
+    expect(branch.agents.role_10_finance.status).toBe('published');
+    expect(branch.designDocument.cosCompiledMarkdown).toBeNull();
+
+    // 3. Clear Total MW (null): Gate drops back to awaiting_inputs & ALL old calculated outputs are wiped!
+    branch = updateIntakeLedgerAndSync(branch, { totalFacilityMw: null });
+    expect(evaluateCalculationLedger(branch.intakeLedger!).gateStatus).toBe('awaiting_inputs');
+    expect(branch.hasUserConfiguredPhysics).toBe(false);
+    expect(branch.agents.role_4_workload.output).toBeNull();
+    expect(branch.agents.role_6a_compute.output).toBeNull();
+    expect(branch.agents.role_6b_network.output).toBeNull();
+    expect(branch.agents.role_7_mdc.output).toBeNull();
+    expect(branch.agents.role_10_finance.output).toBeNull();
   });
 });

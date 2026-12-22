@@ -134,9 +134,16 @@ export class VoiceAgentRuntime {
 
   public restoreDealSessionHistory(
     turns: LiveTranscriptTurn[],
-    resetResumptionHandle = false
+    resetResumptionHandle = false,
+    freshSystemContext?: string,
+    freshPersistentMemory?: string
   ): void {
-    this.adapter.restoreDealSessionHistory(turns, resetResumptionHandle);
+    this.adapter.restoreDealSessionHistory(
+      turns,
+      resetResumptionHandle,
+      freshSystemContext,
+      freshPersistentMemory
+    );
   }
 
   public async narrateThroughApi(text: string): Promise<void> {

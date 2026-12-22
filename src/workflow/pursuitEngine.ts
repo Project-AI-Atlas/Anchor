@@ -1748,42 +1748,95 @@ export function updateIntakeLedgerAndSync(
     next.strategy.pursuitArchetypeLabel = `AI Factory (${updatedLedger.totalFacilityMw} MW · ${updatedLedger.locationCity || 'Site TBD'})`;
     next.strategyPhysics.sizingDirection = 'top_down_envelope';
     next.strategyPhysics.workloadRegime = 'multi_tenant_aas';
-    next.strategyPhysics.targetItEnvelopeMw = evalRes.computed.grossItMw;
+    next.strategyPhysics.targetItEnvelopeMw = evalRes.computed.netUsableItMw;
 
-    // Refresh Role 4 and Role 6a if already published, and flag downstream tracks OUT_OF_SYNC
-    const targetIds = ['role_4_workload', 'role_6a_compute', 'role_5_runtime_storage'] as const;
-    let refreshedAny = false;
-    targetIds.forEach((aid) => {
-      const st = next.agents[aid];
-      if (st.output !== null) {
-        const spec = getAgentSpec(aid);
-        const prevNum = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
-        st.output = buildPhaseAPlaceholderOutput(spec, next, st.memory.upstreamInputsReceived, prevNum);
-        st.status = 'published';
-        st.staleReason = null;
-        refreshedAny = true;
-      }
-    });
+    // Sync workload bucket shares into aasMix cleanly so no stale 40/10/30/20 defaults survive anywhere!
+    if (updatedLedger.workloadBuckets.length > 0) {
+      let bm = 0;
+      let ft = 0;
+      let maas = 0;
+      let ag = 0;
+      updatedLedger.workloadBuckets.forEach((b) => {
+        const l = b.label.toLowerCase();
+        if (l.includes('gpu') || l.includes('bare')) bm += b.sharePct;
+        else if (l.includes('fine')) ft += b.sharePct;
+        else if (l.includes('maas') || l.includes('mass') || l.includes('token')) maas += b.sharePct;
+        else ag += b.sharePct;
+      });
+      next.strategyPhysics.aasMix = {
+        bareMetalGpuAasPct: Math.round(bm),
+        fineTuningAasPct: Math.round(ft),
+        serverlessMaasPct: Math.round(maas),
+        agenticRagAasPct: Math.round(ag),
+      };
+    }
 
-    if (refreshedAny) {
-      const downstream = getTransitiveDependentAgents(['role_6a_compute', 'role_5_runtime_storage']).filter(
-        (id) => id !== 'role_6a_compute' && id !== 'role_5_runtime_storage'
-      );
-      downstream.forEach((aid) => {
-        if (next.agents[aid].output !== null) {
-          next.agents[aid].status = 'out_of_sync';
-          next.agents[aid].staleReason = 'Updated Step-by-Step Calculation Ledger';
+    // TRUE TOPOLOGICAL WATERFALL: Re-execute every already-published track in Wave A -> B1 -> B2 -> C -> D order
+    // so downstream panels immediately show the newly refined math with ZERO leftover old calculations!
+    const orderedWaves: AgentWaveId[] = ['wave_a', 'wave_b1', 'wave_b2', 'wave_c', 'wave_d'];
+    const cascadedIds: SpecialistAgentId[] = [];
+    orderedWaves.forEach((wId) => {
+      AGENT_DAG_SPECS.filter((s) => s.wave === wId).forEach((spec) => {
+        const st = next.agents[spec.agentId];
+        if (st.output !== null) {
+          const freshUpstreams: UpstreamHandoffSummary[] = spec.dependsOn
+            .map((depId) => {
+              const depSpec = getAgentSpec(depId);
+              const depOut = next.agents[depId].output;
+              if (!depOut) return null;
+              return {
+                fromAgentId: depId,
+                fromRoleLabel: depSpec.roleLabel,
+                fromOutputVersion: depOut.outputVersionTag,
+                interfaceContractNote: depOut.macro.downstreamInterfaceSummary,
+              };
+            })
+            .filter((x): x is UpstreamHandoffSummary => x !== null);
+          st.memory.upstreamInputsReceived = freshUpstreams;
+          const prevNum = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
+          st.output = buildPhaseAPlaceholderOutput(spec, next, freshUpstreams, prevNum);
+          st.status = 'published';
+          st.staleReason = null;
+          st.conflictDetail = null;
+          cascadedIds.push(spec.agentId);
         }
       });
+    });
+
+    if (cascadedIds.length > 0) {
+      // Clear stale compiled proposal Markdown so old numbers are never displayed in Stage 7!
+      next.designDocument.cosCompiledMarkdown = null;
+      if (next.stageStatus === 'proposal_finalized') {
+        next.stageStatus = 'ready_for_sync';
+      }
       next.changeLog.unshift({
         id: `cl-${Date.now()}-ledger`,
         versionTag: next.pursuitVersionTag,
         timestamp: now,
         layer: 'strategy',
-        summary: `Updated Calculation Ledger (${updatedLedger.totalFacilityMw} MW → ${evalRes.computed.wholeRacks} racks, ${evalRes.computed.totalGpus} GPUs).`,
-        impactedAgents: downstream,
-        author: 'User / Calculation Ledger',
+        summary: `Waterfalled refined parameters (${updatedLedger.totalFacilityMw} MW → ${evalRes.computed.wholeRacks} racks, ${evalRes.computed.totalGpus} GPUs) across ${cascadedIds.length} active track(s).`,
+        impactedAgents: cascadedIds,
+        author: 'User / Calculation Ledger Waterfall',
       });
+    }
+  } else {
+    // Gate returned to awaiting_inputs (e.g., user cleared a required parameter):
+    // WIPE all prior calculated outputs so ZERO numbers derived from old parameters remain on screen!
+    next.hasUserConfiguredPhysics = false;
+    next.designDocument.cosCompiledMarkdown = null;
+    next.designDocument.principalCoherenceStatus = 'pending';
+    AGENT_DAG_SPECS.forEach((spec) => {
+      const st = next.agents[spec.agentId];
+      if (st.output !== null) {
+        st.output = null;
+        st.status = spec.dependsOn.length === 0 ? 'listening' : 'waiting_prereq';
+        st.staleReason = null;
+        st.conflictDetail = null;
+        st.memory.upstreamInputsReceived = [];
+      }
+    });
+    if (next.stageStatus !== 'discovery' && next.stageStatus !== 'clarifying') {
+      next.stageStatus = 'discovery';
     }
   }
 

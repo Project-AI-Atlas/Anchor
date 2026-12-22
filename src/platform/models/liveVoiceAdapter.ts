@@ -2246,18 +2246,48 @@ export class LiveVoiceAdapter {
   }
 
   /**
-   * Restores a deal's persisted voice transcript history on reload or deal switch
-   * and resets sessionResumptionHandle when switching deals so Deal A never bleeds into Deal B.
+   * Hard-isolates voice session state on deal creation or deal switch:
+   *  - Replaces transcript with ONLY the target deal's history (empty for a new blank deal).
+   *  - Clears resumption handle, pending transcripts, tool-call badges, and cached state digests.
+   *  - If a live WebSocket is currently open, transparently cycles the socket onto a fresh session
+   *    (preserving mic permission) so ZERO context from the previous deal survives on the server!
    */
   public restoreDealSessionHistory(
     turns: LiveTranscriptTurn[],
-    resetResumptionHandle = false
+    resetResumptionHandle = false,
+    freshSystemContext?: string,
+    freshPersistentMemory?: string
   ): void {
+    this.clearNoReplyWatchdog();
+    this.pendingRecoveryUtterance = null;
     this.state.recentTranscript = Array.isArray(turns) ? turns.slice(-50).map((t) => ({ ...t })) : [];
+    if (freshSystemContext !== undefined) {
+      this.systemPromptExtra = freshSystemContext;
+      this.lastPushedStateDigest = freshSystemContext;
+    }
+    if (freshPersistentMemory !== undefined) {
+      this.persistentMemoryBlock = freshPersistentMemory;
+    }
     if (resetResumptionHandle) {
       this.sessionResumptionHandle = null;
       this.pendingInputTranscript = '';
       this.pendingOutputTranscript = '';
+      this.state.backgroundTools = [];
+      this.state.metaProgressCue = null;
+      this.rolloverPending = false;
+      this.stopAllScheduledPlayback();
+
+      // Cycle live WebSocket immediately so the server drops 100% of the previous deal's session!
+      if (
+        this.state.connected &&
+        !this.intentionalClose &&
+        (this.state.transportMode === 'live_socket' || this.state.transportMode === 'sarvam_hybrid') &&
+        (this.activeApiKey || this.resolveGoogleKey())
+      ) {
+        this.emit();
+        void this.rolloverGeminiSocketInPlace();
+        return;
+      }
     }
     this.emit();
   }

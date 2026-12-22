@@ -159,6 +159,23 @@ interface LocalDealRegistryRecord {
   }>;
 }
 
+function isUntouchedBlankDealEntry(entry: LocalDealRegistryRecord['entries'][number]): boolean {
+  if (entry.workspace.scenarioId !== 'blank_open_discovery') return false;
+  if (entry.workspace.branches.length > 1) return false;
+  const b = entry.workspace.branches[0];
+  if (!b) return true;
+  const noReqs = b.requirements.length === 0;
+  const noUserTurns = !b.commentary.some((c) => c.kind === 'user_turn');
+  const noLockedInputs =
+    !b.intakeLedger ||
+    (b.intakeLedger.totalFacilityMw === null &&
+      b.intakeLedger.locationCity === null &&
+      b.intakeLedger.pueValue === null &&
+      b.intakeLedger.workloadBuckets.length === 0 &&
+      b.intakeLedger.gpusPerRack === null);
+  return noReqs && noUserTurns && noLockedInputs && !b.hasUserConfiguredPhysics;
+}
+
 function hydrateWorkspaceBackwardCompat(ws: PursuitWorkspaceState): PursuitWorkspaceState {
   const fallbackDef =
     PURSUIT_SCENARIOS.find((s) => s.id === ws.scenarioId) ?? PURSUIT_SCENARIOS[0];
@@ -689,18 +706,38 @@ export default function App() {
         advisorProfileRef.current = hydratedWs.advisorProfile;
         setAdvisorProfile(hydratedWs.advisorProfile);
       }
+      setScreenSyncStatus(null);
+      setDriveStatus('');
+      setDealMemoryEntries([]);
       persistRegistryAndWorkspace(
         { ...localDealRegistryRef.current, activeDealId: dealId },
         hydratedWs,
         true
       );
-      voiceRuntime.restoreDealSessionHistory(hydratedWs.savedVoiceTranscript || [], true);
+      const targetBranch =
+        hydratedWs.branches.find((b) => b.branchId === hydratedWs.activeBranchId) ??
+        hydratedWs.branches[0];
+      const targetDigest = buildLiveTelemetryDigest(targetBranch, 'stage_1_reqs');
+      const targetMemory = buildCanonicalDealMemoryPacket({
+        branch: targetBranch,
+        activeStageLabel: 'stage_1_reqs',
+        globalRules: globalMemoryEntries,
+        dealNotes: [],
+        savedTranscript: hydratedWs.savedVoiceTranscript,
+        cumulativeSummary: hydratedWs.cumulativeMemorySummary,
+      });
+      voiceRuntime.restoreDealSessionHistory(
+        hydratedWs.savedVoiceTranscript || [],
+        true,
+        targetDigest,
+        targetMemory
+      );
       setActiveStageId('stage_1_reqs');
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
     },
-    [persistRegistryAndWorkspace, voiceRuntime]
+    [globalMemoryEntries, persistRegistryAndWorkspace, voiceRuntime]
   );
 
   const createNewBlankDeal = useCallback(
@@ -713,6 +750,10 @@ export default function App() {
       const newId = `deal-${Date.now().toString(36)}`;
       const nowIso = new Date().toISOString();
       const agentName = resolveEffectivePersonaAndLocale(currentProfile, 'Guwahati').persona.name;
+      // Prune untouched empty blank deals so ghost duplicate sessions never pile up!
+      const keptPrevious = localDealRegistryRef.current.entries.filter(
+        (e) => !isUntouchedBlankDealEntry(e)
+      );
       const nextReg: LocalDealRegistryRecord = {
         activeDealId: newId,
         entries: [
@@ -728,18 +769,29 @@ export default function App() {
             },
             workspace: freshWs,
           },
-          ...localDealRegistryRef.current.entries,
+          ...keptPrevious,
         ],
       };
+      setScreenSyncStatus(null);
+      setDriveStatus('');
+      setDealMemoryEntries([]);
       persistRegistryAndWorkspace(nextReg, freshWs, true);
-      voiceRuntime.restoreDealSessionHistory([], true);
+      const freshDigest = buildLiveTelemetryDigest(freshWs.branches[0], 'stage_1_reqs');
+      const freshMemory = buildCanonicalDealMemoryPacket({
+        branch: freshWs.branches[0],
+        activeStageLabel: 'stage_1_reqs',
+        globalRules: globalMemoryEntries,
+        dealNotes: [],
+        savedTranscript: [],
+      });
+      voiceRuntime.restoreDealSessionHistory([], true, freshDigest, freshMemory);
       setActiveStageId('stage_1_reqs');
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
       return freshWs;
     },
-    [persistRegistryAndWorkspace, voiceRuntime]
+    [globalMemoryEntries, persistRegistryAndWorkspace, voiceRuntime]
   );
 
   const createDealFromSampleTemplate = useCallback(
@@ -754,6 +806,9 @@ export default function App() {
       const newId = `deal-${Date.now().toString(36)}`;
       const nowIso = new Date().toISOString();
       const agentName = resolveEffectivePersonaAndLocale(currentProfile, 'Guwahati').persona.name;
+      const keptPrevious = localDealRegistryRef.current.entries.filter(
+        (e) => !isUntouchedBlankDealEntry(e)
+      );
       const nextReg: LocalDealRegistryRecord = {
         activeDealId: newId,
         entries: [
@@ -769,16 +824,28 @@ export default function App() {
             },
             workspace: freshWs,
           },
-          ...localDealRegistryRef.current.entries,
+          ...keptPrevious,
         ],
       };
+      setScreenSyncStatus(null);
+      setDriveStatus('');
+      setDealMemoryEntries([]);
       persistRegistryAndWorkspace(nextReg, freshWs, true);
+      const freshDigest = buildLiveTelemetryDigest(freshWs.branches[0], 'stage_1_reqs');
+      const freshMemory = buildCanonicalDealMemoryPacket({
+        branch: freshWs.branches[0],
+        activeStageLabel: 'stage_1_reqs',
+        globalRules: globalMemoryEntries,
+        dealNotes: [],
+        savedTranscript: [],
+      });
+      voiceRuntime.restoreDealSessionHistory([], true, freshDigest, freshMemory);
       setActiveStageId('stage_1_reqs');
       setInspectingAgentId(null);
       setNavStack([]);
       setOpenDrawer('none');
     },
-    [persistRegistryAndWorkspace]
+    [globalMemoryEntries, persistRegistryAndWorkspace, voiceRuntime]
   );
 
   const handleNavigateView = useCallback(
@@ -909,8 +976,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    void refreshMemoryLedgers(workspace.scenarioId);
-  }, [workspace.scenarioId, refreshMemoryLedgers]);
+    void refreshMemoryLedgers(activeDealId);
+  }, [activeDealId, refreshMemoryLedgers]);
 
 
   useEffect(() => {
@@ -1121,7 +1188,7 @@ export default function App() {
           ? args.clientName.trim()
           : 'Untitled Pursuit';
       const loc = typeof args.locationCity === 'string' ? args.locationCity.trim() : '';
-      const freshWs = createNewBlankDeal(cName);
+      createNewBlankDeal(cName);
       if (loc) {
         mutateActiveBranch((b) => updateIntakeLedgerAndSync(b, { locationCity: loc }));
       }
@@ -1313,7 +1380,7 @@ export default function App() {
           return updatedBranch;
         });
 
-        await memory.proposeEntries(workspaceRef.current.scenarioId, [
+        await memory.proposeEntries(activeDealIdRef.current, [
           {
             category: 'stakeholder_note',
             topicKey: `commentary_${Date.now()}`,
@@ -1321,13 +1388,13 @@ export default function App() {
             visibility: 'shared',
           },
         ]);
-        await refreshMemoryLedgers(workspaceRef.current.scenarioId);
+        await refreshMemoryLedgers(activeDealIdRef.current);
 
         if (liveLlmMode && vault.isVaultUnlocked() && updatedBranch) {
           const bSnap = updatedBranch as PursuitBranchPayload;
           const llmNote = await vault.runDeepSynthesis({
             appId: 'anchor',
-            dealId: workspaceRef.current.scenarioId,
+            dealId: activeDealIdRef.current,
             agentRole: 'Principal System Architect',
             systemPrompt: `You are ${persona.name} acting with the Principal System Architect in an interactive AI & critical-infrastructure design studio. Pursuit: ${bSnap.strategy.clientName} (${bSnap.strategy.pursuitArchetypeLabel}, ${bSnap.strategy.contractDurationLabel}). Reply in 2 crisp consultative sentences reflecting architectural implications and any high-leverage trade-off or swing clarification.`,
             userPrompt: clean,
@@ -1707,6 +1774,7 @@ export default function App() {
         {!dockCollapsed && (
           <div className="speaker-pane-wrap">
             <RunningCommentaryDock
+              key={activeDealId}
               persona={persona}
               activeGeo={activeGeo}
               advisorCfg={advisorCfg}
@@ -1769,6 +1837,7 @@ export default function App() {
 
         <div className="workspace-pane-wrap">
           <PursuitCoordinationWorkspace
+            key={activeDealId}
             branch={activeBranch}
             branches={workspace.branches}
             checkpoints={workspace.checkpoints}
@@ -1974,7 +2043,7 @@ export default function App() {
                   vault={vault}
                   googleAccessToken={driveConnected ? session.accessToken : undefined}
                   userEmail={session.email}
-                  activeDealId={workspace.scenarioId}
+                  activeDealId={activeDealId}
                   initialTab={vaultInitialTab}
                   onRequestDriveConnect={async () => {
                     try {
@@ -2074,6 +2143,13 @@ export default function App() {
                         freshWs,
                         true
                       );
+                      setScreenSyncStatus(null);
+                      setDealMemoryEntries([]);
+                      voiceRuntime.restoreDealSessionHistory(
+                        [],
+                        true,
+                        buildLiveTelemetryDigest(freshWs.branches[0], 'stage_1_reqs')
+                      );
                       setActiveStageId('stage_1_reqs');
                       setInspectingAgentId(null);
                       setNavStack([]);
@@ -2087,11 +2163,37 @@ export default function App() {
                       advisorProfileRef.current = nextActive.workspace.advisorProfile;
                       setAdvisorProfile(nextActive.workspace.advisorProfile);
                     }
+                    setScreenSyncStatus(null);
+                    setDealMemoryEntries([]);
                     persistRegistryAndWorkspace(
                       { activeDealId: nextActive.meta.dealId, entries: remaining },
                       nextActive.workspace,
                       true
                     );
+                    if (curReg.activeDealId === dealId) {
+                      const nextBranch =
+                        nextActive.workspace.branches.find(
+                          (b) => b.branchId === nextActive.workspace.activeBranchId
+                        ) ?? nextActive.workspace.branches[0];
+                      voiceRuntime.restoreDealSessionHistory(
+                        nextActive.workspace.savedVoiceTranscript || [],
+                        true,
+                        buildLiveTelemetryDigest(nextBranch, 'stage_1_reqs')
+                      );
+                    }
+                  }}
+                  onPurgeOtherLocalDeals={() => {
+                    const curReg = localDealRegistryRef.current;
+                    const activeOnly = curReg.entries.filter(
+                      (e) => e.meta.dealId === curReg.activeDealId
+                    );
+                    if (activeOnly.length > 0) {
+                      persistRegistryAndWorkspace(
+                        { activeDealId: activeOnly[0].meta.dealId, entries: activeOnly },
+                        activeOnly[0].workspace,
+                        true
+                      );
+                    }
                   }}
                   onSwitchBranch={(branchId) => {
                     persistWorkspace({ ...workspaceRef.current, activeBranchId: branchId }, false);
@@ -2164,7 +2266,7 @@ export default function App() {
                           ])
                           .then(() => {
                             setManualRuleDraft('');
-                            return refreshMemoryLedgers(workspace.scenarioId);
+                            return refreshMemoryLedgers(activeDealIdRef.current);
                           });
                       }}
                     >

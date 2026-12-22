@@ -26,6 +26,7 @@ export interface DealManagerDrawerProps {
   onCreateDealFromTemplate: (scenarioId: string, customName?: string) => void;
   onRenameLocalDeal: (dealId: string, newName: string) => void;
   onDeleteLocalDeal: (dealId: string) => void;
+  onPurgeOtherLocalDeals: () => void;
   onSwitchBranch: (branchId: string) => void;
   onDeleteBranch: (branchId: string) => void;
   onRefreshDriveDeals: () => void;
@@ -45,6 +46,7 @@ export const DealManagerDrawer: React.FC<DealManagerDrawerProps> = ({
   onCreateDealFromTemplate,
   onRenameLocalDeal,
   onDeleteLocalDeal,
+  onPurgeOtherLocalDeals,
   onSwitchBranch,
   onDeleteBranch,
   onRefreshDriveDeals,
@@ -58,6 +60,7 @@ export const DealManagerDrawer: React.FC<DealManagerDrawerProps> = ({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<string>('');
   const [confirmDeleteDealId, setConfirmDeleteDealId] = useState<string | null>(null);
+  const [confirmPurgeOthers, setConfirmPurgeOthers] = useState<boolean>(false);
 
   return (
     <div className="drawer-scroll-region" style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
@@ -137,11 +140,46 @@ export const DealManagerDrawer: React.FC<DealManagerDrawerProps> = ({
 
       {/* 2. SAVED LOCAL DEALS (BROWSER INDEXEDDB) WITH RENAME & DELETE */}
       <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 8 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 13.5 }}>Your Saved Local Deals ({localDeals.length})</strong>
-          <span className="mono-tag" style={{ fontSize: 9.8, opacity: 0.72 }}>
-            Stored on this device
-          </span>
+          {localDeals.length > 1 ? (
+            confirmPurgeOthers ? (
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className="shell-btn accent"
+                  style={{ padding: '2px 8px', fontSize: 10.2 }}
+                  onClick={() => {
+                    onPurgeOtherLocalDeals();
+                    setConfirmPurgeOthers(false);
+                  }}
+                >
+                  Confirm Clear {localDeals.length - 1} Old Deal(s)
+                </button>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '2px 7px', fontSize: 10.2 }}
+                  onClick={() => setConfirmPurgeOthers(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="shell-btn"
+                style={{ padding: '2px 8px', fontSize: 10.2, color: 'var(--anvaya-accent)' }}
+                onClick={() => setConfirmPurgeOthers(true)}
+              >
+                🧹 Clear {localDeals.length - 1} Old Deal(s)
+              </button>
+            )
+          ) : (
+            <span className="mono-tag" style={{ fontSize: 9.8, opacity: 0.72 }}>
+              Single active deal
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'grid', gap: 6 }}>

@@ -1329,17 +1329,18 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           <div style={{ display: 'grid', gap: 12 }}>
             {activeStageEntry.waveId === 'wave_a' && (
               <div style={{ display: 'grid', gap: 12 }}>
-                <CalculationLedgerStudio
-                  ledger={branch.intakeLedger}
-                  fallbackClientName={branch.strategy.clientName}
-                  onUpdateLedger={onUpdateIntakeLedger}
-                  onApplyExplicitAssumptions={onApplyExplicitAssumptions}
-                />
-                {branch.hasUserConfiguredPhysics !== false && (
+                {branch.strategyPhysics.sizingDirection === 'fleet_unit_x_sites' ? (
                   <StrategyWorkloadStudio
                     physics={branch.strategyPhysics}
                     onUpdatePhysics={onUpdateStrategyPhysics}
-                    isBlankUnconfigured={false}
+                    isBlankUnconfigured={branch.hasUserConfiguredPhysics === false}
+                  />
+                ) : (
+                  <CalculationLedgerStudio
+                    ledger={branch.intakeLedger}
+                    fallbackClientName={branch.strategy.clientName}
+                    onUpdateLedger={onUpdateIntakeLedger}
+                    onApplyExplicitAssumptions={onApplyExplicitAssumptions}
                   />
                 )}
               </div>
