@@ -10,12 +10,23 @@ import {
 import {
   createDefaultNetworkFabricInput,
   evaluateNetworkFabricDesign,
+  formatCableLengthMatrixText,
+  type BreakoutPolicyMode,
   type FabricOversubscriptionRatio,
   type InterconnectMediaType,
   type NetworkFabricDesignInput,
   type ScaleOutFabricTechId,
   type SpinePlacementMode,
+  type SwitchCoolingClass,
 } from './networkFabricEngine';
+import {
+  createDefaultPhysicalFacilityModel,
+  evaluateMdcLandPlan,
+  evaluatePhysicalFacility,
+  type FacilityEnclosureMode,
+  type InRackSwitchMountingMode,
+  type PhysicalFacilityModel,
+} from './physicalFacilityModel';
 import {
   createDefaultSiteMdcInput,
   evaluateSiteThermalAndPue,

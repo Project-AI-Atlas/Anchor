@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 17.5)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 17.6)
 
 Last Updated: 2026-12-24 (Rev 17.5 — Drop 1 / Step 2A Shipped: Playbook Rules LAY-01..05 & NET-05..07, MDC Campus Land Master-Planner & Auto Container-Size Optimizer, 2D Customer Blueprint Upload & Drag-Drop Rack Layout with Provisional-to-Exact Waterfall, In-Rack DLC Switches, Bandwidth-Driven L1/L2/L3 Switch & 1m..50m Copper/Fiber BOM, Independent 3D Network Logical Twin & 3D AC/DLC Physical Walkthrough with 6-ft Human Avatar, Wave D Export Factory, and Post-B5 Yantra Voice SDK Extraction)
 
@@ -95,6 +95,17 @@ Last Updated: 2026-12-24 (Rev 17.5 — Drop 1 / Step 2A Shipped: Playbook Rules 
   1. **Executive Pitch Deck (`.pptx`):** 16:9 widescreen executive summary slides adhering strictly to corporate template geometry (white canvas, `Tosh A Black` 24pt headers, `Roboto` <=12pt body, native tables, 3.1-inch bottom footer clearance, zero raw 500-row cable dumps).
   2. **Technical Design Proposal (`.docx`):** Complete SI architecture dossier (Mandate, Site Climate/ASHRAE, Campus Land & Hall Layout, Inside-Rack & 4-Plane Network, L1/L2/L3 Switch & `1m..50m` Cable Tables, Trade-Offs, Playbook Compliance Register, FAT/SAT Gates).
   3. **Auditable Live-Formula Workbook (`.xlsx`):** Multi-tab editable Excel model with transparent formulas across `01_Inputs_&_Playbooks`, `02_Power_&_Rack_Ledger`, `03_Compute_&_Storage_BOM`, `04_Network_L1_L2_L3_&_Cabling`, `05_MDC_BnM_Land_Thermal_&_MEP`, and `06_Commercials_&_Cashflow`.
+
+---
+
+## 5B. Pending Queue — Post-First-Full-Version: Feedback Register, Manual Version Forking & Side-by-Side Comparison
+
+- [ ] **Structured Feedback & Corrigendum Capture (`Feedback` Drawer + Voice Tool):**
+  - Log **Customer Feedback**, **Internal Review**, or **RFP Corrigendum** items tagged by subsystem (`Sizing`, `Compute`, `Network`, `Facility/MDC`, `Commercials`) into a hold queue without mutating the active design until applied.
+- [ ] **Manual Version Preservation & Forking (`+ Fork New Version`):**
+  - Keep free live editing during normal iteration; provide an explicit **Manual** **`+ Fork New Version`** action (and voice confirmation) to snapshot the current design read-only (e.g. `v1.0`) and iterate feedback cleanly on a forked version (`v1.1` / `Option B`).
+- [ ] **Side-by-Side Engineering Delta Comparison Studio:**
+  - Compare any two saved versions or forked options side-by-side with exact delta badges across Power & PUE (Expected vs. Engineered), Compute/Racks, L1/L2/L3 Switches, `1m..50m` Copper/Fiber & Split Optics, Hall/Land Fit, and Wave D Commercials (`₹ Cr` / `€ M`), with **`★ Promote to Active Baseline`** and Option A vs. Option B slide/sheet export.
 
 ---
 
