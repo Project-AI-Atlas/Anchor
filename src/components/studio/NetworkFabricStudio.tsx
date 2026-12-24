@@ -140,13 +140,8 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
       {/* 1. HEADER & FABRIC / GEOMETRY CONTROLS */}
       <div className="visual-panel-card" style={{ gap: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div>
-            <strong style={{ fontSize: 14.5 }}>
-              Wave B2 (WBS-2.3) — 4-Plane Network Fabric, Rack Cable Diagram &amp; Copper/Fiber BOM
-            </strong>
-            <div style={{ fontSize: 11.6, opacity: 0.78, marginTop: 2 }}>
-              Consumes exact Wave B1 Compute NICs ({res.totalComputeNicPorts.toLocaleString()}) + Storage RDMA ({res.totalStorageRdmaPorts.toLocaleString()}) → calculates every EW, NS &amp; OOB cable run and BOM length bucket.
-            </div>
+          <div style={{ fontSize: 11.6, opacity: 0.85 }}>
+            <strong>WBS-2.3 Live Fabric:</strong> {res.totalComputeNicPorts.toLocaleString()} Compute NICs + {res.totalStorageRdmaPorts.toLocaleString()} Storage RDMA ports
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

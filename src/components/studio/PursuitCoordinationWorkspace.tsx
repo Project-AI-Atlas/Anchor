@@ -556,256 +556,6 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         </div>
       </nav>
 
-      {/* SYSTEM RAG SYNC BAR + SITE ASHRAE CHIP + PLAYBOOKS STUDIO */}
-      <div className="system-governance-strip">
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={'rag-sync-pill rag-' + systemRag.level}
-            onClick={() => setRagPopoverOpen((o) => !o)}
-            title="System-level sync status across Waves A–D, PUE reconciliation & Playbooks"
-          >
-            <span className="rag-dot" />
-            <strong>{systemRag.label}</strong>
-          </button>
-
-          {ragPopoverOpen && (
-            <div className="rag-popover-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <strong style={{ fontSize: 12.6 }}>System Sync &amp; Change Queue</strong>
-                <button
-                  type="button"
-                  className="shell-btn"
-                  style={{ padding: '2px 7px', fontSize: 10 }}
-                  onClick={() => setRagPopoverOpen(false)}
-                >
-                  ✕
-                </button>
-              </div>
-              <div style={{ display: 'grid', gap: 4, fontSize: 11.4 }}>
-                {systemRag.reasons.map((r, i) => (
-                  <div key={i}>• {r}</div>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', paddingTop: 6, borderTop: '1px dashed var(--anvaya-border)' }}>
-                <span className="mono-tag" style={{ fontSize: 10, fontWeight: 700 }}>Cascade Mode:</span>
-                <button
-                  type="button"
-                  className={'shell-btn ' + ((branch.syncMode ?? 'manual_queue') === 'manual_queue' ? 'primary' : '')}
-                  style={{ padding: '2px 8px', fontSize: 10.2 }}
-                  onClick={() => onChangeSyncMode('manual_queue')}
-                >
-                  Manual Queue
-                </button>
-                <button
-                  type="button"
-                  className={'shell-btn ' + (branch.syncMode === 'auto_cascade' ? 'primary' : '')}
-                  style={{ padding: '2px 8px', fontSize: 10.2 }}
-                  onClick={() => onChangeSyncMode('auto_cascade')}
-                >
-                  Auto-Cascade
-                </button>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {systemRag.level !== 'green' && (
-                  <button
-                    type="button"
-                    className="shell-btn accent"
-                    style={{ padding: '4px 10px', fontSize: 11 }}
-                    onClick={() => {
-                      onRecalculateAllQueuedWaves();
-                      setRagPopoverOpen(false);
-                    }}
-                  >
-                    ⚡ Recalculate All Waves Now
-                  </button>
-                )}
-                {systemRag.needsPueDecision && (
-                  <button
-                    type="button"
-                    className="shell-btn primary"
-                    style={{ padding: '4px 10px', fontSize: 11 }}
-                    onClick={() => {
-                      setRagPopoverOpen(false);
-                      setSiteModalOpen(true);
-                    }}
-                  >
-                    Review Site PUE Choice →
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {systemRag.level === 'red' && (
-          <button
-            type="button"
-            className="shell-btn accent"
-            style={{ padding: '3px 9px', fontSize: 10.8 }}
-            onClick={onRecalculateAllQueuedWaves}
-          >
-            ⚡ Recalculate All Waves
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="shell-btn"
-          style={{
-            padding: '3px 9px',
-            fontSize: 10.8,
-            borderColor: liveSiteSummary.pueDriftExceedsThreshold ? '#F59E0B' : 'var(--anvaya-border)',
-          }}
-          onClick={() => setSiteModalOpen(true)}
-          title="Open Site Geography, ASHRAE 12-Month Climate Charts & Bottom-Up PUE Reconciliation"
-        >
-          📍 {liveSiteSummary.siteProfile.displayName.split(',')[0]} · ASHRAE {liveSiteSummary.effectiveDesignDryBulbC}°C · Eng. PUE {liveSiteSummary.engineeredAnnualPue}
-        </button>
-
-        <button
-          type="button"
-          className="shell-btn"
-          style={{ padding: '3px 9px', fontSize: 10.8 }}
-          onClick={() => setFacilityModalOpen(true)}
-          title="Physical Facility (WBS-3.1): 2D Hall Blueprint, Drag-Drop Rack Layout & MDC Land Optimizer"
-        >
-          📐 2D Hall / Land
-        </button>
-
-        <button
-          type="button"
-          className="shell-btn"
-          style={{ padding: '3px 9px', fontSize: 10.8 }}
-          onClick={() => setPhysical3dModalOpen(true)}
-          title="Physical Facility (WBS-3.1): 3D DC Hall & MDC Containers Walkthrough with 6ft Human Engineer"
-        >
-          🏢 3D Hall / MDC
-        </button>
-
-        <button
-          type="button"
-          className="shell-btn"
-          style={{ padding: '3px 9px', fontSize: 10.8 }}
-          onClick={() => setNetworkTwinModalOpen(true)}
-          title="Logical Network (WBS-2.3): Independent 3D 4-Plane Clos/Fat-Tree Digital Twin"
-        >
-          🧊 3D Network Clos
-        </button>
-
-
-        <button
-          type="button"
-          className="shell-btn"
-          style={{ padding: '3px 9px', fontSize: 10.8 }}
-          onClick={onOpenPlaybooksModal}
-          title="View & edit Engineering Playbook rules (DAC/AEC reach, AC/DLC thermal separation, PUE governance)"
-        >
-          📘 Playbooks ({playbook.rules.filter((r) => r.enabled).length})
-        </button>
-
-        <button
-          type="button"
-          className="shell-btn"
-          style={{ padding: '3px 9px', fontSize: 10.8 }}
-          onClick={onOpenTeamRosterModal}
-          title="Configure Specialist Team Names, 4-Part Voice Fingerprints & Sarvam Bulbul v3 Hybrid Voices"
-        >
-          👥 Team Roster
-        </button>
-      </div>
-
-      <div className="stage-context-header">
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 14.5 }}>
-            {inspectingSpec
-              ? `${inspectingSpec.wbsCode} · ${inspectingSpec.roleLabel}`
-              : activeStageEntry.fullTitle}
-          </div>
-          <div style={{ fontSize: 11.8, opacity: 0.78, marginTop: 1 }}>
-            {inspectingSpec ? inspectingSpec.responsibilitySummary : activeStageEntry.subtitle}
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: '1 1 auto', minWidth: 0, maxWidth: '100%' }}>
-          {branches.length > 1 &&
-            branches.map((b) => (
-              <button
-                key={b.branchId}
-                type="button"
-                className={'shell-btn ' + (b.branchId === branch.branchId ? 'accent' : '')}
-                style={{ padding: '4px 8px', fontSize: 10.8 }}
-                onClick={() => onSwitchBranch(b.branchId)}
-              >
-                {b.branchLabel}
-              </button>
-            ))}
-
-          <button
-            type="button"
-            className={'shell-btn ' + (agentSpeaking ? 'accent' : 'primary')}
-            style={{ padding: '4px 10px', fontSize: 11 }}
-            title="Play a coherent voice catch-up from Start to Current Stage (click again to stop)"
-            onClick={() => {
-              if (agentSpeaking) {
-                onVoiceNarrate('');
-                return;
-              }
-              const plan = buildStageRangeStoryline(branch, 'stage_1_reqs', activeStageId);
-              launchStorylinePlan(plan);
-            }}
-          >
-            {agentSpeaking ? '⏹ Stop Voice' : '▶ Catch-Up'}
-          </button>
-
-          <button
-            ref={storyBtnRef}
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 9px', fontSize: 11 }}
-            title="Summarize pursuit flow by voice from any stage or checkpoint to any point"
-            onClick={() => setStoryMenuOpen((o) => !o)}
-          >
-            From → To ▾
-          </button>
-
-          <button
-            ref={changeBtnRef}
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 9px', fontSize: 11 }}
-            onClick={() => setChangeMenuOpen((o) => !o)}
-          >
-            Mid-Pursuit Change ▾
-          </button>
-
-          <button
-            type="button"
-            className="shell-btn"
-            style={{ padding: '4px 9px', fontSize: 11 }}
-            title="Execute all unblocked waves A through D automatically"
-            onClick={() => {
-              onRunAllWaves();
-              setInspectingAgentId(null);
-            }}
-          >
-            ⚡ Run All Waves
-          </button>
-
-          <label
-            className="mono-tag"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, cursor: 'pointer' }}
-          >
-            <input
-              type="checkbox"
-              checked={liveLlmMode}
-              onChange={(e) => onToggleLiveLlmMode(e.target.checked)}
-            />
-            <span>{liveLlmMode ? 'Live LLM' : 'Sim'}</span>
-          </label>
-        </div>
-      </div>
-
       <ViewportPopover
         isOpen={storyMenuOpen}
         onClose={() => setStoryMenuOpen(false)}
@@ -1012,6 +762,228 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
       </ViewportPopover>
 
       <div className="pursuit-scroll-pane">
+      {/* SYSTEM RAG SYNC BAR + SITE ASHRAE CHIP + PLAYBOOKS STUDIO */}
+      <div className="system-governance-strip">
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            className={'rag-sync-pill rag-' + systemRag.level}
+            onClick={() => setRagPopoverOpen((o) => !o)}
+            title="System-level sync status across Waves A–D, PUE reconciliation & Playbooks"
+          >
+            <span className="rag-dot" />
+            <strong>{systemRag.label}</strong>
+          </button>
+
+          {ragPopoverOpen && (
+            <div className="rag-popover-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 12.6 }}>System Sync &amp; Change Queue</strong>
+                <button
+                  type="button"
+                  className="shell-btn"
+                  style={{ padding: '2px 7px', fontSize: 10 }}
+                  onClick={() => setRagPopoverOpen(false)}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ display: 'grid', gap: 4, fontSize: 11.4 }}>
+                {systemRag.reasons.map((r, i) => (
+                  <div key={i}>• {r}</div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', paddingTop: 6, borderTop: '1px dashed var(--anvaya-border)' }}>
+                <span className="mono-tag" style={{ fontSize: 10, fontWeight: 700 }}>Cascade Mode:</span>
+                <button
+                  type="button"
+                  className={'shell-btn ' + ((branch.syncMode ?? 'manual_queue') === 'manual_queue' ? 'primary' : '')}
+                  style={{ padding: '2px 8px', fontSize: 10.2 }}
+                  onClick={() => onChangeSyncMode('manual_queue')}
+                >
+                  Manual Queue
+                </button>
+                <button
+                  type="button"
+                  className={'shell-btn ' + (branch.syncMode === 'auto_cascade' ? 'primary' : '')}
+                  style={{ padding: '2px 8px', fontSize: 10.2 }}
+                  onClick={() => onChangeSyncMode('auto_cascade')}
+                >
+                  Auto-Cascade
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {systemRag.level !== 'green' && (
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    style={{ padding: '4px 10px', fontSize: 11 }}
+                    onClick={() => {
+                      onRecalculateAllQueuedWaves();
+                      setRagPopoverOpen(false);
+                    }}
+                  >
+                    ⚡ Recalculate All Waves Now
+                  </button>
+                )}
+                {systemRag.needsPueDecision && (
+                  <button
+                    type="button"
+                    className="shell-btn primary"
+                    style={{ padding: '4px 10px', fontSize: 11 }}
+                    onClick={() => {
+                      setRagPopoverOpen(false);
+                      setSiteModalOpen(true);
+                    }}
+                  >
+                    Review Site PUE Choice →
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {systemRag.level === 'red' && (
+          <button
+            type="button"
+            className="shell-btn accent"
+            style={{ padding: '3px 9px', fontSize: 10.8 }}
+            onClick={onRecalculateAllQueuedWaves}
+          >
+            ⚡ Recalculate All Waves
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{
+            padding: '3px 9px',
+            fontSize: 10.8,
+            borderColor: liveSiteSummary.pueDriftExceedsThreshold ? '#F59E0B' : 'var(--anvaya-border)',
+          }}
+          onClick={() => setSiteModalOpen(true)}
+          title="Open Site Geography, ASHRAE 12-Month Climate Charts & Bottom-Up PUE Reconciliation"
+        >
+          📍 {liveSiteSummary.siteProfile.displayName.split(',')[0]} · ASHRAE {liveSiteSummary.effectiveDesignDryBulbC}°C · Eng. PUE {liveSiteSummary.engineeredAnnualPue}
+        </button>
+
+
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={onOpenPlaybooksModal}
+          title="View & edit Engineering Playbook rules (DAC/AEC reach, AC/DLC thermal separation, PUE governance)"
+        >
+          📘 Playbooks ({playbook.rules.filter((r) => r.enabled).length})
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={onOpenTeamRosterModal}
+          title="Configure Specialist Team Names, 4-Part Voice Fingerprints & Sarvam Bulbul v3 Hybrid Voices"
+        >
+          👥 Team Roster
+        </button>
+      </div>
+
+      <div className="stage-context-header">
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+            {inspectingSpec
+              ? `${inspectingSpec.wbsCode} · ${inspectingSpec.roleLabel}`
+              : activeStageEntry.fullTitle}
+          </div>
+          <div style={{ fontSize: 11.8, opacity: 0.78, marginTop: 1 }}>
+            {inspectingSpec ? inspectingSpec.responsibilitySummary : activeStageEntry.subtitle}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: '1 1 auto', minWidth: 0, maxWidth: '100%' }}>
+          {branches.length > 1 &&
+            branches.map((b) => (
+              <button
+                key={b.branchId}
+                type="button"
+                className={'shell-btn ' + (b.branchId === branch.branchId ? 'accent' : '')}
+                style={{ padding: '4px 8px', fontSize: 10.8 }}
+                onClick={() => onSwitchBranch(b.branchId)}
+              >
+                {b.branchLabel}
+              </button>
+            ))}
+
+          <button
+            type="button"
+            className={'shell-btn ' + (agentSpeaking ? 'accent' : 'primary')}
+            style={{ padding: '4px 10px', fontSize: 11 }}
+            title="Play a coherent voice catch-up from Start to Current Stage (click again to stop)"
+            onClick={() => {
+              if (agentSpeaking) {
+                onVoiceNarrate('');
+                return;
+              }
+              const plan = buildStageRangeStoryline(branch, 'stage_1_reqs', activeStageId);
+              launchStorylinePlan(plan);
+            }}
+          >
+            {agentSpeaking ? '⏹ Stop Voice' : '▶ Catch-Up'}
+          </button>
+
+          <button
+            ref={storyBtnRef}
+            type="button"
+            className="shell-btn"
+            style={{ padding: '4px 9px', fontSize: 11 }}
+            title="Summarize pursuit flow by voice from any stage or checkpoint to any point"
+            onClick={() => setStoryMenuOpen((o) => !o)}
+          >
+            From → To ▾
+          </button>
+
+          <button
+            ref={changeBtnRef}
+            type="button"
+            className="shell-btn"
+            style={{ padding: '4px 9px', fontSize: 11 }}
+            onClick={() => setChangeMenuOpen((o) => !o)}
+          >
+            Mid-Pursuit Change ▾
+          </button>
+
+          <button
+            type="button"
+            className="shell-btn"
+            style={{ padding: '4px 9px', fontSize: 11 }}
+            title="Execute all unblocked waves A through D automatically"
+            onClick={() => {
+              onRunAllWaves();
+              setInspectingAgentId(null);
+            }}
+          >
+            ⚡ Run All Waves
+          </button>
+
+          <label
+            className="mono-tag"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, cursor: 'pointer' }}
+          >
+            <input
+              type="checkbox"
+              checked={liveLlmMode}
+              onChange={(e) => onToggleLiveLlmMode(e.target.checked)}
+            />
+            <span>{liveLlmMode ? 'Live LLM' : 'Sim'}</span>
+          </label>
+        </div>
+      </div>
+
+
         {activeStoryPlan && (
           <div className="storyline-strip-banner">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
