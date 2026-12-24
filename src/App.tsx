@@ -655,19 +655,25 @@ export default function App() {
   );
   const [activeVoiceSpecialistId, setActiveVoiceSpecialistId] =
     useState<SpecialistAgentId | null>(null);
+  const activeGeo = resolvedAdvisor.geo;
+  const advisorCfg = resolvedAdvisor.profile;
+  const activeCountryCode = advisorCfg.countryCode || activeGeo.shortTag || 'IN';
   const principalPersona = resolvedAdvisor.persona;
   const persona = useMemo(
     () =>
       activeVoiceSpecialistId
-        ? buildSpecialistVoicePersona(activeVoiceSpecialistId, principalPersona, specialistOverrides)
+        ? buildSpecialistVoicePersona(
+            activeVoiceSpecialistId,
+            principalPersona,
+            specialistOverrides,
+            activeCountryCode
+          )
         : principalPersona,
-    [activeVoiceSpecialistId, principalPersona, specialistOverrides]
+    [activeCountryCode, activeVoiceSpecialistId, principalPersona, specialistOverrides]
   );
   const activeSpecialistMeta = activeVoiceSpecialistId
     ? SPECIALIST_VOICE_PROFILES[activeVoiceSpecialistId]
     : null;
-  const activeGeo = resolvedAdvisor.geo;
-  const advisorCfg = resolvedAdvisor.profile;
 
   const vaultSnap = useMemo(() => {
     void vaultTick;
@@ -1380,7 +1386,7 @@ export default function App() {
       if (!sp) return;
       const humanName = resolveSpecialistHumanName(
         agentId,
-        principalPersona.countryCode,
+        activeCountryCode,
         principalPersona.name,
         specialistOverrides
       );
@@ -1395,7 +1401,8 @@ export default function App() {
       const targetPersona = buildSpecialistVoicePersona(
         agentId,
         principalPersona,
-        specialistOverrides
+        specialistOverrides,
+        activeCountryCode
       );
       const targetSarvamSpeaker = resolveSpecialistSarvamSpeaker(agentId, specialistOverrides);
       const latestBranch = getLatestActiveBranch();
@@ -1418,7 +1425,7 @@ export default function App() {
       });
       const specialistPrompt = `${buildSpecialistAccentDirective(
         agentId,
-        principalPersona.countryCode,
+        activeCountryCode,
         principalPersona.name,
         resolvedAdvisor.effectiveBcp47,
         specialistOverrides
@@ -1468,6 +1475,7 @@ export default function App() {
       }
     },
     [
+      activeCountryCode,
       activeGeo,
       advisorCfg,
       dealMemoryEntries,
@@ -1490,7 +1498,7 @@ export default function App() {
       const prevHumanName = prevId
         ? resolveSpecialistHumanName(
             prevId,
-            principalPersona.countryCode,
+            activeCountryCode,
             principalPersona.name,
             specialistOverrides
           )
@@ -1548,7 +1556,7 @@ export default function App() {
           displayCurrency: activeGeo.defaultCurrency,
         });
         const roster = formatSpecialistRosterForPrompt(
-          principalPersona.countryCode,
+          activeCountryCode,
           principalPersona.name,
           specialistOverrides
         );
@@ -1565,6 +1573,7 @@ export default function App() {
       }
     },
     [
+      activeCountryCode,
       activeGeo,
       activeStageId,
       activeVoiceSpecialistId,
@@ -1773,12 +1782,12 @@ export default function App() {
       const brief = typeof args.briefNote === 'string' ? args.briefNote.trim() : undefined;
       const targetId = resolveSpecialistAgentIdFromQuery(query, specialistOverrides);
       if (!targetId) {
-        return `Could not resolve specialist "${query}". Named team roster: ${formatSpecialistRosterForPrompt(principalPersona.countryCode, principalPersona.name, specialistOverrides)}.`;
+        return `Could not resolve specialist "${query}". Named team roster: ${formatSpecialistRosterForPrompt(activeCountryCode, principalPersona.name, specialistOverrides)}.`;
       }
       const sp = SPECIALIST_VOICE_PROFILES[targetId];
       const humanName = resolveSpecialistHumanName(
         targetId,
-        principalPersona.countryCode,
+        activeCountryCode,
         principalPersona.name,
         specialistOverrides
       );
@@ -1909,7 +1918,7 @@ export default function App() {
       displayCurrency: activeGeo.defaultCurrency,
     });
     const specialistRosterPrompt = formatSpecialistRosterForPrompt(
-      principalPersona.countryCode,
+      activeCountryCode,
       principalPersona.name,
       specialistOverrides
     );
@@ -1917,7 +1926,7 @@ export default function App() {
       activeVoiceSpecialistId && activeSpecialistMeta
         ? `${buildSpecialistAccentDirective(
             activeVoiceSpecialistId,
-            principalPersona.countryCode,
+            activeCountryCode,
             principalPersona.name,
             resolvedAdvisor.effectiveBcp47,
             specialistOverrides
@@ -1981,7 +1990,7 @@ export default function App() {
     activeVoiceSpecialistId,
     globalMemoryEntries,
     persistVoiceTranscriptForActiveDeal,
-    principalPersona.countryCode,
+    activeCountryCode,
     principalPersona.name,
     specialistOverrides,
     resolvedAdvisor.effectiveBcp47,
@@ -2312,7 +2321,7 @@ export default function App() {
                       wbsCode: activeSpecialistMeta.wbsCode,
                       title: `${resolveSpecialistHumanName(
                         activeVoiceSpecialistId,
-                        principalPersona.countryCode,
+                        activeCountryCode,
                         principalPersona.name,
                         specialistOverrides
                       )} · ${activeSpecialistMeta.title}`,
@@ -2482,7 +2491,7 @@ export default function App() {
           onOpenTeamRosterModal={() => setTeamRosterModalOpen(true)}
           specialistOverrides={specialistOverrides}
           principalAdvisorName={principalPersona.name}
-          principalCountryCode={principalPersona.countryCode || 'IN'}
+          principalCountryCode={activeCountryCode}
           onRecalculateAllQueuedWaves={() => {
             mutateActiveBranch((b) => recalculateAllQueuedWaves(b));
             flashScreenSyncBadge('🟢 Recalculated All Queued Waves — System Synced');
@@ -2570,7 +2579,7 @@ export default function App() {
         isOpen={teamRosterModalOpen}
         principalName={principalPersona.name}
         principalVoiceId={principalPersona.voiceId}
-        countryCode={principalPersona.countryCode || 'IN'}
+        countryCode={activeCountryCode}
         voiceEngine={advisorCfg.voiceEngine}
         hasSarvamKey={vaultSnap.hasSarvamKey}
         overrides={specialistOverrides}

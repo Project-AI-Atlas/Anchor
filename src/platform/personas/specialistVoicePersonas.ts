@@ -399,12 +399,13 @@ export function buildSpecialistAccentDirective(
 export function buildSpecialistVoicePersona(
   agentId: SpecialistAgentId,
   principalPersona: AgentPersonaConfig,
-  overrides?: SpecialistRosterOverrideMap
+  overrides?: SpecialistRosterOverrideMap,
+  countryCode?: string
 ): AgentPersonaConfig {
   const sp = SPECIALIST_VOICE_PROFILES[agentId];
   const humanName = resolveSpecialistHumanName(
     agentId,
-    principalPersona.countryCode,
+    countryCode,
     principalPersona.name,
     overrides
   );
