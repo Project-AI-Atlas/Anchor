@@ -33,7 +33,7 @@ export interface PlaybookComplianceFinding {
 }
 
 export const STARTER_ANCHOR_PLAYBOOK: AnchorPlaybookSet = {
-  versionTag: 'Playbook-v2.0',
+  versionTag: 'Playbook-v2.1',
   updatedAt: '2026-12-24T00:00:00.000Z',
   rules: [
     {
@@ -132,6 +132,20 @@ export const STARTER_ANCHOR_PLAYBOOK: AnchorPlaybookSet = {
       numericMin: 80,
       numericMax: 1200,
       numericStep: 20,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'LAY-06',
+      domain: 'physical_layout',
+      title: 'MDC Max Road Trailer Compatibility Class (1..4)',
+      description:
+        'Caps shipped MDC container dimensions & weight to match site approach roads and trailer class: 1=Short Rigid (<=6.5x2.6m), 2=40ft ISO (<=12.2x2.6m), 3=40ft Semi-Low-Bed Light ODC (<=12.2x3.8m, default), 4=Heavy Hydraulic ODC (<=15.0x4.5m). Containers right-size bottom-up and never exceed this cap.',
+      enabled: true,
+      numericValue: 3,
+      numericUnit: 'trailer class (1-4)',
+      numericMin: 1,
+      numericMax: 4,
+      numericStep: 1,
       sourceTag: 'OEM_DEFAULT',
     },
     {
@@ -242,6 +256,15 @@ export const STARTER_ANCHOR_PLAYBOOK: AnchorPlaybookSet = {
       title: 'IS 1893 Seismic Zone IV/V Plinth & Base Isolation',
       description:
         'Sites in Seismic Zone IV or V (e.g. Himachal / NE India / Delhi NCR) require reinforced seismic plinth anchorage and flexible braided hydronic manifold couplers.',
+      enabled: true,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'MDC-03',
+      domain: 'mdc_thermal',
+      title: 'Integrated In-Rack CDUs for High-Density DLC Compute Racks',
+      description:
+        'When enabled, dense DLC compute racks (e.g. NVL4/GB200-class) include integrated in-rack CDUs — placing 0 standalone floor-standing CDU racks in white space. Disable or switch CDU topology in Layout Studio to model In-Row Floor CDUs.',
       enabled: true,
       sourceTag: 'OEM_DEFAULT',
     },

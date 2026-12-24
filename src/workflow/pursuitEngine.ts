@@ -18,6 +18,7 @@ import {
   type NetworkFabricDesignInput,
 } from './networkFabricEngine';
 import {
+  autoArrangeFacilityRacks,
   createDefaultPhysicalFacilityModel,
   evaluatePhysicalFacility,
   type PhysicalFacilityModel,
@@ -2980,10 +2981,55 @@ export function updatePhysicalFacilityAndSync(
   const next = deepClone(branch);
   const now = new Date().toISOString();
   const baseFac = next.physicalFacility ?? createDefaultPhysicalFacilityModel();
-  const updatedFac =
+  const callerProvidedPlacedRacks =
+    typeof patchOrUpdater !== 'function' && patchOrUpdater.placedRacks !== undefined;
+  let updatedFac =
     typeof patchOrUpdater === 'function'
       ? patchOrUpdater(baseFac)
       : { ...baseFac, ...patchOrUpdater };
+
+  // Immediately refresh rack placements whenever structural mode / CDU topology / trailer class / pattern changes!
+  const structuralChanged =
+    updatedFac.enclosureMode !== baseFac.enclosureMode ||
+    updatedFac.inRackSwitchMode !== baseFac.inRackSwitchMode ||
+    updatedFac.cduTopology !== baseFac.cduTopology ||
+    updatedFac.rackPattern !== baseFac.rackPattern ||
+    updatedFac.maxTrailerClass !== baseFac.maxTrailerClass ||
+    updatedFac.phase2GrowthRacks !== baseFac.phase2GrowthRacks;
+
+  if (structuralChanged && !callerProvidedPlacedRacks && typeof patchOrUpdater !== 'function') {
+    const csIn =
+      next.computeStorageDesign ?? createDefaultComputeStorageInput(next.strategyPhysics);
+    const netIn =
+      next.networkFabricDesign ?? createDefaultNetworkFabricInput(next.strategyPhysics);
+    const csRes = evaluateComputeStorageDesign(next.strategyPhysics, csIn, next.intakeLedger);
+    const netRes = evaluateNetworkFabricDesign(
+      next.strategyPhysics,
+      csIn,
+      netIn,
+      next.intakeLedger,
+      updatedFac
+    );
+    const switchesAc =
+      (netIn.switchCoolingClass ?? 'dlc_liquid') === 'ac_air' ||
+      updatedFac.enclosureMode === 'bnm_separate_dlc_ac' ||
+      updatedFac.enclosureMode === 'mdc_isolated_containers' ||
+      updatedFac.enclosureMode === 'mdc_mated_multi_module';
+    updatedFac = {
+      ...updatedFac,
+      hasManualRackPlacements: false,
+      placedRacks: autoArrangeFacilityRacks({
+        facility: updatedFac,
+        computeRackCount: csRes.totalComputeRacks,
+        storageRackCount: csRes.totalStorageRacks,
+        networkRackCount: netRes.networkRackCount,
+        acHallItKw: csRes.totalStorageItKw + (switchesAc ? netRes.totalNetworkPowerKw : 0),
+        switchesAirCooled: switchesAc,
+        spinePlacement: netIn.spinePlacement,
+      }),
+    };
+  }
+
   next.physicalFacility = updatedFac;
 
   const facEval = evaluatePhysicalFacility({ facility: updatedFac });

@@ -22,11 +22,14 @@ import {
 import {
   autoArrangeFacilityRacks,
   createDefaultPhysicalFacilityModel,
+  designRightSizedMdcContainers,
   evaluateMdcLandPlan,
   evaluatePhysicalFacility,
+  type CduDeploymentTopology,
   type FacilityEnclosureMode,
   type InRackSwitchMountingMode,
   type PhysicalFacilityModel,
+  type TrailerClassId,
 } from './physicalFacilityModel';
 import {
   createDefaultSiteMdcInput,
@@ -177,7 +180,7 @@ export function buildLiveTelemetryDigest(
             computeRackCount: cs.totalComputeRacks,
             storageRackCount: cs.totalStorageRacks,
             networkRackCount: net.networkRackCount,
-            cduRackCount: Math.max(2, Math.ceil(cs.totalComputeRacks / 6)),
+            acHallItKw: cs.totalStorageItKw + ((netInput.switchCoolingClass ?? 'dlc_liquid') === 'ac_air' ? net.totalNetworkPowerKw : 0),
             switchesAirCooled: (netInput.switchCoolingClass ?? 'dlc_liquid') === 'ac_air',
             spinePlacement: netInput.spinePlacement,
           }),
@@ -193,7 +196,7 @@ export function buildLiveTelemetryDigest(
     `STEP-BY-STEP MATH: ${stepLines}.`,
     `FINAL VERIFIED COMPUTE & STORAGE (WAVE B1): ${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} ${ledger.acceleratorLabel || 'GPUs'} (${c.actualComputeKwConsumed.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw.toLocaleString()} kW Headroom · Cooling: ${c.coolingClass}) | Storage: ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) · Ports: ${cs.totalComputeNicPorts} Compute NICs + ${cs.totalStorageRdmaPorts} Storage RDMA.`,
     `FINAL VERIFIED NETWORK & CABLING (WAVE B2 · WBS-2.3): ${net.headlineSummary} | Breakout: ${net.ewBreakoutFactor}x (${net.ewUsableLogicalPortsPerSwitch} usable ports/sw, ${net.ewTierCount}-tier) | Copper: ${net.totalCopperCables.toLocaleString()} (${net.copperSharePct}%) | Fiber: ${net.totalFiberCables.toLocaleString()} (${net.fiberSharePct}%) | EXACT LENGTH MATRIX (OEM 1m..50m): [${lengthMatrix}] | Optics Split: ${net.switchSideOpticalTransceivers.toLocaleString()} Switch-Side Finned + ${net.hostSideOpticalTransceivers.toLocaleString()} Host-Side Flat-Top (+${net.sparesOpticalTransceivers.toLocaleString()} spares @ ${net.sparesReservePct}%) | Total Linear Cable: ${net.totalCableLinearMeters.toLocaleString()} m | Optics+AEC Draw: ${net.opticsAndCablePowerKw} kW | AllReduce: ~${net.estimatedAllReduceHopLatencyUs} us | Switch Placement: ${net.inRackL1Active ? 'In-Rack DLC L1 Leaf inside compute racks' : net.switchesInSeparateAcZone ? `Separate AC Hall/Container (${net.effectiveInterZoneCorridorM}m corridor/bridge)` : netInput.spinePlacement.replace(/_/g, ' ')}.`,
-    `PHYSICAL FACILITY & LAND LAYOUT (SHARED WBS-2.3/3.1): Mode=${facEval.enclosureModeLabel} (${fac.layoutBasis}) | DLC Hall ${fac.dlcHall.lengthM}x${fac.dlcHall.widthM}x${fac.dlcHall.clearHeightM}m | AC Hall ${fac.acHall.lengthM}x${fac.acHall.widthM}m (corridor ${fac.interZoneCorridorMeters}m) | In-Rack Switches=${fac.inRackSwitchMode} | Fit=${facEval.fittedDay1Racks}/${facEval.totalRequiredDay1Racks} Day-1 racks (overflow=${facEval.overflowRackCount}, pillars=${fac.obstructions.length}, pillarConflicts=${facEval.pillarConflictCount}, AC-in-DLC violations=${facEval.acInDlcViolationCount}) | Clear-Height=${facEval.verticalClearanceOk ? 'OK' : 'SHORTFALL'} | Slab=${facEval.effectiveSlabLoadKgPerM2} kg/m2${fac.enclosureMode.startsWith('mdc_') ? ` | MDC Land: ${evaluateMdcLandPlan({ mdcLand: fac.mdcLand, targetFacilityMw: ledger.totalFacilityMw || 10, acSupportLoadKw: cs.totalStorageItKw + net.totalNetworkPowerKw }).headlineSummary}` : ''}.`,
+    `PHYSICAL FACILITY & LAND LAYOUT (SHARED WBS-2.3/3.1): Mode=${facEval.enclosureModeLabel} (${fac.layoutBasis}) | DLC Hall ${fac.dlcHall.lengthM}x${fac.dlcHall.widthM}x${fac.dlcHall.clearHeightM}m | AC Hall ${fac.acHall.lengthM}x${fac.acHall.widthM}m (corridor ${fac.interZoneCorridorMeters}m) | In-Rack Switches=${fac.inRackSwitchMode} | Fit=${facEval.fittedDay1Racks}/${facEval.totalRequiredDay1Racks} Day-1 racks (overflow=${facEval.overflowRackCount}, pillars=${fac.obstructions.length}, pillarConflicts=${facEval.pillarConflictCount}, AC-in-DLC violations=${facEval.acInDlcViolationCount}) | Clear-Height=${facEval.verticalClearanceOk ? 'OK' : 'SHORTFALL'} | CDU=${facEval.cduTopologyLabel} | Perimeter PACs=${facEval.perimeterPacCount} | Slab=${facEval.effectiveSlabLoadKgPerM2} kg/m2${fac.enclosureMode.startsWith('mdc_') ? ` | Right-Sized MDC Containers: ${designRightSizedMdcContainers({ facility: effectiveFac, computeRackCount: cs.totalComputeRacks, storageRackCount: cs.totalStorageRacks, networkRackCount: net.networkRackCount, floorCduCount: facEval.floorCduCount, acHallItKw: cs.totalStorageItKw + net.totalNetworkPowerKw, switchesAirCooled: true }).summaryLine} | MDC Land: ${evaluateMdcLandPlan({ mdcLand: fac.mdcLand, targetFacilityMw: ledger.totalFacilityMw || 10, acSupportLoadKw: cs.totalStorageItKw + net.totalNetworkPowerKw }).headlineSummary}` : ''}.`,
     `SITE ASHRAE & EVOLVING PUE (WBS-3.1 MDC): ${(() => {
       const siteEval = evaluateSiteThermalAndPue({
         locationCity: ledger.locationCity,
@@ -997,6 +1000,20 @@ export function parseStructuredFacilityToolArgs(
       };
     });
     patch.rackSpecs = nextSpecs;
+  }
+
+  const cduStr = typeof args.cduTopology === 'string' ? args.cduTopology.toLowerCase() : '';
+  if (cduStr.includes('integrated') || cduStr.includes('in_rack') || cduStr.includes('built')) {
+    patch.cduTopology = 'integrated_in_rack' as CduDeploymentTopology;
+  } else if (cduStr.includes('row') || cduStr.includes('floor')) {
+    patch.cduTopology = 'in_row_floor_cdu' as CduDeploymentTopology;
+  } else if (cduStr.includes('plant') || cduStr.includes('central')) {
+    patch.cduTopology = 'centralized_plant_skid' as CduDeploymentTopology;
+  }
+
+  const trClass = asFiniteNumber(args.maxTrailerClass);
+  if (trClass !== undefined && trClass >= 1 && trClass <= 4) {
+    patch.maxTrailerClass = Math.round(trClass) as TrailerClassId;
   }
 
   return patch;

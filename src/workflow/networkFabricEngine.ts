@@ -780,7 +780,7 @@ export function evaluateNetworkFabricDesign(
   const kwPerComputeRack = Math.round(cs.totalComputeItKw / Math.max(1, totalComputeRacks));
 
   const placedActive = (physicalFacility?.placedRacks || []).filter(
-    (r) => r.phaseTag === 'day1_active'
+    (r) => r.phaseTag === 'day1_active' && r.rackType !== 'pac_crah' && r.rackType !== 'cdu_cooling'
   );
   const useExplicitFloorPlan = placedActive.length >= Math.max(2, totalComputeRacks);
 
@@ -789,7 +789,7 @@ export function evaluateNetworkFabricDesign(
 
   if (useExplicitFloorPlan) {
     placedActive.forEach((pr) => {
-      if (pr.rackType === 'cdu_cooling') return;
+      if (pr.rackType === 'cdu_cooling' || pr.rackType === 'pac_crah') return;
       const rk: PhysicalRackNodeSpec['rackKind'] =
         pr.rackType === 'compute_dlc'
           ? 'compute'

@@ -560,6 +560,14 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
           type: 'NUMBER',
           description: 'Front and rear service clearance per rack in meters (default 1.0).',
         },
+        cduTopology: {
+          type: 'STRING',
+          description: 'integrated_in_rack (0 floor CDU racks), in_row_floor_cdu, or centralized_plant_skid.',
+        },
+        maxTrailerClass: {
+          type: 'NUMBER',
+          description: 'Max highway trailer class 1..4 capping shipped MDC container length/width (1=<=6.5m, 2=<=12.2x2.6m, 3=<=12.2x3.8m default, 4=<=15.0x4.5m).',
+        },
       },
       required: ['enclosureMode'],
     },

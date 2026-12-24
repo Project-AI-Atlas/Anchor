@@ -15,16 +15,90 @@ export type FacilityRackType =
   | 'network_switch'
   | 'storage_ac'
   | 'cdu_cooling'
-  | 'mmr_border';
+  | 'mmr_border'
+  | 'pac_crah';
 
 export type InRackSwitchMountingMode =
   | 'dedicated_network_racks'
   | 'in_rack_oob_ns_tor'
   | 'in_rack_dlc_l1_leaf';
 
+export type CduDeploymentTopology =
+  | 'integrated_in_rack'
+  | 'in_row_floor_cdu'
+  | 'centralized_plant_skid';
+
 export type CableRoutingPathMode = 'overhead_tray' | 'underfloor_plenum';
 
 export type MdcModuleSizeId = 'ac_500kw' | 'dlc_1mw' | 'dlc_2mw';
+
+export type TrailerClassId = 1 | 2 | 3 | 4;
+
+export interface TrailerClassSpec {
+  classId: TrailerClassId;
+  shortLabel: string;
+  label: string;
+  maxLengthM: number;
+  maxWidthM: number;
+  maxHeightM: number;
+  maxGrossWeightTonnes: number;
+  minTurnRadiusM: number;
+  permitNote: string;
+}
+
+export const TRAILER_COMPATIBILITY_CATALOG: Record<TrailerClassId, TrailerClassSpec> = {
+  1: {
+    classId: 1,
+    shortLabel: 'Class 1 · 20ft Rigid',
+    label: 'Class 1 · 20-ft / Short Rigid Flatbed (<= 6.5m × 2.6m)',
+    maxLengthM: 6.5,
+    maxWidthM: 2.6,
+    maxHeightM: 3.0,
+    maxGrossWeightTonnes: 18,
+    minTurnRadiusM: 9.0,
+    permitNote: 'Standard road permit; fits tight mountain hairpins & urban streets.',
+  },
+  2: {
+    classId: 2,
+    shortLabel: 'Class 2 · 40ft ISO',
+    label: 'Class 2 · 40-ft Standard ISO Flatbed (<= 12.2m × 2.6m)',
+    maxLengthM: 12.2,
+    maxWidthM: 2.6,
+    maxHeightM: 3.2,
+    maxGrossWeightTonnes: 28,
+    minTurnRadiusM: 12.5,
+    permitNote: 'Standard national highway trailer; lowest freight cost, zero ODC escort.',
+  },
+  3: {
+    classId: 3,
+    shortLabel: 'Class 3 · Semi-Low-Bed',
+    label: 'Class 3 · 40-ft Semi-Low-Bed Light ODC (<= 12.2m × 3.8m)',
+    maxLengthM: 12.2,
+    maxWidthM: 3.8,
+    maxHeightM: 3.5,
+    maxGrossWeightTonnes: 35,
+    minTurnRadiusM: 13.0,
+    permitNote: 'Light ODC width permit; optimal balance for right-sized 9–12.2m DLC containers.',
+  },
+  4: {
+    classId: 4,
+    shortLabel: 'Class 4 · Heavy ODC',
+    label: 'Class 4 · Multi-Axle Hydraulic Low-Bed ODC (<= 15.0m × 4.5m)',
+    maxLengthM: 15.0,
+    maxWidthM: 4.5,
+    maxHeightM: 3.8,
+    maxGrossWeightTonnes: 55,
+    minTurnRadiusM: 15.5,
+    permitNote: 'Full ODC escort + bridge-load & overhead-wire clearance survey required.',
+  },
+};
+
+/** Standard 600 mm (0.6 m) datacenter floor tile grid */
+export const DC_TILE_GRID_M = 0.6;
+
+export function snapToDcTileGrid(meters: number, gridM = DC_TILE_GRID_M): number {
+  return Number((Math.round(meters / gridM) * gridM).toFixed(2));
+}
 
 export interface RackFootprintSpec {
   rackType: FacilityRackType;
@@ -36,6 +110,7 @@ export interface RackFootprintSpec {
   rearClearanceM: number;
   typicalWeightKg: number;
   defaultCooling: 'dlc' | 'ac';
+  perimeterOnly?: boolean;
 }
 
 export interface HallZoneDimensions {
@@ -78,6 +153,49 @@ export interface PlacedFacilityRack {
   rowIndex: number;
   slotIndexInRow: number;
   moduleIndex?: number;
+  moduleId?: string;
+}
+
+export interface MdcShippedContainerSpec {
+  moduleId: string;
+  label: string;
+  role: 'dlc_compute' | 'ac_support';
+  zoneId: FacilityZoneId;
+  topology: 'isolated' | 'mated';
+  /** Right-sized bottom-up transportable shell dimensions (never oversized!) */
+  lengthM: number;
+  widthM: number;
+  heightM: number;
+  rackCount: number;
+  pacUnitCount: number;
+  assignedRackIds: string[];
+  emptyShellWeightTonnes: number;
+  preloadedWeightTonnes: number;
+  requiresSiteRollIn: boolean;
+  recommendedTrailerClass: TrailerClassId;
+  trailerShortLabel: string;
+  trailerPermitNote: string;
+  /** Position on the 2D MDC layout canvas (meters) */
+  canvasXM: number;
+  canvasYM: number;
+  outdoorBridgeMetersToAc: number;
+}
+
+export interface MdcContainerPlanSummary {
+  topology: 'isolated' | 'mated';
+  maxTrailerClassCap: TrailerClassId;
+  dlcModuleCount: number;
+  acModuleCount: number;
+  totalShippedModules: number;
+  modules: MdcShippedContainerSpec[];
+  /** Total mated envelope when bays are bolted side-by-side (length stays road-shippable!) */
+  matedLengthM: number;
+  matedDlcWidthM: number;
+  matedAcWidthM: number;
+  matedTotalWidthM: number;
+  avgOutdoorBridgeMeters: number;
+  anyModuleRequiresSiteRollIn: boolean;
+  summaryLine: string;
 }
 
 export interface MdcLandCampusInput {
@@ -99,6 +217,10 @@ export interface PhysicalFacilityModel {
   layoutBasis: 'provisional_envelope' | 'customer_blueprint';
   rackPattern: HallRackPattern;
   inRackSwitchMode: InRackSwitchMountingMode;
+  /** Playbook MDC-03: Integrated In-Rack CDU (0 floor CDUs) vs In-Row Floor CDUs vs Plant Skid */
+  cduTopology?: CduDeploymentTopology;
+  /** Playbook LAY-06: Max Road Trailer Class (1..4) capping right-sized MDC container shells */
+  maxTrailerClass?: TrailerClassId;
   cableRoutingMode: CableRoutingPathMode;
   dlcHall: HallZoneDimensions;
   acHall: HallZoneDimensions;
@@ -109,6 +231,7 @@ export interface PhysicalFacilityModel {
   freightLiftWidthM: number;
   freightLiftHeightM: number;
   freightLiftCapacityKg: number;
+  /** Opt-in Day-2 reserved compute expansion bays (default 0 — labeled EXP-01..N when enabled) */
   phase2GrowthRacks: number;
   rackSpecs: Record<FacilityRackType, RackFootprintSpec>;
   hallBlueprintUnderlay?: BlueprintUnderlaySpec | null;
@@ -141,14 +264,19 @@ export interface FacilityValidationFinding {
 
 export interface PhysicalFacilityEvaluation {
   enclosureModeLabel: string;
+  cduTopology: CduDeploymentTopology;
+  cduTopologyLabel: string;
   totalRequiredDay1Racks: number;
   fittedDay1Racks: number;
   overflowRackCount: number;
   phase2ReservedRacks: number;
+  perimeterPacCount: number;
+  floorCduCount: number;
   collisionCount: number;
   pillarConflictCount: number;
   clearanceWarningCount: number;
   acInDlcViolationCount: number;
+  pacInlineViolationCount: number;
   dlcHallAreaM2: number;
   acHallAreaM2: number;
   effectiveSlabLoadKgPerM2: number;
@@ -182,6 +310,7 @@ export interface MdcContainerCandidateEval {
   fitsOnNetLand: boolean;
   landUtilizationPct: number;
   outdoorFiberBridgeM: number;
+  trailerShortLabel: string;
   recommendationScore: number;
   verdictNote: string;
 }
@@ -221,30 +350,30 @@ export const MDC_MODULE_CATALOG: Record<
   }
 > = {
   ac_500kw: {
-    label: '0.5 MW AC Container (40-ft HC)',
+    label: '0.5 MW AC Container (Right-Sized <=12.2m)',
     capacityMw: 0.5,
     lengthM: 12.2,
     widthM: 3.4,
     heightM: 3.2,
-    maxRacks: 14,
+    maxRacks: 10,
     cooling: 'ac',
   },
   dlc_1mw: {
-    label: '1.0 MW Small DLC Container',
+    label: '1.0 MW Compact DLC Container (Right-Sized <=12.2m)',
     capacityMw: 1.0,
-    lengthM: 12.2,
-    widthM: 3.8,
+    lengthM: 11.0,
+    widthM: 3.6,
     heightM: 3.4,
     maxRacks: 6,
     cooling: 'dlc',
   },
   dlc_2mw: {
-    label: '2.0 MW Large DLC Module',
+    label: '2.0 MW High-Density DLC Module (Right-Sized <=15.0m)',
     capacityMw: 2.0,
-    lengthM: 15.0,
-    widthM: 4.5,
-    heightM: 3.6,
-    maxRacks: 10,
+    lengthM: 12.2,
+    widthM: 3.8,
+    heightM: 3.5,
+    maxRacks: 9,
     cooling: 'dlc',
   },
 };
@@ -255,7 +384,7 @@ export function createDefaultRackSpecs(
   return {
     compute_dlc: {
       rackType: 'compute_dlc',
-      displayLabel: 'DLC Compute Rack',
+      displayLabel: 'DLC Compute Rack (900mm)',
       widthM: 0.9,
       depthM: 1.2,
       heightM: 2.5,
@@ -266,7 +395,7 @@ export function createDefaultRackSpecs(
     },
     network_switch: {
       rackType: 'network_switch',
-      displayLabel: 'Network Leaf/Spine Rack',
+      displayLabel: 'Network Leaf/Spine Rack (800mm)',
       widthM: 0.8,
       depthM: 1.2,
       heightM: 2.2,
@@ -277,7 +406,7 @@ export function createDefaultRackSpecs(
     },
     storage_ac: {
       rackType: 'storage_ac',
-      displayLabel: 'Tiered Storage Rack',
+      displayLabel: 'Tiered Storage Rack (800mm)',
       widthM: 0.8,
       depthM: 1.2,
       heightM: 2.2,
@@ -288,7 +417,7 @@ export function createDefaultRackSpecs(
     },
     cdu_cooling: {
       rackType: 'cdu_cooling',
-      displayLabel: 'In-Row CDU / Manifold',
+      displayLabel: 'In-Row Floor CDU Rack (900mm)',
       widthM: 0.9,
       depthM: 1.2,
       heightM: 2.2,
@@ -299,8 +428,8 @@ export function createDefaultRackSpecs(
     },
     mmr_border: {
       rackType: 'mmr_border',
-      displayLabel: 'Telecom MMR / Border',
-      widthM: 0.8,
+      displayLabel: 'Telecom MMR / Border Rack (600mm)',
+      widthM: 0.6,
       depthM: 1.2,
       heightM: 2.2,
       frontClearanceM: defaultClearanceM,
@@ -308,7 +437,68 @@ export function createDefaultRackSpecs(
       typicalWeightKg: 420,
       defaultCooling: 'ac',
     },
+    pac_crah: {
+      rackType: 'pac_crah',
+      displayLabel: 'Perimeter PAC / CRAH Unit (2200×1000mm)',
+      widthM: 2.2,
+      depthM: 1.0,
+      heightM: 2.3,
+      frontClearanceM: 1.2,
+      rearClearanceM: 0.2,
+      typicalWeightKg: 780,
+      defaultCooling: 'ac',
+      perimeterOnly: true,
+    },
   };
+}
+
+export function ensureFullRackSpecs(
+  specs?: Partial<Record<FacilityRackType, RackFootprintSpec>>,
+  defaultClearanceM = 1.0
+): Record<FacilityRackType, RackFootprintSpec> {
+  const base = createDefaultRackSpecs(defaultClearanceM);
+  if (!specs) return base;
+  return {
+    compute_dlc: specs.compute_dlc ?? base.compute_dlc,
+    network_switch: specs.network_switch ?? base.network_switch,
+    storage_ac: specs.storage_ac ?? base.storage_ac,
+    cdu_cooling: specs.cdu_cooling ?? base.cdu_cooling,
+    mmr_border: specs.mmr_border ?? base.mmr_border,
+    pac_crah: specs.pac_crah ?? base.pac_crah,
+  };
+}
+
+export function resolveEffectiveCduTopology(
+  facility?: PhysicalFacilityModel,
+  playbook?: AnchorPlaybookSet
+): CduDeploymentTopology {
+  if (facility?.cduTopology) return facility.cduTopology;
+  return isPlaybookRuleEnabled(playbook, 'MDC-03') ? 'integrated_in_rack' : 'in_row_floor_cdu';
+}
+
+export function resolveEffectiveTrailerClass(
+  facility?: PhysicalFacilityModel,
+  playbook?: AnchorPlaybookSet
+): TrailerClassId {
+  const raw = facility?.maxTrailerClass ?? Math.round(getPlaybookRuleValue(playbook, 'LAY-06', 3));
+  if (raw <= 1) return 1;
+  if (raw === 2) return 2;
+  if (raw === 3) return 3;
+  return 4;
+}
+
+export function resolveFloorCduRackCount(
+  computeRackCount: number,
+  cduTopology: CduDeploymentTopology
+): number {
+  if (cduTopology !== 'in_row_floor_cdu') return 0;
+  return Math.max(2, Math.ceil(computeRackCount / 6));
+}
+
+export function resolvePerimeterPacCount(acHallItKw: number): number {
+  if (acHallItKw <= 15) return 0;
+  // Standard ~120 kW perimeter PAC/CRAH unit with N+1 redundancy!
+  return Math.max(2, Math.ceil(acHallItKw / 120) + 1);
 }
 
 export function createDefaultPhysicalFacilityModel(
@@ -317,11 +507,18 @@ export function createDefaultPhysicalFacilityModel(
   const defaultClear = getPlaybookRuleValue(playbook, 'LAY-01', 1.0);
   const fireRoad = getPlaybookRuleValue(playbook, 'LAY-04', 6.0);
   const adminM2 = getPlaybookRuleValue(playbook, 'LAY-05', 220);
+  const cduTop: CduDeploymentTopology = isPlaybookRuleEnabled(playbook, 'MDC-03')
+    ? 'integrated_in_rack'
+    : 'in_row_floor_cdu';
+  const trailerCap = resolveEffectiveTrailerClass(undefined, playbook);
+
   return {
     enclosureMode: 'bnm_single_hall',
     layoutBasis: 'provisional_envelope',
     rackPattern: 'parallel_rows',
     inRackSwitchMode: 'dedicated_network_racks',
+    cduTopology: cduTop,
+    maxTrailerClass: trailerCap,
     cableRoutingMode: 'overhead_tray',
     dlcHall: {
       lengthM: 24,
@@ -340,7 +537,7 @@ export function createDefaultPhysicalFacilityModel(
     freightLiftWidthM: 2.2,
     freightLiftHeightM: 2.7,
     freightLiftCapacityKg: 3000,
-    phase2GrowthRacks: 4,
+    phase2GrowthRacks: 0,
     rackSpecs: createDefaultRackSpecs(defaultClear),
     hallBlueprintUnderlay: null,
     obstructions: [],
@@ -410,8 +607,9 @@ export function getInRackSwitchCascadeImpact(
 
 export function getEffectiveRackFootprintM(
   rack: PlacedFacilityRack,
-  specs: Record<FacilityRackType, RackFootprintSpec>
+  rawSpecs: Partial<Record<FacilityRackType, RackFootprintSpec>>
 ): { wM: number; dM: number; frontM: number; rearM: number } {
+  const specs = ensureFullRackSpecs(rawSpecs);
   const sp = specs[rack.rackType] ?? specs.compute_dlc;
   const rotated = rack.rotationDeg === 90 || rack.rotationDeg === 270;
   return {
@@ -436,12 +634,284 @@ function rectsOverlap(
   return ax < bx + bw - eps && ax + aw > bx + eps && ay < by + bd - eps && ay + ad > by + eps;
 }
 
+/**
+ * Selects the smallest highway trailer class that legally carries a given right-sized module.
+ */
+export function selectSmallestCompatibleTrailer(
+  lengthM: number,
+  widthM: number,
+  heightM: number,
+  emptyWeightTonnes: number
+): TrailerClassSpec {
+  const classes: TrailerClassId[] = [1, 2, 3, 4];
+  for (let i = 0; i < classes.length; i++) {
+    const tr = TRAILER_COMPATIBILITY_CATALOG[classes[i]];
+    if (
+      lengthM <= tr.maxLengthM + 0.05 &&
+      widthM <= tr.maxWidthM + 0.05 &&
+      heightM <= tr.maxHeightM + 0.05 &&
+      emptyWeightTonnes <= tr.maxGrossWeightTonnes
+    ) {
+      return tr;
+    }
+  }
+  return TRAILER_COMPATIBILITY_CATALOG[4];
+}
+
+/**
+ * Bottom-Up Right-Sized MDC Container & Trailer Compatibility Engine:
+ * Calculates exact shippable module dimensions from actual rack count + end electrical/VESDA vestibule
+ * (e.g. 10.5m or 11.0m instead of forcing an oversized 15m or unshippable 24m shell!), enforces the
+ * site's Max Road Trailer Class (Playbook LAY-06), separates DLC Compute Modules from AC Support
+ * Modules cleanly, and positions discrete containers (Isolated) or side-by-side bays (Mated).
+ */
+export function designRightSizedMdcContainers(params: {
+  facility: PhysicalFacilityModel;
+  computeRackCount: number;
+  storageRackCount: number;
+  networkRackCount: number;
+  floorCduCount: number;
+  acHallItKw: number;
+  switchesAirCooled: boolean;
+  playbook?: AnchorPlaybookSet;
+}): MdcContainerPlanSummary {
+  const {
+    facility,
+    computeRackCount,
+    storageRackCount,
+    networkRackCount,
+    floorCduCount,
+    acHallItKw,
+    switchesAirCooled,
+    playbook,
+  } = params;
+
+  const specs = ensureFullRackSpecs(facility.rackSpecs);
+  const topology: 'isolated' | 'mated' =
+    facility.enclosureMode === 'mdc_mated_multi_module' ? 'mated' : 'isolated';
+  const maxClass = resolveEffectiveTrailerClass(facility, playbook);
+  const maxTrailer = TRAILER_COMPATIBILITY_CATALOG[maxClass];
+
+  // Calculate maximum single-row racks that fit inside the trailer length cap (leaving 2.0m vestibule/DB/VESDA + 0.4m walls)
+  const endPeripheryM = 2.2;
+  const wallAllowanceM = 0.4;
+  const dlcRackPitchM = specs.compute_dlc.widthM;
+  const maxDlcRacksPerMod = Math.max(
+    2,
+    Math.floor((maxTrailer.maxLengthM - endPeripheryM - wallAllowanceM) / dlcRackPitchM)
+  );
+
+  const totalDlcItems = Math.max(
+    1,
+    computeRackCount + Math.max(0, facility.phase2GrowthRacks) + floorCduCount
+  );
+  const dlcModuleCount = Math.max(1, Math.ceil(totalDlcItems / maxDlcRacksPerMod));
+  const balancedDlcRacksPerMod = Math.ceil(totalDlcItems / dlcModuleCount);
+
+  // Right-size DLC module length bottom-up in 0.5m increments (NEVER force oversized 15m/24m boxes!)
+  const rawDlcLen = balancedDlcRacksPerMod * dlcRackPitchM + endPeripheryM + wallAllowanceM;
+  const rightSizedDlcLengthM = Math.min(
+    maxTrailer.maxLengthM,
+    Math.max(6.0, Math.ceil(rawDlcLen * 2) / 2)
+  );
+  const neededDlcWidthM = Number(
+    (
+      specs.compute_dlc.depthM +
+      specs.compute_dlc.frontClearanceM +
+      specs.compute_dlc.rearClearanceM +
+      0.3
+    ).toFixed(1)
+  );
+  const rightSizedDlcWidthM = Math.min(maxTrailer.maxWidthM, Math.max(2.5, neededDlcWidthM));
+  const dlcHeightM = Math.min(maxTrailer.maxHeightM, Number((specs.compute_dlc.heightM + 0.9).toFixed(1)));
+
+  // AC Support Module(s): AC Network spines (if air-cooled) + AC Storage + MMR + Perimeter PACs!
+  const acNetRacks = switchesAirCooled ? Math.max(1, networkRackCount) : 0;
+  const totalAcRacks = Math.max(1, acNetRacks + storageRackCount + 1); // +1 MMR-01
+  const pacTotal = Math.max(2, resolvePerimeterPacCount(acHallItKw || totalAcRacks * 28));
+  const acRackPitchM = specs.network_switch.widthM;
+  const acPacBayReserveM = 2.4; // perimeter end/wall PAC bay
+  const maxAcRacksPerMod = Math.max(
+    2,
+    Math.floor((maxTrailer.maxLengthM - acPacBayReserveM - wallAllowanceM) / acRackPitchM)
+  );
+  const acModuleCount = Math.max(1, Math.ceil(totalAcRacks / maxAcRacksPerMod));
+  const balancedAcRacksPerMod = Math.ceil(totalAcRacks / acModuleCount);
+
+  // In Mated Multi-Module Hall, match AC bay length to DLC bay length so side-by-side bays mate flush!
+  const rawAcLen = balancedAcRacksPerMod * acRackPitchM + acPacBayReserveM + wallAllowanceM;
+  const rightSizedAcLengthM =
+    topology === 'mated'
+      ? rightSizedDlcLengthM
+      : Math.min(maxTrailer.maxLengthM, Math.max(6.0, Math.ceil(rawAcLen * 2) / 2));
+  const rightSizedAcWidthM = Math.min(
+    maxTrailer.maxWidthM,
+    Math.max(2.5, Number((specs.network_switch.depthM + 2.2).toFixed(1)))
+  );
+  const acHeightM = Math.min(maxTrailer.maxHeightM, 3.2);
+
+  const spacingM = Math.max(2.5, facility.mdcLand.containerSpacingM || 4.5);
+  const modules: MdcShippedContainerSpec[] = [];
+
+  // Build DLC Modules
+  for (let m = 0; m < dlcModuleCount; m++) {
+    const startIdx = m * balancedDlcRacksPerMod;
+    const countThis = Math.max(0, Math.min(balancedDlcRacksPerMod, totalDlcItems - startIdx));
+    const emptyT = Number((rightSizedDlcLengthM * rightSizedDlcWidthM * 0.24).toFixed(1));
+    const preloadedT = Number((emptyT + (countThis * specs.compute_dlc.typicalWeightKg) / 1000).toFixed(1));
+    const trailer = selectSmallestCompatibleTrailer(
+      rightSizedDlcLengthM,
+      rightSizedDlcWidthM,
+      dlcHeightM,
+      emptyT
+    );
+    const requiresRollIn = preloadedT > trailer.maxGrossWeightTonnes;
+
+    const canvasXM = 0;
+    const canvasYM =
+      topology === 'mated'
+        ? Number((m * rightSizedDlcWidthM).toFixed(2))
+        : Number((m * (rightSizedDlcWidthM + spacingM)).toFixed(2));
+
+    const bridgeToAcM =
+      topology === 'isolated'
+        ? Number((spacingM + 3.5 + m * (rightSizedDlcWidthM + spacingM) * 0.45).toFixed(1))
+        : 0;
+
+    modules.push({
+      moduleId: `DLC-MOD-${String(m + 1).padStart(2, '0')}`,
+      label:
+        topology === 'mated'
+          ? `DLC Bay ${m + 1} (${rightSizedDlcLengthM}×${rightSizedDlcWidthM}m)`
+          : `DLC-MOD-${String(m + 1).padStart(2, '0')} (${rightSizedDlcLengthM}×${rightSizedDlcWidthM}m)`,
+      role: 'dlc_compute',
+      zoneId: 'dlc_hall',
+      topology,
+      lengthM: rightSizedDlcLengthM,
+      widthM: rightSizedDlcWidthM,
+      heightM: dlcHeightM,
+      rackCount: countThis,
+      pacUnitCount: 0,
+      assignedRackIds: [],
+      emptyShellWeightTonnes: emptyT,
+      preloadedWeightTonnes: preloadedT,
+      requiresSiteRollIn: requiresRollIn,
+      recommendedTrailerClass: trailer.classId,
+      trailerShortLabel: trailer.shortLabel,
+      trailerPermitNote: requiresRollIn
+        ? `${trailer.shortLabel} (${emptyT}T shell; pre-loaded ${preloadedT}T > ${trailer.maxGrossWeightTonnes}T → ship racks separately & roll-in on site)`
+        : `${trailer.shortLabel} (pre-loaded ${preloadedT}T <= ${trailer.maxGrossWeightTonnes}T factory-integrated)`,
+      canvasXM,
+      canvasYM,
+      outdoorBridgeMetersToAc: bridgeToAcM,
+    });
+  }
+
+  // Build AC Support Module(s) — positioned across outdoor IP67 bridge (Isolated) OR bolted across insulated thermal partition (Mated)!
+  const matedDlcWidthM = Number((dlcModuleCount * rightSizedDlcWidthM).toFixed(2));
+  const isolatedBridgeGapM = Math.max(4.5, spacingM);
+
+  for (let a = 0; a < acModuleCount; a++) {
+    const startIdx = a * balancedAcRacksPerMod;
+    const countThis = Math.max(0, Math.min(balancedAcRacksPerMod, totalAcRacks - startIdx));
+    const pacsThis = Math.max(1, Math.ceil(pacTotal / acModuleCount));
+    const emptyT = Number((rightSizedAcLengthM * rightSizedAcWidthM * 0.22).toFixed(1));
+    const preloadedT = Number((emptyT + (countThis * 780 + pacsThis * 780) / 1000).toFixed(1));
+    const trailer = selectSmallestCompatibleTrailer(
+      rightSizedAcLengthM,
+      rightSizedAcWidthM,
+      acHeightM,
+      emptyT
+    );
+    const requiresRollIn = preloadedT > trailer.maxGrossWeightTonnes;
+
+    const canvasXM =
+      topology === 'mated'
+        ? 0
+        : Number((rightSizedDlcLengthM + isolatedBridgeGapM).toFixed(2));
+    const canvasYM =
+      topology === 'mated'
+        ? Number((matedDlcWidthM + a * rightSizedAcWidthM).toFixed(2))
+        : Number((a * (rightSizedAcWidthM + spacingM)).toFixed(2));
+
+    modules.push({
+      moduleId: `AC-MOD-${String(a + 1).padStart(2, '0')}`,
+      label:
+        topology === 'mated'
+          ? `AC Bay ${a + 1} (${rightSizedAcLengthM}×${rightSizedAcWidthM}m · Partitioned)`
+          : `AC-MOD-${String(a + 1).padStart(2, '0')} (${rightSizedAcLengthM}×${rightSizedAcWidthM}m)`,
+      role: 'ac_support',
+      zoneId: 'ac_hall',
+      topology,
+      lengthM: rightSizedAcLengthM,
+      widthM: rightSizedAcWidthM,
+      heightM: acHeightM,
+      rackCount: countThis,
+      pacUnitCount: pacsThis,
+      assignedRackIds: [],
+      emptyShellWeightTonnes: emptyT,
+      preloadedWeightTonnes: preloadedT,
+      requiresSiteRollIn: requiresRollIn,
+      recommendedTrailerClass: trailer.classId,
+      trailerShortLabel: trailer.shortLabel,
+      trailerPermitNote: requiresRollIn
+        ? `${trailer.shortLabel} (${emptyT}T shell; roll-in racks on site)`
+        : `${trailer.shortLabel} (pre-loaded ${preloadedT}T factory-integrated)`,
+      canvasXM,
+      canvasYM,
+      outdoorBridgeMetersToAc: 0,
+    });
+  }
+
+  const matedAcWidthM = Number((acModuleCount * rightSizedAcWidthM).toFixed(2));
+  const matedTotalWidthM = Number((matedDlcWidthM + matedAcWidthM).toFixed(2));
+  const dlcMods = modules.filter((x) => x.role === 'dlc_compute');
+  const avgOutdoorBridgeMeters =
+    topology === 'isolated' && dlcMods.length > 0
+      ? Number(
+          (
+            dlcMods.reduce((acc, m) => acc + m.outdoorBridgeMetersToAc, 0) / dlcMods.length
+          ).toFixed(1)
+        )
+      : 0;
+  const anyRollIn = modules.some((m) => m.requiresSiteRollIn);
+
+  const summaryLine =
+    topology === 'mated'
+      ? `Mated Multi-Module Hall: ${dlcModuleCount}× DLC Bays (${rightSizedDlcLengthM}×${rightSizedDlcWidthM}m) + Insulated Partition + ${acModuleCount}× AC Bay (${rightSizedAcLengthM}×${rightSizedAcWidthM}m) · Shipped on ${dlcMods[0]?.trailerShortLabel || maxTrailer.shortLabel}`
+      : `Isolated Containers: ${dlcModuleCount}× DLC (${rightSizedDlcLengthM}×${rightSizedDlcWidthM}m) + ${acModuleCount}× AC (${rightSizedAcLengthM}×${rightSizedAcWidthM}m) · ${avgOutdoorBridgeMeters}m avg IP67 fiber bridge · ${dlcMods[0]?.trailerShortLabel || maxTrailer.shortLabel}`;
+
+  return {
+    topology,
+    maxTrailerClassCap: maxClass,
+    dlcModuleCount,
+    acModuleCount,
+    totalShippedModules: modules.length,
+    modules,
+    matedLengthM: rightSizedDlcLengthM,
+    matedDlcWidthM,
+    matedAcWidthM,
+    matedTotalWidthM,
+    avgOutdoorBridgeMeters,
+    anyModuleRequiresSiteRollIn: anyRollIn,
+    summaryLine,
+  };
+}
+
+/**
+ * Generates a collision-free, 0.6m DC-tile-aligned, pillar-aware 2D physical rack layout across ALL 4 modes:
+ *  - BnM Single Mixed Hall (with Perimeter PACs locked to outer wall!)
+ *  - BnM Separate DLC Hall + AC Hall (DLC Compute in DLC Hall; AC Switches/Storage/MMR + Perimeter PACs in AC Hall!)
+ *  - MDC Isolated Standalone Containers (discrete right-sized DLC-MOD-01..N + AC-MOD-01..M modules!)
+ *  - MDC Mated Multi-Module Hall (side-by-side right-sized DLC Bays + Thermal Partition + Mated AC Bay!)
+ */
 export function autoArrangeFacilityRacks(params: {
   facility: PhysicalFacilityModel;
   computeRackCount: number;
   storageRackCount: number;
   networkRackCount: number;
-  cduRackCount: number;
+  cduRackCount?: number;
+  acHallItKw?: number;
   switchesAirCooled: boolean;
   spinePlacement: 'middle_of_row' | 'end_of_row';
   playbook?: AnchorPlaybookSet;
@@ -451,16 +921,24 @@ export function autoArrangeFacilityRacks(params: {
     computeRackCount,
     storageRackCount,
     networkRackCount,
-    cduRackCount,
+    acHallItKw = 240,
     switchesAirCooled,
     spinePlacement,
     playbook,
   } = params;
 
-  const egressM = getPlaybookRuleValue(playbook, 'LAY-02', 1.5);
+  const specs = ensureFullRackSpecs(facility.rackSpecs);
+  const cduTop = resolveEffectiveCduTopology(facility, playbook);
+  const floorCduCount =
+    params.cduRackCount !== undefined && cduTop === 'in_row_floor_cdu'
+      ? params.cduRackCount
+      : resolveFloorCduRackCount(computeRackCount, cduTop);
+
+  const isMdc =
+    facility.enclosureMode === 'mdc_isolated_containers' ||
+    facility.enclosureMode === 'mdc_mated_multi_module';
   const separateAcZone =
-    facility.enclosureMode === 'bnm_separate_dlc_ac' ||
-    facility.enclosureMode === 'mdc_isolated_containers';
+    facility.enclosureMode === 'bnm_separate_dlc_ac' || isMdc;
 
   const dlcQueue: Array<{
     rackId: string;
@@ -488,14 +966,14 @@ export function autoArrangeFacilityRacks(params: {
   }
   for (let i = 0; i < Math.max(0, facility.phase2GrowthRacks); i++) {
     dlcQueue.push({
-      rackId: `P2-C${String(i + 1).padStart(2, '0')}`,
+      rackId: `EXP-${String(i + 1).padStart(2, '0')}`,
       rackType: 'compute_dlc',
-      label: `P2-${i + 1}`,
+      label: `EXP-${String(i + 1).padStart(2, '0')}`,
       phaseTag: 'day2_reserved',
       coolingClass: 'dlc',
     });
   }
-  for (let i = 0; i < cduRackCount; i++) {
+  for (let i = 0; i < floorCduCount; i++) {
     dlcQueue.push({
       rackId: `CDU-${i + 1}`,
       rackType: 'cdu_cooling',
@@ -506,14 +984,14 @@ export function autoArrangeFacilityRacks(params: {
   }
 
   const effNetRacks = Math.max(1, networkRackCount);
-  const netGoesToAc = separateAcZone && switchesAirCooled;
+  const netGoesToAc = separateAcZone && (switchesAirCooled || isMdc);
   for (let i = 0; i < effNetRacks; i++) {
     const item = {
       rackId: `N${String(i + 1).padStart(2, '0')}`,
       rackType: 'network_switch' as const,
       label: `NET-${i + 1}`,
       phaseTag: 'day1_active' as const,
-      coolingClass: (switchesAirCooled ? 'ac' : 'dlc') as 'ac' | 'dlc',
+      coolingClass: (netGoesToAc || switchesAirCooled ? 'ac' : 'dlc') as 'ac' | 'dlc',
     };
     if (netGoesToAc) {
       acQueue.push(item);
@@ -547,37 +1025,147 @@ export function autoArrangeFacilityRacks(params: {
   if (separateAcZone) acQueue.push(mmrItem);
   else dlcQueue.push(mmrItem);
 
-  const placeInZone = (
+  // --- PATH A: MDC MODES (Right-Sized Discrete Containers OR Side-by-Side Mated Bays with Thermal Partition!) ---
+  if (isMdc) {
+    const mdcPlan = designRightSizedMdcContainers({
+      facility,
+      computeRackCount,
+      storageRackCount,
+      networkRackCount: effNetRacks,
+      floorCduCount,
+      acHallItKw,
+      switchesAirCooled: netGoesToAc || switchesAirCooled,
+      playbook,
+    });
+
+    const placed: PlacedFacilityRack[] = [];
+    const dlcMods = mdcPlan.modules.filter((m) => m.role === 'dlc_compute');
+    const acMods = mdcPlan.modules.filter((m) => m.role === 'ac_support');
+
+    // Place DLC racks neatly inside each right-sized DLC container/bay
+    let dlcIdx = 0;
+    dlcMods.forEach((mod, mIdx) => {
+      const count = mIdx === dlcMods.length - 1 ? dlcQueue.length - dlcIdx : Math.min(mod.rackCount, dlcQueue.length - dlcIdx);
+      const startX = 1.2; // leave electrical/VESDA vestibule at left end
+      const rowY = Number(((mod.widthM - specs.compute_dlc.depthM) / 2).toFixed(2));
+      let curX = startX;
+      for (let k = 0; k < count; k++) {
+        const it = dlcQueue[dlcIdx++];
+        if (!it) break;
+        const sp = specs[it.rackType];
+        placed.push({
+          rackId: it.rackId,
+          rackType: it.rackType,
+          label: it.label,
+          zoneId: 'dlc_hall',
+          xM: Number((mod.canvasXM + curX).toFixed(2)),
+          yM: Number((mod.canvasYM + rowY).toFixed(2)),
+          rotationDeg: 0,
+          phaseTag: it.phaseTag,
+          coolingClass: it.coolingClass,
+          rowIndex: mIdx,
+          slotIndexInRow: k,
+          moduleIndex: mIdx,
+          moduleId: mod.moduleId,
+        });
+        curX = Number((curX + sp.widthM).toFixed(2));
+      }
+    });
+
+    // Place AC racks + perimeter in-container PAC units inside each AC container/bay!
+    let acIdx = 0;
+    let pacSeq = 0;
+    acMods.forEach((mod, aIdx) => {
+      const count = aIdx === acMods.length - 1 ? acQueue.length - acIdx : Math.min(mod.rackCount, acQueue.length - acIdx);
+      const startX = 1.2;
+      const rowY = Number(((mod.widthM - specs.network_switch.depthM) / 2).toFixed(2));
+      let curX = startX;
+      for (let k = 0; k < count; k++) {
+        const it = acQueue[acIdx++];
+        if (!it) break;
+        const sp = specs[it.rackType];
+        placed.push({
+          rackId: it.rackId,
+          rackType: it.rackType,
+          label: it.label,
+          zoneId: 'ac_hall',
+          xM: Number((mod.canvasXM + curX).toFixed(2)),
+          yM: Number((mod.canvasYM + rowY).toFixed(2)),
+          rotationDeg: 0,
+          phaseTag: it.phaseTag,
+          coolingClass: it.coolingClass,
+          rowIndex: aIdx,
+          slotIndexInRow: k,
+          moduleIndex: aIdx,
+          moduleId: mod.moduleId,
+        });
+        curX = Number((curX + sp.widthM).toFixed(2));
+      }
+
+      // Mount perimeter PAC/CRAC unit strictly at the container end-wall periphery (NEVER inline inside rack row!)
+      for (let p = 0; p < Math.min(2, mod.pacUnitCount); p++) {
+        pacSeq += 1;
+        const pacX = p === 0 ? mod.lengthM - 1.2 : 0.2;
+        const pacY = Number(((mod.widthM - 2.2) / 2).toFixed(2));
+        placed.push({
+          rackId: `PAC-${String(pacSeq).padStart(2, '0')}`,
+          rackType: 'pac_crah',
+          label: `PAC-${pacSeq}`,
+          zoneId: 'ac_hall',
+          xM: Number((mod.canvasXM + Math.max(0.1, pacX)).toFixed(2)),
+          yM: Number((mod.canvasYM + Math.max(0.2, pacY)).toFixed(2)),
+          rotationDeg: 90,
+          phaseTag: 'day1_active',
+          coolingClass: 'ac',
+          rowIndex: -1,
+          slotIndexInRow: p,
+          moduleIndex: aIdx,
+          moduleId: mod.moduleId,
+        });
+      }
+    });
+
+    return placed;
+  }
+
+  // --- PATH B: BnM HALLS (Strict 0.6m DC Tile Grid Alignment + Perimeter-Locked PAC/CRAH Units!) ---
+  const egressM = snapToDcTileGrid(getPlaybookRuleValue(playbook, 'LAY-02', 1.8));
+
+  const placeInBnmZone = (
     items: typeof dlcQueue,
     zoneId: FacilityZoneId,
-    hall: HallZoneDimensions
+    hall: HallZoneDimensions,
+    pacCountForHall: number
   ): PlacedFacilityRack[] => {
     const placed: PlacedFacilityRack[] = [];
     const zoneObstructions = facility.obstructions.filter((o) => o.zoneId === zoneId);
-    const padX = Math.min(egressM, Math.max(0.8, hall.lengthM * 0.08));
-    const padY = Math.min(egressM, Math.max(0.8, hall.widthM * 0.08));
+    const padX = Math.max(DC_TILE_GRID_M * 2, Math.min(egressM, snapToDcTileGrid(hall.lengthM * 0.08)));
+    const padY = Math.max(DC_TILE_GRID_M * 2, Math.min(egressM, snapToDcTileGrid(hall.widthM * 0.1)));
+    const pacWallReserveY = pacCountForHall > 0 ? 1.8 : 0;
 
-    const maxRowPitchY =
-      facility.rackSpecs.compute_dlc.depthM +
-      facility.rackSpecs.compute_dlc.frontClearanceM +
-      facility.rackSpecs.compute_dlc.rearClearanceM;
+    // Row pitch snapped cleanly to 0.6m DC tiles so aisles are uniform & realistic!
+    const rawRowPitch =
+      specs.compute_dlc.depthM +
+      specs.compute_dlc.frontClearanceM +
+      specs.compute_dlc.rearClearanceM;
+    const rowPitchY = Math.max(3.0, Math.ceil(rawRowPitch / DC_TILE_GRID_M) * DC_TILE_GRID_M);
 
     let rowIdx = 0;
     let slotIdx = 0;
     let curX = padX;
-    let curY = padY;
+    let curY = snapToDcTileGrid(padY);
 
     const isBlocked = (x: number, y: number, w: number, d: number): boolean => {
       for (let i = 0; i < zoneObstructions.length; i++) {
         const ob = zoneObstructions[i];
-        if (rectsOverlap(x, y, w, d, ob.xM, ob.yM, ob.widthM, ob.depthM, 0.05)) return true;
+        if (rectsOverlap(x, y, w, d, ob.xM, ob.yM, ob.widthM, ob.depthM, 0.04)) return true;
       }
       return false;
     };
 
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      const sp = facility.rackSpecs[it.rackType] ?? facility.rackSpecs.compute_dlc;
+      const sp = specs[it.rackType] ?? specs.compute_dlc;
       const wM = sp.widthM;
       const dM = sp.depthM;
       const rotationDeg: 0 | 90 | 180 | 270 =
@@ -594,16 +1182,11 @@ export function autoArrangeFacilityRacks(params: {
           rowIdx += 1;
           slotIdx = 0;
           curX = padX;
-          curY = Number((padY + rowIdx * maxRowPitchY).toFixed(2));
+          curY = snapToDcTileGrid(padY + rowIdx * rowPitchY);
         }
         if (!isBlocked(curX, curY, wM, dM)) break;
-        curX = Number((curX + 0.4).toFixed(2));
+        curX = Number((curX + DC_TILE_GRID_M).toFixed(2));
       }
-
-      const modCap =
-        facility.enclosureMode === 'mdc_isolated_containers'
-          ? MDC_MODULE_CATALOG[facility.mdcLand.selectedModuleSize].maxRacks
-          : 12;
 
       placed.push({
         rackId: it.rackId,
@@ -617,24 +1200,134 @@ export function autoArrangeFacilityRacks(params: {
         coolingClass: it.coolingClass,
         rowIndex: rowIdx,
         slotIndexInRow: slotIdx,
-        moduleIndex:
-          facility.enclosureMode === 'mdc_isolated_containers' ||
-          facility.enclosureMode === 'mdc_mated_multi_module'
-            ? Math.floor(i / Math.max(1, modCap))
-            : undefined,
       });
 
-      curX = Number((curX + wM + 0.05).toFixed(2));
+      // Butt flush along row (zero misaligned gaps!)
+      curX = Number((curX + wM).toFixed(2));
       slotIdx += 1;
+    }
+
+    // Place Perimeter PAC / CRAH Units strictly along the bottom perimeter wall (never inline in rack rows!)
+    if (pacCountForHall > 0) {
+      const pacSp = specs.pac_crah;
+      const usableSpan = Math.max(pacSp.widthM, hall.lengthM - padX * 2);
+      const step = Math.max(pacSp.widthM + 0.6, usableSpan / Math.max(1, pacCountForHall));
+      const wallY = Number(Math.max(0.2, hall.widthM - pacSp.depthM - 0.15).toFixed(2));
+      for (let p = 0; p < pacCountForHall; p++) {
+        const px = snapToDcTileGrid(
+          Math.min(hall.lengthM - pacSp.widthM - 0.2, padX + p * step)
+        );
+        if (wallY > 0 && pacWallReserveY > 0) {
+          placed.push({
+            rackId: `PAC-${String(p + 1).padStart(2, '0')}`,
+            rackType: 'pac_crah',
+            label: `PAC-${p + 1}`,
+            zoneId,
+            xM: px,
+            yM: wallY,
+            rotationDeg: 0,
+            phaseTag: 'day1_active',
+            coolingClass: 'ac',
+            rowIndex: -1,
+            slotIndexInRow: p,
+          });
+        }
+      }
     }
 
     return placed;
   };
 
-  const placedDlc = placeInZone(dlcQueue, 'dlc_hall', facility.dlcHall);
-  const placedAc = separateAcZone ? placeInZone(acQueue, 'ac_hall', facility.acHall) : [];
+  const pacCountAcHall = resolvePerimeterPacCount(acHallItKw);
+  const placedDlc = placeInBnmZone(
+    dlcQueue,
+    'dlc_hall',
+    facility.dlcHall,
+    separateAcZone ? 0 : pacCountAcHall
+  );
+  const placedAc = separateAcZone
+    ? placeInBnmZone(acQueue, 'ac_hall', facility.acHall, Math.max(2, pacCountAcHall))
+    : [];
 
   return [...placedDlc, ...placedAc];
+}
+
+/**
+ * Validates a proposed drag-drop coordinate on the 2D floor plan against tile alignment,
+ * hall bounds, pillar/obstruction overlap, rack collisions, and perimeter-only PAC rules.
+ */
+export function validateRackDrop(params: {
+  facility: PhysicalFacilityModel;
+  rack: PlacedFacilityRack;
+  proposedXM: number;
+  proposedYM: number;
+  proposedZoneId: FacilityZoneId;
+  allRacks: PlacedFacilityRack[];
+}): { valid: boolean; snappedXM: number; snappedYM: number; reason?: string } {
+  const { facility, rack, proposedXM, proposedYM, proposedZoneId, allRacks } = params;
+  const specs = ensureFullRackSpecs(facility.rackSpecs);
+  const sp = specs[rack.rackType] ?? specs.compute_dlc;
+  const fp = getEffectiveRackFootprintM({ ...rack, zoneId: proposedZoneId }, specs);
+  const hall = proposedZoneId === 'ac_hall' ? facility.acHall : facility.dlcHall;
+
+  let sx = snapToDcTileGrid(Math.max(0, proposedXM));
+  let sy = snapToDcTileGrid(Math.max(0, proposedYM));
+
+  // Perimeter-only PAC/CRAH units snap strictly to the nearest perimeter wall!
+  if (sp.perimeterOnly) {
+    const distTop = sy;
+    const distBot = Math.abs(hall.widthM - fp.dM - sy);
+    const distLeft = sx;
+    const distRight = Math.abs(hall.lengthM - fp.wM - sx);
+    const m = Math.min(distTop, distBot, distLeft, distRight);
+    if (m === distTop) sy = 0.15;
+    else if (m === distBot) sy = Number(Math.max(0.15, hall.widthM - fp.dM - 0.15).toFixed(2));
+    else if (m === distLeft) sx = 0.15;
+    else sx = Number(Math.max(0.15, hall.lengthM - fp.wM - 0.15).toFixed(2));
+  } else {
+    // Row-lock magnetism: if dropped within 0.35m of another rack's row Y, lock flush to that row!
+    for (let i = 0; i < allRacks.length; i++) {
+      const other = allRacks[i];
+      if (other.rackId === rack.rackId || other.zoneId !== proposedZoneId || other.rackType === 'pac_crah') {
+        continue;
+      }
+      if (Math.abs(other.yM - sy) <= 0.35) {
+        sy = other.yM;
+        break;
+      }
+    }
+  }
+
+  // Check pillar/obstruction collision
+  const obs = facility.obstructions.filter((o) => o.zoneId === proposedZoneId);
+  for (let i = 0; i < obs.length; i++) {
+    const ob = obs[i];
+    if (rectsOverlap(sx, sy, fp.wM, fp.dM, ob.xM, ob.yM, ob.widthM, ob.depthM, 0.02)) {
+      return {
+        valid: false,
+        snappedXM: sx,
+        snappedYM: sy,
+        reason: `Blocked by ${ob.label} obstruction`,
+      };
+    }
+  }
+
+  // Check overlap with other placed racks
+  for (let i = 0; i < allRacks.length; i++) {
+    const other = allRacks[i];
+    if (other.rackId === rack.rackId || other.zoneId !== proposedZoneId) continue;
+    const ofp = getEffectiveRackFootprintM(other, specs);
+    if (rectsOverlap(sx, sy, fp.wM, fp.dM, other.xM, other.yM, ofp.wM, ofp.dM, 0.02)) {
+      return {
+        valid: false,
+        snappedXM: sx,
+        snappedYM: sy,
+        reason: `Overlaps ${other.label}`,
+      };
+    }
+  }
+
+  return { valid: true, snappedXM: sx, snappedYM: sy };
 }
 
 export function evaluatePhysicalFacility(params: {
@@ -642,23 +1335,31 @@ export function evaluatePhysicalFacility(params: {
   playbook?: AnchorPlaybookSet;
 }): PhysicalFacilityEvaluation {
   const { facility, playbook } = params;
+  const specs = ensureFullRackSpecs(facility.rackSpecs);
   const findings: FacilityValidationFinding[] = [];
   const slabLimit = getPlaybookRuleValue(playbook, 'LAY-03', 1500);
   const enforceNet02 = isPlaybookRuleEnabled(playbook, 'NET-02');
   const inRackImpact = getInRackSwitchCascadeImpact(facility.inRackSwitchMode, playbook);
+  const cduTopology = resolveEffectiveCduTopology(facility, playbook);
 
-  const separateAcZone =
-    facility.enclosureMode === 'bnm_separate_dlc_ac' ||
-    facility.enclosureMode === 'mdc_isolated_containers';
+  const isMdc =
+    facility.enclosureMode === 'mdc_isolated_containers' ||
+    facility.enclosureMode === 'mdc_mated_multi_module';
+  const separateAcZone = facility.enclosureMode === 'bnm_separate_dlc_ac' || isMdc;
 
-  const day1Racks = facility.placedRacks.filter((r) => r.phaseTag === 'day1_active');
+  const day1ItRacks = facility.placedRacks.filter(
+    (r) => r.phaseTag === 'day1_active' && r.rackType !== 'pac_crah'
+  );
   const phase2Racks = facility.placedRacks.filter((r) => r.phaseTag === 'day2_reserved');
+  const perimeterPacCount = facility.placedRacks.filter((r) => r.rackType === 'pac_crah').length;
+  const floorCduCount = facility.placedRacks.filter((r) => r.rackType === 'cdu_cooling').length;
 
   let overflowRackCount = 0;
   let collisionCount = 0;
   let pillarConflictCount = 0;
   let clearanceWarningCount = 0;
   let acInDlcViolationCount = 0;
+  let pacInlineViolationCount = 0;
   let totalWeightKg = 0;
   let heaviestRackKg = 0;
 
@@ -670,8 +1371,8 @@ export function evaluatePhysicalFacility(params: {
   for (let i = 0; i < facility.placedRacks.length; i++) {
     const r = facility.placedRacks[i];
     const hall = r.zoneId === 'ac_hall' ? facility.acHall : facility.dlcHall;
-    const fp = getEffectiveRackFootprintM(r, facility.rackSpecs);
-    const sp = facility.rackSpecs[r.rackType] ?? facility.rackSpecs.compute_dlc;
+    const fp = getEffectiveRackFootprintM(r, specs);
+    const sp = specs[r.rackType] ?? specs.compute_dlc;
     const rackKg =
       sp.typicalWeightKg +
       (r.rackType === 'compute_dlc' ? inRackImpact.addedSwitchKgPerComputeRack : 0);
@@ -680,14 +1381,26 @@ export function evaluatePhysicalFacility(params: {
     }
     if (rackKg > heaviestRackKg) heaviestRackKg = rackKg;
 
-    const outOfBounds =
-      r.xM < 0 ||
-      r.yM < 0 ||
-      r.xM + fp.wM > hall.lengthM + 0.05 ||
-      r.yM + fp.dM > hall.widthM + 0.05;
-    if (outOfBounds && r.phaseTag === 'day1_active') {
-      overflowRackCount += 1;
-      overflowIds.push(r.rackId);
+    if (!isMdc && r.rackType !== 'pac_crah' && r.phaseTag === 'day1_active') {
+      const outOfBounds =
+        r.xM < 0 ||
+        r.yM < 0 ||
+        r.xM + fp.wM > hall.lengthM + 0.05 ||
+        r.yM + fp.dM > hall.widthM + 0.05;
+      if (outOfBounds) {
+        overflowRackCount += 1;
+        overflowIds.push(r.rackId);
+      }
+    }
+
+    // Verify perimeter-only PAC units are actually along the wall periphery (not dropped inside IT rows)
+    if (!isMdc && r.rackType === 'pac_crah') {
+      const nearWall =
+        r.xM <= 0.6 ||
+        r.yM <= 0.6 ||
+        r.xM + fp.wM >= hall.lengthM - 0.6 ||
+        r.yM + fp.dM >= hall.widthM - 0.6;
+      if (!nearWall) pacInlineViolationCount += 1;
     }
 
     const zoneObs = facility.obstructions.filter((o) => o.zoneId === r.zoneId);
@@ -714,11 +1427,11 @@ export function evaluatePhysicalFacility(params: {
     for (let j = i + 1; j < facility.placedRacks.length; j++) {
       const b = facility.placedRacks[j];
       if (b.zoneId !== r.zoneId) continue;
-      const bfp = getEffectiveRackFootprintM(b, facility.rackSpecs);
+      const bfp = getEffectiveRackFootprintM(b, specs);
       if (rectsOverlap(r.xM, r.yM, fp.wM, fp.dM, b.xM, b.yM, bfp.wM, bfp.dM, 0.02)) {
         collisionCount += 1;
         collisionIds.push(`${r.rackId}/${b.rackId}`);
-      } else {
+      } else if (r.rackType !== 'pac_crah' && b.rackType !== 'pac_crah') {
         const xOverlap = r.xM < b.xM + bfp.wM - 0.1 && r.xM + fp.wM > b.xM + 0.1;
         if (xOverlap) {
           const gapY = Math.max(b.yM - (r.yM + fp.dM), r.yM - (b.yM + bfp.dM));
@@ -737,17 +1450,14 @@ export function evaluatePhysicalFacility(params: {
     : 0;
   const activeFootprintAreaM2 = Math.max(
     1,
-    day1Racks.reduce((acc, r) => {
-      const fp = getEffectiveRackFootprintM(r, facility.rackSpecs);
+    day1ItRacks.reduce((acc, r) => {
+      const fp = getEffectiveRackFootprintM(r, specs);
       return acc + fp.wM * (fp.dM + (fp.frontM + fp.rearM) * 0.5);
     }, 0)
   );
   const effectiveSlabLoadKgPerM2 = Math.round(totalWeightKg / activeFootprintAreaM2);
 
-  const tallestRackM = Math.max(
-    facility.rackSpecs.compute_dlc.heightM,
-    facility.rackSpecs.network_switch.heightM
-  );
+  const tallestRackM = Math.max(specs.compute_dlc.heightM, specs.network_switch.heightM);
   const verticalStackRequiredM = Number(
     (facility.raisedFloorHeightM + tallestRackM + facility.overheadContainmentM).toFixed(2)
   );
@@ -758,7 +1468,7 @@ export function evaluatePhysicalFacility(params: {
     facility.floorLevel === 0 ||
     (facility.freightLiftCapacityKg >= heaviestRackKg &&
       facility.freightLiftHeightM >= tallestRackM + 0.1 &&
-      facility.freightLiftWidthM >= facility.rackSpecs.compute_dlc.widthM + 0.4);
+      facility.freightLiftWidthM >= specs.compute_dlc.widthM + 0.4);
 
   const verticalCableLegMeters =
     facility.cableRoutingMode === 'underfloor_plenum' && facility.raisedFloorHeightM >= 0.45
@@ -778,7 +1488,7 @@ export function evaluatePhysicalFacility(params: {
       ruleId: 'LAY-01',
       severity: 'violation',
       headline: `${overflowRackCount} Day-1 rack(s) overflow hall bounds`,
-      detail: `Hall fits ${day1Racks.length - overflowRackCount} of ${day1Racks.length} required racks. Expand hall length/width, move spines to AC Hall, or click Auto-Refit.`,
+      detail: `Hall fits ${day1ItRacks.length - overflowRackCount} of ${day1ItRacks.length} required racks. Expand hall dimensions or click Auto-Refit.`,
       rackIds: overflowIds,
     });
   } else {
@@ -786,8 +1496,8 @@ export function evaluatePhysicalFacility(params: {
       id: 'find-fit-ok',
       ruleId: 'LAY-01',
       severity: 'pass',
-      headline: `All ${day1Racks.length} Day-1 racks fit inside floor envelope (+${phase2Racks.length} Day-2 shell)`,
-      detail: `Validated with per-rack front/rear clearances (${facility.rackSpecs.compute_dlc.frontClearanceM}m / ${facility.rackSpecs.compute_dlc.rearClearanceM}m).`,
+      headline: `All ${day1ItRacks.length} Day-1 IT racks fit cleanly on 0.6m DC tile grid${perimeterPacCount > 0 ? ` (+${perimeterPacCount} perimeter PACs)` : ''}${phase2Racks.length > 0 ? ` (+${phase2Racks.length} EXP shells)` : ''}`,
+      detail: `Validated with per-rack front/rear clearances (${specs.compute_dlc.frontClearanceM}m / ${specs.compute_dlc.rearClearanceM}m) · CDU mode: ${cduTopology.replace(/_/g, ' ')}.`,
     });
   }
 
@@ -810,6 +1520,15 @@ export function evaluatePhysicalFacility(params: {
       detail: `Overlapping pairs: ${collisionIds.slice(0, 4).join(', ')}.`,
     });
   }
+  if (pacInlineViolationCount > 0) {
+    findings.push({
+      id: 'find-pac-periph',
+      ruleId: 'LAY-02',
+      severity: 'violation',
+      headline: `${pacInlineViolationCount} PAC/CRAH unit(s) not on hall periphery`,
+      detail: `Perimeter PAC/CRAH units must stay along outer walls — never lined inside compute/network rows.`,
+    });
+  }
   if (clearanceWarningCount > 0) {
     findings.push({
       id: 'find-clearance',
@@ -829,7 +1548,7 @@ export function evaluatePhysicalFacility(params: {
       rackIds: acInDlcIds,
     });
   }
-  if (!verticalClearanceOk) {
+  if (!verticalClearanceOk && !isMdc) {
     findings.push({
       id: 'find-height',
       ruleId: 'LAY-02',
@@ -838,7 +1557,7 @@ export function evaluatePhysicalFacility(params: {
       detail: `Raised floor (${facility.raisedFloorHeightM}m) + ${tallestRackM}m rack + ${facility.overheadContainmentM}m overhead containment exceeds hall ceiling.`,
     });
   }
-  if (!freightLiftOk) {
+  if (!freightLiftOk && !isMdc) {
     findings.push({
       id: 'find-lift',
       ruleId: 'LAY-03',
@@ -864,16 +1583,27 @@ export function evaluatePhysicalFacility(params: {
     mdc_mated_multi_module: 'MDC — Mated Multi-Module Hall (Joined Bays)',
   };
 
+  const cduLabels: Record<CduDeploymentTopology, string> = {
+    integrated_in_rack: 'Integrated In-Rack CDUs (0 Floor CDU Racks)',
+    in_row_floor_cdu: 'In-Row Floor-Standing CDU Racks',
+    centralized_plant_skid: 'Centralized Plant / Corridor CDU Skid',
+  };
+
   return {
     enclosureModeLabel: modeLabels[facility.enclosureMode],
-    totalRequiredDay1Racks: day1Racks.length,
-    fittedDay1Racks: Math.max(0, day1Racks.length - overflowRackCount),
+    cduTopology,
+    cduTopologyLabel: cduLabels[cduTopology],
+    totalRequiredDay1Racks: day1ItRacks.length,
+    fittedDay1Racks: Math.max(0, day1ItRacks.length - overflowRackCount),
     overflowRackCount,
     phase2ReservedRacks: phase2Racks.length,
+    perimeterPacCount,
+    floorCduCount,
     collisionCount,
     pillarConflictCount,
     clearanceWarningCount,
     acInDlcViolationCount,
+    pacInlineViolationCount,
     dlcHallAreaM2,
     acHallAreaM2,
     effectiveSlabLoadKgPerM2,
@@ -943,6 +1673,7 @@ export function evaluateMdcLandPlan(params: {
 
   sizes.forEach((sz) => {
     const spec = MDC_MODULE_CATALOG[sz];
+    const tr = selectSmallestCompatibleTrailer(spec.lengthM, spec.widthM, spec.heightM, spec.lengthM * spec.widthM * 0.24);
     topologies.forEach((topo) => {
       const day1Mods = Math.max(1, Math.ceil(effMw / spec.capacityMw));
       const p2Mods = Math.max(0, Math.ceil((day1Mods * mdcLand.phase2GrowthPct) / 100));
@@ -973,7 +1704,7 @@ export function evaluateMdcLandPlan(params: {
       if (topo === 'isolated' && day1Mods === 1) score += 5;
 
       const verdictNote = fitsOnNetLand
-        ? `Fits cleanly (${landUtilizationPct}% of net compute land): ${day1Mods}× Day-1 + ${p2Mods}× Phase-2${acSupportModulesNeeded > 0 ? ` + ${acSupportModulesNeeded}× AC Support` : ''}.`
+        ? `Fits cleanly (${landUtilizationPct}% of net compute land · ${tr.shortLabel}): ${day1Mods}× Day-1 + ${p2Mods}× Phase-2${acSupportModulesNeeded > 0 ? ` + ${acSupportModulesNeeded}× AC Support` : ''}.`
         : `Overflows net buildable compute area by ${Math.round(computeFootprintNeededM2 - netBuildableComputeAreaM2)} m² (${landUtilizationPct}%).`;
 
       candidates.push({
@@ -994,6 +1725,7 @@ export function evaluateMdcLandPlan(params: {
         fitsOnNetLand,
         landUtilizationPct,
         outdoorFiberBridgeM,
+        trailerShortLabel: tr.shortLabel,
         recommendationScore: score,
         verdictNote,
       });
@@ -1005,7 +1737,7 @@ export function evaluateMdcLandPlan(params: {
   const fitsDay1Mandate = candidates.some((c) => c.fitsOnNetLand);
 
   const headlineSummary = fitsDay1Mandate
-    ? `Gross ${grossLandAreaM2.toLocaleString()} m² (${grossLandAcres} ac) → Net ${netBuildableComputeAreaM2.toLocaleString()} m² compute buildable. Recommended: ${recommendedOption.day1ModulesNeeded}× ${recommendedOption.moduleLabel} (${recommendedOption.topologyLabel}) + ${recommendedOption.phase2ModulesPlanned} Phase-2 bays.`
+    ? `Gross ${grossLandAreaM2.toLocaleString()} m² (${grossLandAcres} ac) → Net ${netBuildableComputeAreaM2.toLocaleString()} m² compute buildable. Recommended: ${recommendedOption.day1ModulesNeeded}× ${recommendedOption.moduleLabel} (${recommendedOption.topologyLabel} · ${recommendedOption.trailerShortLabel}) + ${recommendedOption.phase2ModulesPlanned} Phase-2 bays.`
     : `Land constraint alert: Net buildable compute area (${netBuildableComputeAreaM2.toLocaleString()} m²) is tight for ${effMw} MW + ${mdcLand.phase2GrowthPct}% Phase-2 growth. Increase plot size or reduce Phase-2 reserve.`;
 
   return {

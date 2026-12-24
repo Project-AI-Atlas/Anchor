@@ -7,8 +7,11 @@ import {
 import {
   autoArrangeFacilityRacks,
   createDefaultPhysicalFacilityModel,
+  designRightSizedMdcContainers,
   evaluateMdcLandPlan,
   evaluatePhysicalFacility,
+  snapToDcTileGrid,
+  validateRackDrop,
 } from './physicalFacilityModel';
 import { STARTER_ANCHOR_PLAYBOOK } from './playbooksEngine';
 import {
@@ -186,5 +189,84 @@ describe('Phase B4 Step 2A — Shared PhysicalFacilityModel, 2D Pillar Layout, M
     });
     expect(updated.physicalFacility?.enclosureMode).toBe('bnm_separate_dlc_ac');
     expect(updated.physicalFacility?.interZoneCorridorMeters).toBe(22);
+  });
+
+  it('Step 2A-v2: defaults to integrated in-rack CDUs (0 floor CDUs), places perimeter PACs, right-sizes shippable MDC containers by trailer class, enforces 0.6m tile grid & refreshes layout immediately on mode switch', () => {
+    const ws = createBlankDealWorkspace('Step 2A-v2 Layout Realism');
+    let branch = updateIntakeLedgerAndSync(ws.branches[0], {
+      locationCity: 'Dharamshala, Himachal',
+      totalFacilityMw: 10,
+      pueMode: 'pue_ratio',
+      pueValue: 1.2,
+      slaAllowancePct: 10,
+      workloadBuckets: [{ label: 'MaaS', sharePct: 100 }],
+      acceleratorPresetId: 'vr_nvl4_265kw',
+      gpusPerRack: 80,
+      kwPerRack: 265,
+    });
+
+    // 1. Default CDU topology is integrated_in_rack -> 0 standalone floor CDU racks & 0 opt-in EXP shells
+    const defFac = createDefaultPhysicalFacilityModel(STARTER_ANCHOR_PLAYBOOK);
+    expect(defFac.cduTopology).toBe('integrated_in_rack');
+    expect(defFac.phase2GrowthRacks).toBe(0);
+
+    // 2. Switching midway to Separate DLC + AC Hall immediately refreshes placedRacks into both zones with perimeter PACs!
+    branch = updatePhysicalFacilityAndSync(branch, {
+      enclosureMode: 'bnm_separate_dlc_ac',
+      interZoneCorridorMeters: 20,
+    });
+    const sepRacks = branch.physicalFacility!.placedRacks;
+    expect(sepRacks.some((r) => r.zoneId === 'dlc_hall' && r.rackType === 'compute_dlc')).toBe(true);
+    expect(sepRacks.some((r) => r.zoneId === 'ac_hall' && r.rackType === 'network_switch')).toBe(true);
+    expect(sepRacks.some((r) => r.rackType === 'cdu_cooling')).toBe(false);
+    expect(sepRacks.some((r) => r.zoneId === 'ac_hall' && r.rackType === 'pac_crah')).toBe(true);
+    expect(sepRacks.some((r) => r.label.startsWith('P2-'))).toBe(false);
+
+    // 3. Right-sized MDC Containers respect Class 3 Trailer cap (<= 12.2m, NEVER an unshippable 24m box!)
+    //    and right-size down to ~10-11m when fewer racks fit!
+    const smallMdcPlan = designRightSizedMdcContainers({
+      facility: { ...defFac, enclosureMode: 'mdc_isolated_containers', maxTrailerClass: 3 },
+      computeRackCount: 8,
+      storageRackCount: 2,
+      networkRackCount: 2,
+      floorCduCount: 0,
+      acHallItKw: 180,
+      switchesAirCooled: true,
+      playbook: STARTER_ANCHOR_PLAYBOOK,
+    });
+    const smallDlcMod = smallMdcPlan.modules.find((m) => m.role === 'dlc_compute')!;
+    expect(smallDlcMod.lengthM).toBeLessThanOrEqual(11.0);
+    expect(smallDlcMod.lengthM).toBeGreaterThanOrEqual(9.5);
+    expect(smallMdcPlan.acModuleCount).toBeGreaterThanOrEqual(1);
+    expect(smallMdcPlan.avgOutdoorBridgeMeters).toBeGreaterThan(0);
+
+    // Full 28-rack 10MW site splits into multiple shippable <=12.2m modules (never 24m!)
+    const fullMdcPlan = designRightSizedMdcContainers({
+      facility: { ...defFac, enclosureMode: 'mdc_mated_multi_module', maxTrailerClass: 3 },
+      computeRackCount: 28,
+      storageRackCount: 4,
+      networkRackCount: 3,
+      floorCduCount: 0,
+      acHallItKw: 320,
+      switchesAirCooled: true,
+      playbook: STARTER_ANCHOR_PLAYBOOK,
+    });
+    expect(fullMdcPlan.dlcModuleCount).toBeGreaterThanOrEqual(3);
+    expect(fullMdcPlan.matedLengthM).toBeLessThanOrEqual(12.2);
+    expect(fullMdcPlan.acModuleCount).toBeGreaterThanOrEqual(1);
+
+    // 4. 0.6m DC Tile Grid snapping & collision drop rejection
+    expect(snapToDcTileGrid(1.15)).toBe(1.2);
+    const firstRack = sepRacks.find((r) => r.rackId === 'C01')!;
+    const secondRack = sepRacks.find((r) => r.rackId === 'C02')!;
+    const blockedDrop = validateRackDrop({
+      facility: branch.physicalFacility!,
+      rack: firstRack,
+      proposedXM: secondRack.xM,
+      proposedYM: secondRack.yM,
+      proposedZoneId: secondRack.zoneId,
+      allRacks: sepRacks,
+    });
+    expect(blockedDrop.valid).toBe(false);
   });
 });

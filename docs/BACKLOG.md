@@ -1,6 +1,6 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 17.6)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 17.7)
 
-Last Updated: 2026-12-24 (Rev 17.5 — Drop 1 / Step 2A Shipped: Playbook Rules LAY-01..05 & NET-05..07, MDC Campus Land Master-Planner & Auto Container-Size Optimizer, 2D Customer Blueprint Upload & Drag-Drop Rack Layout with Provisional-to-Exact Waterfall, In-Rack DLC Switches, Bandwidth-Driven L1/L2/L3 Switch & 1m..50m Copper/Fiber BOM, Independent 3D Network Logical Twin & 3D AC/DLC Physical Walkthrough with 6-ft Human Avatar, Wave D Export Factory, and Post-B5 Yantra Voice SDK Extraction)
+Last Updated: 2026-12-24 (Rev 17.7 — Step 2A-v2 Shipped: Right-Sized Trailer-Compatible MDC Containers, Integrated In-Rack CDUs [MDC-03], Perimeter PACs, 0.6m DC Tile Grid Snap, Zoom & 20-Step Undo/Redo; Drop 1 Complete: Playbook Rules LAY-01..05 & NET-05..07, MDC Campus Land Master-Planner & Auto Container-Size Optimizer, 2D Customer Blueprint Upload & Drag-Drop Rack Layout with Provisional-to-Exact Waterfall, In-Rack DLC Switches, Bandwidth-Driven L1/L2/L3 Switch & 1m..50m Copper/Fiber BOM, Independent 3D Network Logical Twin & 3D AC/DLC Physical Walkthrough with 6-ft Human Avatar, Wave D Export Factory, and Post-B5 Yantra Voice SDK Extraction)
 
 ---
 
