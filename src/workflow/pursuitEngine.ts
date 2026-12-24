@@ -45,6 +45,14 @@ import type {
   UpstreamHandoffDigest,
 } from './pursuitTypes';
 
+let _pursuitEngineUidSeq = 0;
+function nextPursuitUid(prefix: string, suffix?: string): string {
+  _pursuitEngineUidSeq += 1;
+  return suffix
+    ? `${prefix}-${Date.now()}-${_pursuitEngineUidSeq}-${suffix}`
+    : `${prefix}-${Date.now()}-${_pursuitEngineUidSeq}`;
+}
+
 export const AGENT_DAG_SPECS: AgentSpecDefinition[] = [
   {
     agentId: 'role_12_research',
@@ -348,7 +356,7 @@ export function freezeRequirementsAndInjectMemory(
   }
 
   next.commentary.push({
-    id: `cm-${Date.now()}-freeze`,
+    id: nextPursuitUid('cm', 'freeze'),
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'agent_handoff',
@@ -362,7 +370,7 @@ export function freezeRequirementsAndInjectMemory(
   });
 
   next.changeLog.unshift({
-    id: `cl-${Date.now()}-freeze`,
+    id: nextPursuitUid('cl', 'freeze'),
     versionTag: next.pursuitVersionTag,
     timestamp: now,
     layer: 'lifecycle',
@@ -1298,7 +1306,7 @@ export function stepNextAgentWave(branch: PursuitBranchPayload): {
   ).map((s) => s.shortTitle);
 
   next.commentary.push({
-    id: `cm-${Date.now()}-${targetWave}`,
+    id: nextPursuitUid('cm', targetWave),
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'agent_handoff',
@@ -1416,7 +1424,7 @@ export function issuePrincipalReworkDirective(
   next.designDocument.cosCompiledMarkdown = null;
 
   next.commentary.push({
-    id: `cm-${Date.now()}-rework`,
+    id: nextPursuitUid('cm', 'rework'),
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'principal_impact',
@@ -1484,7 +1492,7 @@ export function previewMidPursuitChange(
       : `Selective Blast-Radius Analysis (${proposal.layer.toUpperCase()} change): ${untouchedAgents.length} specialist track(s) remain VALID and untouched; ${invalidatedAgentsInOrder.length} track(s) transition to OUT_OF_SYNC in DAG sequence (${invalidatedAgentsInOrder.map((a) => getAgentSpec(a).wbsCode).join(' -> ')}).`;
 
   next.stagedImpactReport = {
-    id: `imp-${Date.now()}`,
+    id: nextPursuitUid('imp'),
     createdAt: now,
     proposal,
     basePursuitVersion: next.pursuitVersionTag,
@@ -1498,7 +1506,7 @@ export function previewMidPursuitChange(
   };
 
   next.commentary.push({
-    id: `cm-${Date.now()}-impact-preview`,
+    id: nextPursuitUid('cm', 'impact-preview'),
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'principal_impact',
@@ -1605,7 +1613,7 @@ export function applyStagedChangeToBranch(
   next.stagedImpactReport = null;
 
   next.changeLog.unshift({
-    id: `cl-${Date.now()}`,
+    id: nextPursuitUid('cl'),
     versionTag: next.pursuitVersionTag,
     timestamp: now,
     layer: proposal.layer,
@@ -1615,7 +1623,7 @@ export function applyStagedChangeToBranch(
   });
 
   next.commentary.push({
-    id: `cm-${Date.now()}-commit`,
+    id: nextPursuitUid('cm', 'commit'),
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'agent_handoff',
@@ -1711,7 +1719,7 @@ export function finalizeProposalWithCoS(
   next.designDocument.cosCompiledForView = viewMode;
 
   next.commentary.push({
-    id: `cm-${Date.now()}-cos`,
+    id: nextPursuitUid('cm', 'cos'),
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'cos_milestone',
@@ -1735,7 +1743,7 @@ export function processUnstructuredCommentaryTurn(
   const low = clean.toLowerCase();
   const now = new Date().toISOString();
 
-  const userTurnId = `cm-${Date.now()}-user`;
+  const userTurnId = nextPursuitUid('cm', 'user');
   const curLedgerPreview =
     next.intakeLedger ?? createEmptyIntakeLedger(next.strategy.clientName, 'ai_factory');
   const previewExt = extractIntakeLedgerPatchFromUtterance(clean, curLedgerPreview);
@@ -1885,7 +1893,7 @@ export function processUnstructuredCommentaryTurn(
             : `Recorded${reqTag}. Ready to run Step-by-Step Calculation or Freeze Requirements.`;
 
     next.commentary.push({
-      id: `cm-${Date.now()}-reply`,
+      id: nextPursuitUid('cm', 'reply'),
       timestamp: now,
       pursuitVersionTag: next.pursuitVersionTag,
       kind: 'agent_consultative',
@@ -2077,7 +2085,7 @@ export function updateStrategyPhysicsAndRipple(
       next.designDocument.principalCoherenceStatus = 'rework_required';
       next.designDocument.cosCompiledMarkdown = null;
       next.changeLog.unshift({
-        id: `cl-${Date.now()}-phys`,
+        id: nextPursuitUid('cl', 'phys'),
         versionTag: next.pursuitVersionTag,
         timestamp: now,
         layer: 'strategy',
@@ -2142,7 +2150,7 @@ export function updateComputeStorageAndRipple(
       next.designDocument.principalCoherenceStatus = 'rework_required';
       next.designDocument.cosCompiledMarkdown = null;
       next.changeLog.unshift({
-        id: `cl-${Date.now()}-b2`,
+        id: nextPursuitUid('cl', 'b2'),
         versionTag: next.pursuitVersionTag,
         timestamp: now,
         layer: 'design',
@@ -2273,7 +2281,7 @@ export function updateIntakeLedgerAndSync(
     if (queuedDownstreamWaves.size > 0) {
       next.pendingSyncQueue = (next.pendingSyncQueue || []).concat([
         {
-          id: `pq-${Date.now()}`,
+          id: nextPursuitUid('pq'),
           timestamp: now,
           summary: `Refined sizing (${updatedLedger.totalFacilityMw} MW · PUE ${evalRes.computed.effectivePueRatio} → ${evalRes.computed.wholeRacks} Racks)`,
           severity: 'high_impact',
@@ -2290,7 +2298,7 @@ export function updateIntakeLedgerAndSync(
         next.stageStatus = 'principal_review';
       }
       next.changeLog.unshift({
-        id: `cl-${Date.now()}-ledger`,
+        id: nextPursuitUid('cl', 'ledger'),
         versionTag: next.pursuitVersionTag,
         timestamp: now,
         layer: 'strategy',
@@ -2412,7 +2420,7 @@ export function updateNetworkFabricAndRipple(
   );
 
   next.changeLog.unshift({
-    id: `cl-${Date.now()}-net`,
+    id: nextPursuitUid('cl', 'net'),
     versionTag: next.pursuitVersionTag,
     timestamp: now,
     layer: 'design',
@@ -2479,7 +2487,7 @@ export function toggleOptionalSpecialist(
   activatedState.conflictDetail = null;
 
   next.commentary.push({
-    id: `cm-${Date.now()}-opt-on`,
+    id: nextPursuitUid('cm', 'opt-on'),
     timestamp: now,
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'agent_handoff',
@@ -2651,7 +2659,7 @@ export function deleteCommentaryTurnWithImpact(
 
   next.pendingSyncQueue = (next.pendingSyncQueue || []).concat([
     {
-      id: `pq-del-${Date.now()}`,
+      id: nextPursuitUid('pq', 'del'),
       timestamp: new Date().toISOString(),
       summary: `Reverted deleted chat inputs (${report.impactedFields.join(', ') || report.impactedReqIds.join(', ')})`,
       severity: 'high_impact',
@@ -2723,7 +2731,7 @@ export function updateSiteMdcDesignAndSync(
       next.agents.role_10_finance.staleReason = 'Updated Site Thermal / Electrical Plant (WBS-3.1)';
       next.pendingSyncQueue = (next.pendingSyncQueue || []).concat([
         {
-          id: `pq-mdc-${Date.now()}`,
+          id: nextPursuitUid('pq', 'mdc'),
           timestamp: now,
           summary: `Updated WBS-3.1 Site Cooling/Electrical (${next.siteMdcDesign.coolingPlant.replace(/_/g, ' ')}, ${next.siteMdcDesign.electricalRedundancy.replace(/_/g, ' ')})`,
           severity: 'minor',
@@ -2768,7 +2776,7 @@ export function applyPueReconciliationChoice(
   if (choice === 'keep_contractual') {
     next.siteMdcDesign = { ...baseMdc, pueDecisionStatus: 'keep_contractual' };
     next.commentary.push({
-      id: `cm-pue-keep-${Date.now()}`,
+      id: nextPursuitUid('cm', 'pue-keep'),
       timestamp: new Date().toISOString(),
       pursuitVersionTag: next.pursuitVersionTag,
       kind: 'agent_consultative',
@@ -2791,7 +2799,7 @@ export function applyPueReconciliationChoice(
   );
   next.pendingSyncQueue = [];
   next.commentary.push({
-    id: `cm-pue-adopt-${Date.now()}`,
+    id: nextPursuitUid('cm', 'pue-adopt'),
     timestamp: new Date().toISOString(),
     pursuitVersionTag: next.pursuitVersionTag,
     kind: 'agent_consultative',
@@ -2835,7 +2843,7 @@ export function recalculateAllQueuedWaves(branch: PursuitBranchPayload): Pursuit
   if (refreshed.length > 0) {
     next.designDocument.cosCompiledMarkdown = null;
     next.changeLog.unshift({
-      id: `cl-resync-${Date.now()}`,
+      id: nextPursuitUid('cl', 'resync'),
       versionTag: next.pursuitVersionTag,
       timestamp: now,
       layer: 'design',
