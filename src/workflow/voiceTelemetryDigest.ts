@@ -20,6 +20,7 @@ import {
   type SwitchCoolingClass,
 } from './networkFabricEngine';
 import {
+  autoArrangeFacilityRacks,
   createDefaultPhysicalFacilityModel,
   evaluateMdcLandPlan,
   evaluatePhysicalFacility,
@@ -159,7 +160,6 @@ export function buildLiveTelemetryDigest(
   const netInput =
     branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics);
   const fac = branch.physicalFacility ?? createDefaultPhysicalFacilityModel();
-  const facEval = evaluatePhysicalFacility({ facility: fac });
   const net = evaluateNetworkFabricDesign(
     branch.strategyPhysics,
     csInput,
@@ -167,6 +167,22 @@ export function buildLiveTelemetryDigest(
     ledger,
     fac
   );
+  const effectiveFac =
+    fac.placedRacks.length > 0
+      ? fac
+      : {
+          ...fac,
+          placedRacks: autoArrangeFacilityRacks({
+            facility: fac,
+            computeRackCount: cs.totalComputeRacks,
+            storageRackCount: cs.totalStorageRacks,
+            networkRackCount: net.networkRackCount,
+            cduRackCount: Math.max(2, Math.ceil(cs.totalComputeRacks / 6)),
+            switchesAirCooled: (netInput.switchCoolingClass ?? 'dlc_liquid') === 'ac_air',
+            spinePlacement: netInput.spinePlacement,
+          }),
+        };
+  const facEval = evaluatePhysicalFacility({ facility: effectiveFac });
   const lengthMatrix = formatCableLengthMatrixText(net);
   const activeOptionalLabels = (branch.enabledOptionalSpecialists || []).join(', ') || 'None (Bespoke Research & Sovereignty dormant)';
 
@@ -176,7 +192,7 @@ export function buildLiveTelemetryDigest(
     `Locked Inputs: ${lockedList.join(' ; ')}.`,
     `STEP-BY-STEP MATH: ${stepLines}.`,
     `FINAL VERIFIED COMPUTE & STORAGE (WAVE B1): ${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} ${ledger.acceleratorLabel || 'GPUs'} (${c.actualComputeKwConsumed.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw.toLocaleString()} kW Headroom · Cooling: ${c.coolingClass}) | Storage: ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) · Ports: ${cs.totalComputeNicPorts} Compute NICs + ${cs.totalStorageRdmaPorts} Storage RDMA.`,
-    `FINAL VERIFIED NETWORK & CABLING (WAVE B2 · WBS-2.3): ${net.headlineSummary} | Breakout: ${net.ewBreakoutFactor}x (${net.ewUsableLogicalPortsPerSwitch} usable ports/sw, ${net.ewTierCount}-tier) | Copper: ${net.totalCopperCables.toLocaleString()} (${net.copperSharePct}%) | Fiber: ${net.totalFiberCables.toLocaleString()} (${net.fiberSharePct}%) | EXACT LENGTH MATRIX (OEM 1m..50m): [${lengthMatrix}] | Optics Split: ${net.switchSideOpticalTransceivers.toLocaleString()} Switch-Side Finned + ${net.hostSideOpticalTransceivers.toLocaleString()} Host-Side Flat-Top (+${net.sparesOpticalTransceivers.toLocaleString()} spares @ ${net.sparesReservePct}%) | Total Linear: ${net.totalCableLinearMeters.toLocaleString()} m | Optics+AEC Draw: ${net.opticsAndCablePowerKw} kW | AllReduce: ~${net.estimatedAllReduceHopLatencyUs} us | Switch Placement: ${net.inRackL1Active ? 'In-Rack DLC L1 Leaf inside compute racks' : net.switchesInSeparateAcZone ? `Separate AC Hall/Container (${net.effectiveInterZoneCorridorM}m corridor/bridge)` : netInput.spinePlacement.replace(/_/g, ' ')}.`,
+    `FINAL VERIFIED NETWORK & CABLING (WAVE B2 · WBS-2.3): ${net.headlineSummary} | Breakout: ${net.ewBreakoutFactor}x (${net.ewUsableLogicalPortsPerSwitch} usable ports/sw, ${net.ewTierCount}-tier) | Copper: ${net.totalCopperCables.toLocaleString()} (${net.copperSharePct}%) | Fiber: ${net.totalFiberCables.toLocaleString()} (${net.fiberSharePct}%) | EXACT LENGTH MATRIX (OEM 1m..50m): [${lengthMatrix}] | Optics Split: ${net.switchSideOpticalTransceivers.toLocaleString()} Switch-Side Finned + ${net.hostSideOpticalTransceivers.toLocaleString()} Host-Side Flat-Top (+${net.sparesOpticalTransceivers.toLocaleString()} spares @ ${net.sparesReservePct}%) | Total Linear Cable: ${net.totalCableLinearMeters.toLocaleString()} m | Optics+AEC Draw: ${net.opticsAndCablePowerKw} kW | AllReduce: ~${net.estimatedAllReduceHopLatencyUs} us | Switch Placement: ${net.inRackL1Active ? 'In-Rack DLC L1 Leaf inside compute racks' : net.switchesInSeparateAcZone ? `Separate AC Hall/Container (${net.effectiveInterZoneCorridorM}m corridor/bridge)` : netInput.spinePlacement.replace(/_/g, ' ')}.`,
     `PHYSICAL FACILITY & LAND LAYOUT (SHARED WBS-2.3/3.1): Mode=${facEval.enclosureModeLabel} (${fac.layoutBasis}) | DLC Hall ${fac.dlcHall.lengthM}x${fac.dlcHall.widthM}x${fac.dlcHall.clearHeightM}m | AC Hall ${fac.acHall.lengthM}x${fac.acHall.widthM}m (corridor ${fac.interZoneCorridorMeters}m) | In-Rack Switches=${fac.inRackSwitchMode} | Fit=${facEval.fittedDay1Racks}/${facEval.totalRequiredDay1Racks} Day-1 racks (overflow=${facEval.overflowRackCount}, pillars=${fac.obstructions.length}, pillarConflicts=${facEval.pillarConflictCount}, AC-in-DLC violations=${facEval.acInDlcViolationCount}) | Clear-Height=${facEval.verticalClearanceOk ? 'OK' : 'SHORTFALL'} | Slab=${facEval.effectiveSlabLoadKgPerM2} kg/m2${fac.enclosureMode.startsWith('mdc_') ? ` | MDC Land: ${evaluateMdcLandPlan({ mdcLand: fac.mdcLand, targetFacilityMw: ledger.totalFacilityMw || 10, acSupportLoadKw: cs.totalStorageItKw + net.totalNetworkPowerKw }).headlineSummary}` : ''}.`,
     `SITE ASHRAE & EVOLVING PUE (WBS-3.1 MDC): ${(() => {
       const siteEval = evaluateSiteThermalAndPue({
