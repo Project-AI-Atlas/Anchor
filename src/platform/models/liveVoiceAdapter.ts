@@ -642,7 +642,7 @@ export class LiveVoiceAdapter {
         this.nextPlaybackTime = this.playbackCtx.currentTime + 0.04;
       }
       this.playbackEndedAtMs = Date.now();
-      this.bargeInGuard.markPlaybackEnded();
+      this.bargeInGuard.resetPlaybackWindow();
 
       const oldSock = this.ws;
       this.socketGeneration += 1;
