@@ -367,7 +367,8 @@ export function drawCutawayShell3D(
   wallColor: string,
   edgeColor: string,
   showRoof: boolean,
-  dashedRoof = false
+  dashedRoof = false,
+  shellLabel?: string
 ): void {
   const topY = baseY + heightM;
   const b0: Vec3 = { x: minX, y: baseY, z: minZ };
@@ -408,8 +409,37 @@ export function drawCutawayShell3D(
     // Draw crisp roof frame outline so container boundary stays unmistakable in cutaway mode
     drawLine3D(ctx, basis, w, h, fovScale, t0, t1, edgeColor, 1.6, dashedRoof, 0.72);
     drawLine3D(ctx, basis, w, h, fovScale, t1, t2, edgeColor, 1.6, dashedRoof, 0.72);
-    drawLine3D(ctx, basis, w, h, fovScale, t2, t3, edgeColor, 1.6, dashedRoof, 0.72);
-    drawLine3D(ctx, basis, w, h, fovScale, t3, t0, edgeColor, 1.6, dashedRoof, 0.72);
+    drawLine3D(ctx, basis, w, h, fovScale, t2, t3, edgeColor, 1.8, dashedRoof, 0.8);
+    drawLine3D(ctx, basis, w, h, fovScale, t3, t0, edgeColor, 1.8, dashedRoof, 0.8);
+  }
+
+  // Prominent structural steel corner posts (unmistakable ISO container / hall shell framing!)
+  drawLine3D(ctx, basis, w, h, fovScale, b0, t0, edgeColor, 2.6, false, 0.9);
+  drawLine3D(ctx, basis, w, h, fovScale, b1, t1, edgeColor, 2.6, false, 0.9);
+  drawLine3D(ctx, basis, w, h, fovScale, b2, t2, edgeColor, 2.6, false, 0.9);
+  drawLine3D(ctx, basis, w, h, fovScale, b3, t3, edgeColor, 2.6, false, 0.9);
+
+  // Floating Container / Hall Shell Header Badge at front roofline!
+  if (shellLabel) {
+    const lblPt = projectPoint3D(
+      { x: (minX + maxX) * 0.5, y: topY + 0.35, z: minZ },
+      basis,
+      w,
+      h,
+      fovScale
+    );
+    if (lblPt.visible && lblPt.sx > 30 && lblPt.sx < w - 30 && lblPt.sy > 16 && lblPt.sy < h - 16) {
+      ctx.save();
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(shellLabel).width;
+      ctx.fillStyle = shadeHexColor(edgeColor, 0.85, 0.9);
+      ctx.fillRect(lblPt.sx - tw * 0.5 - 6, lblPt.sy - 8, tw + 12, 16);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(shellLabel, lblPt.sx, lblPt.sy);
+      ctx.restore();
+    }
   }
 }
 
