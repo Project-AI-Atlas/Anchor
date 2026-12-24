@@ -412,8 +412,30 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         )}
 
         {liveSnap?.lastError && (
-          <div className="mono-tag" style={{ fontSize: 10, color: 'var(--anvaya-accent)' }}>
-            {liveSnap.lastError}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 6,
+              flexWrap: 'wrap',
+              padding: '5px 8px',
+              borderRadius: 7,
+              background: '#FEE2E2',
+              border: '1px solid #FCA5A5',
+            }}
+          >
+            <span className="mono-tag" style={{ fontSize: 9.8, color: '#991B1B', flex: 1 }}>
+              {liveSnap.lastError}
+            </span>
+            <button
+              type="button"
+              className="shell-btn accent"
+              style={{ padding: '2px 8px', fontSize: 9.8 }}
+              onClick={() => onConnectVoice(true, false)}
+            >
+              ↻ Retry Native Voice
+            </button>
           </div>
         )}
       </div>

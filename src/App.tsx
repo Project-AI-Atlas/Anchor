@@ -7,6 +7,7 @@ import {
 } from './components/KoshVaultDrawer';
 import { MasterCatalogModal } from './components/MasterCatalogModal';
 import { PlaybooksModal } from './components/studio/PlaybooksModal';
+import { TeamRosterModal } from './components/studio/TeamRosterModal';
 import { TopShellBar } from './components/shell/TopShellBar';
 import { DealManagerDrawer, type SavedLocalDealEntry } from './components/studio/DealManagerDrawer';
 import {
@@ -49,9 +50,16 @@ import {
   type DealAdvisorProfileConfig,
 } from './platform/locale/geoVoiceLocale';
 import {
+  buildSpecialistAccentDirective,
   buildSpecialistVoicePersona,
+  formatSpecialistRosterForPrompt,
+  loadSavedSpecialistOverrides,
   resolveSpecialistAgentIdFromQuery,
+  resolveSpecialistHumanName,
+  resolveSpecialistSarvamSpeaker,
+  saveSpecialistOverrides,
   SPECIALIST_VOICE_PROFILES,
+  type SpecialistRosterOverrideMap,
 } from './platform/personas/specialistVoicePersonas';
 import { ScopedMemoryManager, type MemoryEntry } from './platform/memory/scopedMemory';
 import { Decision2Adapter } from './platform/models/decision2Adapter';
@@ -515,7 +523,11 @@ export default function App() {
   const [advisorModalOpen, setAdvisorModalOpen] = useState<boolean>(false);
   const [catalogModalOpen, setCatalogModalOpen] = useState<boolean>(false);
   const [playbooksModalOpen, setPlaybooksModalOpen] = useState<boolean>(false);
+  const [teamRosterModalOpen, setTeamRosterModalOpen] = useState<boolean>(false);
   const [playbook, setPlaybook] = useState<AnchorPlaybookSet>(() => loadSavedPlaybookSet());
+  const [specialistOverrides, setSpecialistOverrides] = useState<SpecialistRosterOverrideMap>(() =>
+    loadSavedSpecialistOverrides()
+  );
   const [vaultKeyPromptVisible, setVaultKeyPromptVisible] = useState<boolean>(false);
   const [vaultTick, setVaultTick] = useState<number>(0);
 
@@ -647,9 +659,9 @@ export default function App() {
   const persona = useMemo(
     () =>
       activeVoiceSpecialistId
-        ? buildSpecialistVoicePersona(activeVoiceSpecialistId, principalPersona)
+        ? buildSpecialistVoicePersona(activeVoiceSpecialistId, principalPersona, specialistOverrides)
         : principalPersona,
-    [activeVoiceSpecialistId, principalPersona]
+    [activeVoiceSpecialistId, principalPersona, specialistOverrides]
   );
   const activeSpecialistMeta = activeVoiceSpecialistId
     ? SPECIALIST_VOICE_PROFILES[activeVoiceSpecialistId]
@@ -1085,7 +1097,7 @@ export default function App() {
       return true;
     }
     return false;
-  }, [activeStageId, advisorModalOpen, catalogModalOpen, inspectingAgentId, navStack, openDrawer, playbooksModalOpen]);
+  }, [activeStageId, advisorModalOpen, catalogModalOpen, inspectingAgentId, navStack, openDrawer, playbooksModalOpen, teamRosterModalOpen]);
 
   const handleNavigateBackRef = useRef(handleNavigateBack);
   handleNavigateBackRef.current = handleNavigateBack;
@@ -1363,16 +1375,64 @@ export default function App() {
   };
 
   const handleHandoffToSpecialistVoice = useCallback(
-    (agentId: SpecialistAgentId, briefNote?: string) => {
+    (agentId: SpecialistAgentId, briefNote?: string, deferForVerbalIntro = false) => {
       const sp = SPECIALIST_VOICE_PROFILES[agentId];
       if (!sp) return;
+      const humanName = resolveSpecialistHumanName(
+        agentId,
+        principalPersona.countryCode,
+        principalPersona.name,
+        specialistOverrides
+      );
       const curBranch = getLatestActiveBranch();
       if (curBranch.agents[agentId]?.status === 'dormant_opt_in') {
         mutateActiveBranch((b) => toggleOptionalSpecialist(b, agentId, true, briefNote));
       }
-      setActiveVoiceSpecialistId(agentId);
       const targetStage = stageForSpecialist(agentId);
       handleNavigateView(targetStage, null);
+
+      // Pre-build target Specialist Persona, 4-Part Voice Fingerprint & Memory Packet
+      const targetPersona = buildSpecialistVoicePersona(
+        agentId,
+        principalPersona,
+        specialistOverrides
+      );
+      const targetSarvamSpeaker = resolveSpecialistSarvamSpeaker(agentId, specialistOverrides);
+      const latestBranch = getLatestActiveBranch();
+      const freshDigest = buildLiveTelemetryDigest(latestBranch, targetStage);
+      const canonicalMem = buildCanonicalDealMemoryPacket({
+        branch: latestBranch,
+        activeStageLabel: targetStage,
+        globalRules: globalMemoryEntries,
+        dealNotes: dealMemoryEntries,
+        savedTranscript: workspaceRef.current.savedVoiceTranscript,
+        cumulativeSummary: workspaceRef.current.cumulativeMemorySummary,
+      });
+      const baseGeo = buildGeoDictionSystemInstruction({
+        profile: advisorCfg,
+        geo: activeGeo,
+        persona: targetPersona,
+        financialsUnlocked: dealViewMode !== 'external',
+        financialAudienceMode: dealViewMode === 'external' ? 'client_indicative' : 'internal_deal_desk',
+        displayCurrency: activeGeo.defaultCurrency,
+      });
+      const specialistPrompt = `${buildSpecialistAccentDirective(
+        agentId,
+        principalPersona.countryCode,
+        principalPersona.name,
+        resolvedAdvisor.effectiveBcp47,
+        specialistOverrides
+      )} When the user asks to return to ${principalPersona.name}, call return_to_principal_advisor. ${baseGeo}`;
+
+      const executeSwap = () => {
+        const latestDigest = buildLiveTelemetryDigest(getLatestActiveBranch(), targetStage);
+        voiceRuntime.queueHandoffGreeting(
+          `[SYSTEM HANDOFF — SPEAK IMMEDIATELY AS ${humanName.toUpperCase()}]: ${principalPersona.name} has just introduced you to the architect and passed you the live floor. You are ${humanName}, the ${sp.title} (${sp.wbsCode}). ${briefNote?.trim() ? `Handoff context from ${principalPersona.name}: "${briefNote.trim()}". ` : ''}Greet the architect warmly in 1-2 crisp, natural sentences matching your exact Voice Fingerprint and regional accent, introduce yourself by your first name (${humanName}), quote 1-2 key verified numbers from your domain below, and ask what they want to examine or refine first. Telemetry: ${latestDigest}`
+        );
+        setActiveVoiceSpecialistId(agentId);
+        flashScreenSyncBadge(`🎙 Live with ${humanName} · ${sp.shortName} (${sp.wbsCode})`);
+      };
+
       mutateActiveBranch((b) => ({
         ...b,
         commentary: b.commentary.concat([
@@ -1382,25 +1442,72 @@ export default function App() {
             pursuitVersionTag: b.pursuitVersionTag,
             kind: 'agent_handoff',
             fromActor: principalPersona.name,
-            toActor: `${sp.title} (${sp.wbsCode})`,
+            toActor: `${humanName} · ${sp.title} (${sp.wbsCode})`,
+            isDecisionSummary: true,
             message: briefNote?.trim()
-              ? `Warm voice handoff to ${sp.title} (${sp.wbsCode}): ${briefNote.trim()}`
-              : `Warm voice handoff to ${sp.title} (${sp.wbsCode}) with full canonical deal memory.`,
+              ? `Warm voice handoff to ${humanName} (${sp.title}, ${sp.wbsCode}): ${briefNote.trim()}`
+              : `Warm voice handoff to ${humanName} (${sp.title}, ${sp.wbsCode}) with full canonical deal memory.`,
           },
         ]),
       }));
-      flashScreenSyncBadge(`🎙 Handed off to ${sp.title} (${sp.wbsCode})`);
+
+      if (deferForVerbalIntro) {
+        // DUAL-SOCKET BATON PASS: Silently pre-connect Socket B (Specialist) in parallel
+        // while Socket A (Principal Architect) speaks her warm introduction by first name!
+        voiceRuntime.prewarmBatonSocket({
+          persona: targetPersona,
+          geoDictionInstruction: specialistPrompt,
+          sarvamSpeaker: targetSarvamSpeaker,
+          systemContext: freshDigest,
+          persistentMemory: canonicalMem,
+        });
+        flashScreenSyncBadge(`🎙 ${principalPersona.name} introducing ${humanName} (${sp.shortName})...`);
+        voiceRuntime.scheduleDeferredPersonaSwap(executeSwap, 6500);
+      } else {
+        executeSwap();
+      }
     },
-    [flashScreenSyncBadge, handleNavigateView, mutateActiveBranch, principalPersona.name]
+    [
+      activeGeo,
+      advisorCfg,
+      dealMemoryEntries,
+      dealViewMode,
+      flashScreenSyncBadge,
+      globalMemoryEntries,
+      handleNavigateView,
+      mutateActiveBranch,
+      principalPersona,
+      resolvedAdvisor.effectiveBcp47,
+      specialistOverrides,
+      voiceRuntime,
+    ]
   );
 
   const handleReturnToPrincipalAdvisor = useCallback(
-    (handbackSummary?: string) => {
-      const prevMeta = activeVoiceSpecialistId
-        ? SPECIALIST_VOICE_PROFILES[activeVoiceSpecialistId]
+    (handbackSummary?: string, deferForVerbalClosing = false) => {
+      const prevId = activeVoiceSpecialistId;
+      const prevMeta = prevId ? SPECIALIST_VOICE_PROFILES[prevId] : null;
+      const prevHumanName = prevId
+        ? resolveSpecialistHumanName(
+            prevId,
+            principalPersona.countryCode,
+            principalPersona.name,
+            specialistOverrides
+          )
         : null;
-      setActiveVoiceSpecialistId(null);
-      if (prevMeta) {
+
+      const executeReturn = () => {
+        if (prevMeta && prevHumanName) {
+          const freshDigest = buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
+          voiceRuntime.queueHandoffGreeting(
+            `[SYSTEM HANDBACK — SPEAK IMMEDIATELY AS ${principalPersona.name.toUpperCase()}]: ${prevHumanName} (${prevMeta.title}, ${prevMeta.wbsCode}) has just returned the live floor to you (${principalPersona.name}). ${handbackSummary?.trim() ? `Summary from ${prevHumanName}: "${handbackSummary.trim()}". ` : ''}Acknowledge briefly in 1 crisp sentence and ask what stage or refinement to tackle next. Telemetry: ${freshDigest}`
+          );
+        }
+        setActiveVoiceSpecialistId(null);
+        flashScreenSyncBadge(`↩ Returned to ${principalPersona.name}`);
+      };
+
+      if (prevMeta && prevHumanName) {
         mutateActiveBranch((b) => ({
           ...b,
           commentary: b.commentary.concat([
@@ -1409,8 +1516,9 @@ export default function App() {
               timestamp: new Date().toISOString(),
               pursuitVersionTag: b.pursuitVersionTag,
               kind: 'agent_handoff',
-              fromActor: `${prevMeta.title} (${prevMeta.wbsCode})`,
+              fromActor: `${prevHumanName} · ${prevMeta.title} (${prevMeta.wbsCode})`,
               toActor: principalPersona.name,
+              isDecisionSummary: true,
               message: handbackSummary?.trim()
                 ? `Returned floor to ${principalPersona.name}: ${handbackSummary.trim()}`
                 : `Returned voice floor to ${principalPersona.name}.`,
@@ -1418,9 +1526,58 @@ export default function App() {
           ]),
         }));
       }
-      flashScreenSyncBadge(`↩ Returned to ${principalPersona.name}`);
+
+      if (deferForVerbalClosing && prevMeta) {
+        // Pre-warm Principal Advisor's fresh socket while specialist finishes wrap-up sentence!
+        const latestB = getLatestActiveBranch();
+        const freshDigest = buildLiveTelemetryDigest(latestB, activeStageId);
+        const canonicalMem = buildCanonicalDealMemoryPacket({
+          branch: latestB,
+          activeStageLabel: activeStageId,
+          globalRules: globalMemoryEntries,
+          dealNotes: dealMemoryEntries,
+          savedTranscript: workspaceRef.current.savedVoiceTranscript,
+          cumulativeSummary: workspaceRef.current.cumulativeMemorySummary,
+        });
+        const baseGeo = buildGeoDictionSystemInstruction({
+          profile: advisorCfg,
+          geo: activeGeo,
+          persona: principalPersona,
+          financialsUnlocked: dealViewMode !== 'external',
+          financialAudienceMode: dealViewMode === 'external' ? 'client_indicative' : 'internal_deal_desk',
+          displayCurrency: activeGeo.defaultCurrency,
+        });
+        const roster = formatSpecialistRosterForPrompt(
+          principalPersona.countryCode,
+          principalPersona.name,
+          specialistOverrides
+        );
+        voiceRuntime.prewarmBatonSocket({
+          persona: principalPersona,
+          geoDictionInstruction: `You are ${principalPersona.name}, Principal Architect & Vision Partner. Your named specialist team is: ${roster}. ${baseGeo}`,
+          sarvamSpeaker: activeVoiceSpecialistId ? resolveSpecialistSarvamSpeaker(activeVoiceSpecialistId, specialistOverrides) : advisorCfg.sarvamSpeaker,
+          systemContext: freshDigest,
+          persistentMemory: canonicalMem,
+        });
+        voiceRuntime.scheduleDeferredPersonaSwap(executeReturn, 5000);
+      } else {
+        executeReturn();
+      }
     },
-    [activeVoiceSpecialistId, flashScreenSyncBadge, mutateActiveBranch, principalPersona.name]
+    [
+      activeGeo,
+      activeStageId,
+      activeVoiceSpecialistId,
+      advisorCfg,
+      dealMemoryEntries,
+      dealViewMode,
+      flashScreenSyncBadge,
+      globalMemoryEntries,
+      mutateActiveBranch,
+      principalPersona,
+      specialistOverrides,
+      voiceRuntime,
+    ]
   );
 
   // Live Voice Tool Dispatcher — Strictly Gated, Zero-Assumption Calculation Ledger
@@ -1614,21 +1771,25 @@ export default function App() {
     if (toolName === 'handoff_to_specialist') {
       const query = String(args.specialistQuery || '').trim();
       const brief = typeof args.briefNote === 'string' ? args.briefNote.trim() : undefined;
-      const targetId = resolveSpecialistAgentIdFromQuery(query);
+      const targetId = resolveSpecialistAgentIdFromQuery(query, specialistOverrides);
       if (!targetId) {
-        return `Could not resolve specialist "${query}". Available specialists: Sizing (WBS-1.2), Compute (WBS-2.1), Storage (WBS-2.2), Network (WBS-2.3), MDC & Site Climate (WBS-3.1), Cloud/MMR (WBS-3.2), FAT/SAT (WBS-3.3), Rollout (WBS-3.4), Commercial (WBS-4.1), plus opt-in Research (WBS-1.1) and Sovereignty (WBS-1.3).`;
+        return `Could not resolve specialist "${query}". Named team roster: ${formatSpecialistRosterForPrompt(principalPersona.countryCode, principalPersona.name, specialistOverrides)}.`;
       }
-      handleHandoffToSpecialistVoice(targetId, brief);
       const sp = SPECIALIST_VOICE_PROFILES[targetId];
-      const freshB = getLatestActiveBranch();
-      return `Handed microphone to ${sp.title} (${sp.wbsCode}). ${buildLiveTelemetryDigest(freshB, stageForSpecialist(targetId))}`;
+      const humanName = resolveSpecialistHumanName(
+        targetId,
+        principalPersona.countryCode,
+        principalPersona.name,
+        specialistOverrides
+      );
+      handleHandoffToSpecialistVoice(targetId, brief, true);
+      return `Handoff scheduled for ${humanName}, your ${sp.title} (${sp.wbsCode}). Right now, warmly introduce ${humanName} by first name in 1 crisp natural sentence and tell the user ${humanName} is stepping in to review their ${sp.shortName.toLowerCase()} details. The microphone will automatically hand over to ${humanName} the moment you finish speaking.`;
     }
 
     if (toolName === 'return_to_principal_advisor') {
       const summary = typeof args.handbackSummary === 'string' ? args.handbackSummary.trim() : undefined;
-      handleReturnToPrincipalAdvisor(summary);
-      const freshB = getLatestActiveBranch();
-      return `Returned voice floor to ${principalPersona.name}. ${buildLiveTelemetryDigest(freshB, activeStageId)}`;
+      handleReturnToPrincipalAdvisor(summary, true);
+      return `Handback scheduled to ${principalPersona.name}. Say a quick 1-sentence sign-off handing the floor back to ${principalPersona.name}; the microphone will transfer the moment you finish speaking.`;
     }
 
     if (toolName === 'enable_optional_specialist') {
@@ -1747,9 +1908,21 @@ export default function App() {
       financialAudienceMode: dealViewMode === 'external' ? 'client_indicative' : 'internal_deal_desk',
       displayCurrency: activeGeo.defaultCurrency,
     });
-    const geoPrompt = activeSpecialistMeta
-      ? `${activeSpecialistMeta.domainInstruction} When the user asks to go back to the Principal Advisor (${principalPersona.name}), call return_to_principal_advisor. ${baseGeoPrompt}`
-      : `You are ${principalPersona.name}, Principal Architect. When the user asks to speak directly with a specialist (e.g. Network, Compute, Storage, MDC/Site Climate), call handoff_to_specialist. Only activate Bespoke Research or Sovereignty via enable_optional_specialist when the user explicitly requests them. ${baseGeoPrompt}`;
+    const specialistRosterPrompt = formatSpecialistRosterForPrompt(
+      principalPersona.countryCode,
+      principalPersona.name,
+      specialistOverrides
+    );
+    const geoPrompt =
+      activeVoiceSpecialistId && activeSpecialistMeta
+        ? `${buildSpecialistAccentDirective(
+            activeVoiceSpecialistId,
+            principalPersona.countryCode,
+            principalPersona.name,
+            resolvedAdvisor.effectiveBcp47,
+            specialistOverrides
+          )} When the user asks to return to ${principalPersona.name}, call return_to_principal_advisor. ${baseGeoPrompt}`
+        : `You are ${principalPersona.name}, Principal Architect & Vision Partner. Your named specialist team is: ${specialistRosterPrompt}. When the user asks to speak with or be introduced to a specialist, ALWAYS call handoff_to_specialist and then warmly introduce that specialist by their first name in 1 crisp sentence. Only activate Bespoke Research (Kavya) or Sovereignty (Rajesh) via enable_optional_specialist when explicitly requested. ${baseGeoPrompt}`;
 
     const agentSummary = AGENT_DAG_SPECS.map(
       (s) => `${s.wbsCode} ${s.shortTitle}=${activeBranch.agents[s.agentId].status}`
@@ -1805,9 +1978,12 @@ export default function App() {
     persona,
     dealMemoryEntries,
     activeSpecialistMeta,
+    activeVoiceSpecialistId,
     globalMemoryEntries,
     persistVoiceTranscriptForActiveDeal,
+    principalPersona.countryCode,
     principalPersona.name,
+    specialistOverrides,
     resolvedAdvisor.effectiveBcp47,
     syncScreenFromConversation,
     vault,
@@ -2131,8 +2307,16 @@ export default function App() {
             commentary={activeBranch.commentary}
               busyTurn={busyTurn}
               activeSpecialistBadge={
-                activeSpecialistMeta
-                  ? { wbsCode: activeSpecialistMeta.wbsCode, title: activeSpecialistMeta.title }
+                activeVoiceSpecialistId && activeSpecialistMeta
+                  ? {
+                      wbsCode: activeSpecialistMeta.wbsCode,
+                      title: `${resolveSpecialistHumanName(
+                        activeVoiceSpecialistId,
+                        principalPersona.countryCode,
+                        principalPersona.name,
+                        specialistOverrides
+                      )} · ${activeSpecialistMeta.title}`,
+                    }
                   : null
               }
               principalAdvisorName={principalPersona.name}
@@ -2295,6 +2479,10 @@ export default function App() {
           playbook={playbook}
           systemRag={systemRag}
           onOpenPlaybooksModal={() => setPlaybooksModalOpen(true)}
+          onOpenTeamRosterModal={() => setTeamRosterModalOpen(true)}
+          specialistOverrides={specialistOverrides}
+          principalAdvisorName={principalPersona.name}
+          principalCountryCode={principalPersona.countryCode || 'IN'}
           onRecalculateAllQueuedWaves={() => {
             mutateActiveBranch((b) => recalculateAllQueuedWaves(b));
             flashScreenSyncBadge('🟢 Recalculated All Queued Waves — System Synced');
@@ -2375,6 +2563,49 @@ export default function App() {
           savePlaybookSet(nextPb);
         }}
         onClose={() => setPlaybooksModalOpen(false)}
+      />
+
+      {/* SPECIALIST TEAM ROSTER & 4-PART VOICE FINGERPRINTS (PHASE B4 STEP 1) */}
+      <TeamRosterModal
+        isOpen={teamRosterModalOpen}
+        principalName={principalPersona.name}
+        principalVoiceId={principalPersona.voiceId}
+        countryCode={principalPersona.countryCode || 'IN'}
+        voiceEngine={advisorCfg.voiceEngine}
+        hasSarvamKey={vaultSnap.hasSarvamKey}
+        overrides={specialistOverrides}
+        activeVoiceSpecialistId={activeVoiceSpecialistId}
+        onChangeVoiceEngine={(engine) => {
+          const updatedProfile: DealAdvisorProfileConfig = {
+            ...advisorProfileRef.current,
+            voiceEngine: engine,
+          };
+          advisorProfileRef.current = updatedProfile;
+          setAdvisorProfile(updatedProfile);
+          persistWorkspace({ ...workspaceRef.current, advisorProfile: updatedProfile }, true);
+          flashScreenSyncBadge(
+            engine === 'sarvam_bulbul'
+              ? '🎙 Switched deal to Sarvam Bulbul v3 Indian Voices'
+              : '🎙 Switched deal to Gemini Live Native (en-IN)'
+          );
+        }}
+        onUpdateOverride={(agentId, patch) => {
+          setSpecialistOverrides((prev) => {
+            const next = {
+              ...prev,
+              [agentId]: { ...(prev[agentId] || {}), ...patch },
+            };
+            saveSpecialistOverrides(next);
+            return next;
+          });
+        }}
+        onResetAllOverrides={() => {
+          setSpecialistOverrides({});
+          saveSpecialistOverrides({});
+          flashScreenSyncBadge('↺ Reset Specialist Team Roster to OEM defaults');
+        }}
+        onHandoffToSpecialist={(agentId) => handleHandoffToSpecialistVoice(agentId)}
+        onClose={() => setTeamRosterModalOpen(false)}
       />
 
       {/* MASTER CATALOG STUDIO MODAL (PHASE B HARDWARE REFERENCE) */}

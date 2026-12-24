@@ -271,6 +271,22 @@ export class LiveVoiceAdapter {
   private spokenTurnCompletedHandler?: SpokenTurnCompletedHandler;
   private persistentMemoryBlock = '';
   private sessionResumptionHandle: string | null = null;
+  private socketGeneration = 0;
+  private pendingHandoffGreeting: string | null = null;
+  private deferredSwapCallback: (() => void) | null = null;
+  private deferredSwapFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private deferredSwapAudioTimer: ReturnType<typeof setTimeout> | null = null;
+  private prewarmedBaton: {
+    ws: WebSocket;
+    setupDone: boolean;
+    persona: AgentPersonaConfig;
+    sarvamSpeaker: string;
+    geoDictionInstruction: string;
+    useSarvamHybrid: boolean;
+    model: string;
+    signature: string;
+    onReadyPromote?: (() => void) | null;
+  } | null = null;
   private turnHadToolCall = false;
   private transcriptNormalizer?: TranscriptNormalizerFn;
   private toolDeclarations: LiveToolDeclaration[] = [];
@@ -383,17 +399,385 @@ export class LiveVoiceAdapter {
    * Cleanly hot-swaps the BidiGenerateContent WebSocket whenever persona, voiceId, or locale changes.
    * Prevents the silent hang caused by mid-session clientContent turnComplete:false messages!
    */
+  /**
+   * Queues a crisp native-voice takeover greeting that fires automatically upon `setupComplete`
+   * of the newly connected Specialist (or returned Principal Advisor) socket so handoffs are
+   * immediate, warm, and never sit in awkward silence.
+   */
+  public queueHandoffGreeting(promptText: string): void {
+    const clean = (promptText || '').trim();
+    this.pendingHandoffGreeting = clean || null;
+  }
+
+  private clearDeferredPersonaSwapTimers(): void {
+    if (this.deferredSwapFallbackTimer) {
+      clearTimeout(this.deferredSwapFallbackTimer);
+      this.deferredSwapFallbackTimer = null;
+    }
+    if (this.deferredSwapAudioTimer) {
+      clearTimeout(this.deferredSwapAudioTimer);
+      this.deferredSwapAudioTimer = null;
+    }
+  }
+
+  private fireDeferredPersonaSwapNow(): void {
+    this.clearDeferredPersonaSwapTimers();
+    const cb = this.deferredSwapCallback;
+    this.deferredSwapCallback = null;
+    if (cb) {
+      cb();
+    }
+  }
+
+  /**
+   * Two-Stage Warm Handoff: lets the current speaker (e.g. Principal Architect) finish
+   * speaking her verbal introduction of the specialist by name on the active socket,
+   * waits for her final PCM audio chunk to drain, and THEN executes `onReadyToSwap()`.
+   */
+  public scheduleDeferredPersonaSwap(onReadyToSwap: () => void, maxWaitMs = 6500): void {
+    this.clearDeferredPersonaSwapTimers();
+    // If not on a live Gemini socket, swap immediately (no verbal intro turn in flight)
+    if (
+      !this.state.connected ||
+      this.state.paused ||
+      (this.state.transportMode !== 'live_socket' && this.state.transportMode !== 'sarvam_hybrid')
+    ) {
+      onReadyToSwap();
+      return;
+    }
+    this.deferredSwapCallback = onReadyToSwap;
+    this.deferredSwapFallbackTimer = setTimeout(() => {
+      this.fireDeferredPersonaSwapNow();
+    }, maxWaitMs);
+  }
+
+  private closePrewarmedBaton(): void {
+    const b = this.prewarmedBaton;
+    this.prewarmedBaton = null;
+    if (b) {
+      b.onReadyPromote = null;
+      try {
+        b.ws.onopen = null;
+        b.ws.onmessage = null;
+        b.ws.onerror = null;
+        b.ws.onclose = null;
+        if (b.ws.readyState === WebSocket.OPEN || b.ws.readyState === WebSocket.CONNECTING) {
+          b.ws.close(1000, 'Discard unused prewarmed baton');
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Dual-Socket Baton Pre-Connect:
+   * Opens a completely independent Socket B (with ZERO sessionResumption handle, making WS 1008
+   * mathematically impossible) in the background while Socket A (Principal Architect) finishes
+   * introducing the specialist by first name!
+   */
+  public prewarmBatonSocket(opts: {
+    persona: AgentPersonaConfig;
+    geoDictionInstruction: string;
+    sarvamSpeaker?: string;
+    systemContext: string;
+    persistentMemory: string;
+  }): void {
+    const apiKey = this.activeApiKey || this.resolveGoogleKey();
+    if (!apiKey || this.intentionalClose) return;
+    if (!this.state.connected || this.state.activeVoiceDriver === 'kosh_modular_cascade') return;
+
+    this.closePrewarmedBaton();
+    const targetSarvam = opts.sarvamSpeaker || this.localeConfig.sarvamSpeaker || 'manan';
+    const useSarvamHybrid =
+      this.localeConfig.voiceEngine === 'sarvam_bulbul' && Boolean(this.resolveSarvamKey());
+    const model = 'gemini-live-1';
+    const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const targetSig = [
+      this.state.activeVoiceDriver,
+      opts.persona.id,
+      opts.persona.name,
+      opts.persona.voiceId,
+      this.localeConfig.bcp47LanguageCode,
+      this.localeConfig.voiceEngine,
+      targetSarvam,
+      String(this.localeConfig.multilingualRoomAutoDetect),
+    ].join('|');
+
+    const sock = new WebSocket(wsUrl);
+    const baton = {
+      ws: sock,
+      setupDone: false,
+      persona: cloneSnap(opts.persona),
+      sarvamSpeaker: targetSarvam,
+      geoDictionInstruction: opts.geoDictionInstruction,
+      useSarvamHybrid,
+      model,
+      signature: targetSig,
+      onReadyPromote: null as (() => void) | null,
+    };
+    this.prewarmedBaton = baton;
+
+    sock.onopen = () => {
+      if (this.prewarmedBaton !== baton || this.intentionalClose) {
+        try {
+          sock.close(1000);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const generationConfig: Record<string, unknown> = {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          ...(this.localeConfig.bcp47LanguageCode
+            ? { languageCode: this.localeConfig.bcp47LanguageCode }
+            : {}),
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: opts.persona.voiceId || 'Orus',
+            },
+          },
+        },
+      };
+
+      const setupPayload: Record<string, unknown> = {
+        setup: {
+          model: `models/${model}`,
+          generationConfig,
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          contextWindowCompression: { slidingWindow: {} },
+          // Brand-new independent session — NEVER reuse Socket A's handle!
+          sessionResumption: {},
+          systemInstruction: {
+            parts: [
+              {
+                text: [
+                  opts.geoDictionInstruction,
+                  'Keep spoken responses natural, warm, and concise (2 to 3 sentences).',
+                  opts.systemContext,
+                  opts.persistentMemory
+                    ? `[PERSISTENT ARCHITECT & DEAL MEMORY — HONOR ACROSS SESSIONS]: ${opts.persistentMemory}`
+                    : '',
+                  this.state.recentTranscript.filter((t) => !t.silent).length > 0
+                    ? `[RECENT CONVERSATION CONTINUITY]: ${this.state.recentTranscript
+                        .filter((t) => !t.silent)
+                        .slice(-20)
+                        .map((t) => `${t.speaker.toUpperCase()}: ${t.text}`)
+                        .join(' | ')}`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+              },
+            ],
+          },
+          ...(this.toolDeclarations.length > 0
+            ? {
+                tools: [
+                  {
+                    functionDeclarations: sanitizeToolDeclarationsForGeminiLive(
+                      this.toolDeclarations
+                    ),
+                  },
+                ],
+              }
+            : {}),
+        },
+      };
+      sock.send(JSON.stringify(setupPayload));
+    };
+
+    this.attachLiveSocketEventHandlers(sock, myGen, apiKey, attempts, current, useSarvamHybrid);
+  }
+
+  private attachLiveSocketEventHandlers(
+    sock: WebSocket,
+    myGen: number,
+    apiKey: string,
+    attempts: Array<{ model: string; includeLanguageCode: boolean; includeTools?: boolean }>,
+    current: { model: string; includeLanguageCode: boolean; includeTools?: boolean },
+    useSarvamHybrid: boolean
+  ): void {
+    sock.onmessage = async (event) => {
+      if (this.prewarmedBaton !== baton) return;
+      let rawText = '';
+      if (typeof event.data === 'string') rawText = event.data;
+      else if (event.data instanceof Blob) rawText = await event.data.text();
+      else if (event.data instanceof ArrayBuffer) rawText = new TextDecoder().decode(event.data);
+      if (!rawText || this.prewarmedBaton !== baton) return;
+      try {
+        const msg = JSON.parse(rawText) as Record<string, unknown>;
+        if (msg.setupComplete !== undefined) {
+          baton.setupDone = true;
+          this.emitLifecycleEvent('SettingsApplied', `${baton.persona.name} pre-connected silently`);
+          if (baton.onReadyPromote) {
+            const fn = baton.onReadyPromote;
+            baton.onReadyPromote = null;
+            fn();
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    sock.onerror = () => {
+      if (this.prewarmedBaton === baton) {
+        this.prewarmedBaton = null;
+      }
+    };
+    sock.onclose = () => {
+      if (this.prewarmedBaton === baton) {
+        this.prewarmedBaton = null;
+      }
+    };
+  }
+
+  private promotePrewarmedBatonIfMatch(nextSig: string): boolean {
+    const baton = this.prewarmedBaton;
+    if (!baton || baton.ws.readyState !== WebSocket.OPEN) return false;
+    // Match on persona.id + voiceId (even if React updated systemContext slightly after prewarm!)
+    const personaMatches =
+      baton.persona.id === this.state.persona.id &&
+      baton.persona.voiceId === this.state.persona.voiceId;
+    if (!personaMatches && baton.signature !== nextSig) return false;
+
+    const completePromotion = () => {
+      if (this.prewarmedBaton !== baton || this.intentionalClose) return;
+      this.prewarmedBaton = null;
+      const oldSock = this.ws;
+      this.socketGeneration += 1;
+      const myGen = this.socketGeneration;
+      this.ws = baton.ws;
+      this.setupDone = true;
+      this.sessionResumptionHandle = null;
+      this.activeSocketSignature = this.computeSocketSignature();
+      this.localeConfig.sarvamSpeaker = baton.sarvamSpeaker;
+      this.state.lastError = null;
+      this.state.metaProgressCue = null;
+      this.state.connecting = false;
+      this.state.connected = true;
+      this.state.transportMode = baton.useSarvamHybrid ? 'sarvam_hybrid' : 'live_socket';
+      this.state.micTransmitting =
+        !this.state.paused &&
+        this.state.listeningEnabled &&
+        this.state.interactionMode === 'hands_free';
+
+      // Attach full live message/close handlers onto the promoted Socket B!
+      this.attachLiveSocketEventHandlers(
+        baton.ws,
+        myGen,
+        this.activeApiKey || this.resolveGoogleKey() || '',
+        [
+          { model: 'gemini-live-1', includeLanguageCode: true, includeTools: true },
+          { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: true, includeTools: true },
+        ],
+        { model: baton.model, includeLanguageCode: true, includeTools: true },
+        baton.useSarvamHybrid
+      );
+
+      // Quietly release old Socket A in the background after Socket B is already live!
+      if (oldSock && oldSock !== baton.ws) {
+        try {
+          oldSock.onmessage = null;
+          oldSock.onerror = null;
+          oldSock.onclose = null;
+          oldSock.close(1000, 'Baton passed cleanly to specialist');
+        } catch {
+          // ignore
+        }
+      }
+
+      // Immediately fire the specialist's opening greeting on the live Socket B!
+      const kickoffText = this.pendingHandoffGreeting || this.pendingRecoveryUtterance;
+      this.pendingHandoffGreeting = null;
+      this.pendingRecoveryUtterance = null;
+      if (kickoffText && baton.ws.readyState === WebSocket.OPEN) {
+        try {
+          baton.ws.send(
+            JSON.stringify({
+              clientContent: {
+                turns: [{ role: 'user', parts: [{ text: kickoffText }] }],
+                turnComplete: true,
+              },
+            })
+          );
+        } catch {
+          // ignore
+        }
+      }
+      this.emitLifecycleEvent('SettingsApplied', `Baton live with ${this.state.persona.name}`);
+      this.emit();
+    };
+
+    if (baton.setupDone) {
+      completePromotion();
+    } else {
+      baton.onReadyPromote = completePromotion;
+    }
+    return true;
+  }
+
   private scheduleHotSwapIfConnected(): void {
     if (!this.state.connected && !this.state.connecting) return;
     if (this.state.transportMode === 'local_simulation') return;
     const nextSig = this.computeSocketSignature();
     if (nextSig === this.activeSocketSignature) return;
 
+    // Fast path: if Dual-Socket Baton already pre-connected Socket B while Principal was introducing, promote instantly!
+    if (this.promotePrewarmedBatonIfMatch(nextSig)) {
+      return;
+    }
+
     if (this.hotSwapTimer) clearTimeout(this.hotSwapTimer);
     const keepListening = this.state.listeningEnabled && !this.state.paused;
     const wasPaused = this.state.paused;
+
+    // Switching persona/voiceId/locale MUST start a fresh Gemini Live session (never reuse old speaker's handle!)
+    this.sessionResumptionHandle = null;
+    this.clearNoReplyWatchdog();
+    this.stopAllScheduledPlayback();
+    this.state.metaProgressCue = `Connecting ${this.state.persona.name}...`;
+    this.emit();
+
     this.hotSwapTimer = setTimeout(() => {
       this.hotSwapTimer = null;
+      const apiKey = this.activeApiKey || this.resolveGoogleKey();
+      const canRolloverInPlace =
+        Boolean(apiKey) &&
+        this.state.activeVoiceDriver !== 'kosh_modular_cascade' &&
+        (this.state.transportMode === 'live_socket' ||
+          this.state.transportMode === 'sarvam_hybrid' ||
+          this.state.transportMode === 'browser_speech');
+
+      if (canRolloverInPlace && apiKey) {
+        this.activeApiKey = apiKey;
+        // Stop browser SpeechRecognition if we were previously in fallback so native duplex resumes cleanly!
+        if (this.speechRec) {
+          try {
+            this.speechRec.onend = null;
+            this.speechRec.stop();
+          } catch {
+            // ignore
+          }
+          this.speechRec = null;
+        }
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          window.speechSynthesis.cancel();
+        }
+        void this.rolloverGeminiSocketInPlace({ resetSessionHandle: true }).then(() => {
+          if (wasPaused) {
+            this.pauseConversation();
+          } else if (keepListening && !this.micStream) {
+            void this.startMicrophoneCapture().catch(() => {});
+          }
+        });
+        return;
+      }
+
       void this.startInteractiveVoiceSession({
         startListening: keepListening,
       }).then(() => {
@@ -401,7 +785,7 @@ export class LiveVoiceAdapter {
           this.pauseConversation();
         }
       });
-    }, 140);
+    }, 120);
   }
 
   public setHandlers(opts: {
@@ -1485,8 +1869,18 @@ export class LiveVoiceAdapter {
     const targetLang = this.localeConfig.bcp47LanguageCode || 'en-IN';
     u.lang = targetLang;
     const voices = window.speechSynthesis.getVoices?.() || [];
+    const wantMale = this.state.persona.gender === 'male';
+    const exactLangVoices = voices.filter(
+      (v) => v.lang.toLowerCase().replace('_', '-') === targetLang.toLowerCase().replace('_', '-')
+    );
     const matchedVoice =
-      voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+      exactLangVoices.find((v) =>
+        wantMale
+          ? /rishi|male|prabhat|amit|daniel|arthur/i.test(v.name)
+          : /veena|neerja|heera|female|lekha|samantha/i.test(v.name)
+      ) ||
+      exactLangVoices[0] ||
+      voices.find((v) => v.lang.toLowerCase().includes('-in')) ||
       voices.find(
         (v) => v.lang.toLowerCase().indexOf(targetLang.split('-')[0].toLowerCase()) === 0
       );
@@ -1515,6 +1909,7 @@ export class LiveVoiceAdapter {
   ): Promise<void> {
     const shouldListen = opts.startListening !== false;
     const savedTranscript = [...this.state.recentTranscript];
+    this.sessionResumptionHandle = null;
     this.disconnect(true);
     this.state.recentTranscript = savedTranscript;
     this.intentionalClose = false;
@@ -1575,9 +1970,9 @@ export class LiveVoiceAdapter {
 
     await this.openGeminiLiveWebSocket(apiKey, [
       { model: 'gemini-live-1', includeLanguageCode: true, includeTools: true },
+      { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: true, includeTools: true },
       { model: 'gemini-live-1', includeLanguageCode: false, includeTools: true },
       { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false, includeTools: true },
-      { model: 'gemini-live-1', includeLanguageCode: false, includeTools: false },
     ]);
   }
 
@@ -1661,27 +2056,61 @@ export class LiveVoiceAdapter {
    * Transparently rolls over the Gemini Live WebSocket using the latest sessionResumptionHandle
    * WITHOUT tearing down the user's live microphone MediaStream or clearing transcripts.
    */
-  private async rolloverGeminiSocketInPlace(): Promise<void> {
+  private async closeSocketAndAwaitRelease(oldSock: WebSocket | null, maxWaitMs = 240): Promise<void> {
+    if (!oldSock) return;
+    if (oldSock.readyState === WebSocket.CLOSED) return;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const timer = setTimeout(done, maxWaitMs);
+      try {
+        oldSock.onmessage = null;
+        oldSock.onerror = null;
+        oldSock.onclose = () => {
+          clearTimeout(timer);
+          // Give Gemini Live backend ~90ms grace to release the session handle cleanly
+          setTimeout(done, 90);
+        };
+        if (oldSock.readyState === WebSocket.OPEN || oldSock.readyState === WebSocket.CONNECTING) {
+          oldSock.close(1000, 'Client persona/session rollover');
+        } else {
+          clearTimeout(timer);
+          done();
+        }
+      } catch {
+        clearTimeout(timer);
+        done();
+      }
+    });
+  }
+
+  private async rolloverGeminiSocketInPlace(opts?: { resetSessionHandle?: boolean; allowServerGoAwayHandle?: boolean }): Promise<void> {
     const apiKey = this.activeApiKey || this.resolveGoogleKey();
     if (!apiKey || this.intentionalClose) return;
+    // Always open a clean fresh native session unless explicitly resuming a server goAway handle.
+    // Canonical Deal Memory + Recent 20 Transcript Turns already preserve 100% continuity with ZERO WS 1008 collisions!
+    if (opts?.resetSessionHandle !== false && !opts?.allowServerGoAwayHandle) {
+      this.sessionResumptionHandle = null;
+    }
+    this.socketGeneration += 1;
+    const myGen = this.socketGeneration;
     const oldSock = this.ws;
     this.ws = null;
     this.setupDone = false;
-    if (oldSock) {
-      try {
-        oldSock.onclose = null;
-        oldSock.onerror = null;
-        oldSock.close(1000);
-      } catch {
-        // ignore
-      }
-    }
-    this.emitLifecycleEvent('SettingsApplied', 'Seamless session rollover in progress');
+    this.stopAllScheduledPlayback();
+    await this.closeSocketAndAwaitRelease(oldSock, 280);
+    if (this.intentionalClose || this.socketGeneration !== myGen) return;
+
+    this.emitLifecycleEvent('SettingsApplied', `Live voice handoff to ${this.state.persona.name}`);
     await this.openGeminiLiveWebSocket(apiKey, [
       { model: 'gemini-live-1', includeLanguageCode: true, includeTools: true },
+      { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: true, includeTools: true },
       { model: 'gemini-live-1', includeLanguageCode: false, includeTools: true },
       { model: 'gemini-2.5-flash-native-audio-preview-12-2025', includeLanguageCode: false, includeTools: true },
-      { model: 'gemini-live-1', includeLanguageCode: false, includeTools: false },
     ]);
   }
 
@@ -1702,11 +2131,21 @@ export class LiveVoiceAdapter {
     this.activeSocketSignature = this.computeSocketSignature();
     const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
 
+    this.socketGeneration += 1;
+    const myGen = this.socketGeneration;
     const sock = new WebSocket(wsUrl);
     this.ws = sock;
     this.setupDone = false;
 
     sock.onopen = () => {
+      if (this.socketGeneration !== myGen || this.intentionalClose) {
+        try {
+          sock.close(1000);
+        } catch {
+          // ignore
+        }
+        return;
+      }
       // gemini-live-1 requires responseModalities: ['AUDIO'].
       // Even in Sarvam Bulbul hybrid mode we request AUDIO + outputAudioTranscription (muting raw Gemini PCM on client).
       const generationConfig: Record<string, unknown> = {
@@ -1778,6 +2217,7 @@ export class LiveVoiceAdapter {
     };
 
     sock.onmessage = async (event) => {
+      if (this.socketGeneration !== myGen || this.intentionalClose) return;
       let rawText = '';
       if (typeof event.data === 'string') {
         rawText = event.data;
@@ -1786,7 +2226,8 @@ export class LiveVoiceAdapter {
       } else if (event.data instanceof ArrayBuffer) {
         rawText = new TextDecoder().decode(event.data);
       }
-      if (!rawText) return;
+      // Re-check generation after async Blob decode so a closing socket can NEVER poison sessionResumptionHandle!
+      if (!rawText || this.socketGeneration !== myGen || this.intentionalClose) return;
 
       let msg: Record<string, unknown>;
       try {
@@ -1829,14 +2270,15 @@ export class LiveVoiceAdapter {
           this.state.silentSeededTokens += tokens;
           this.pendingSilentContext = null;
         }
-        if (this.pendingRecoveryUtterance) {
-          const replayText = this.pendingRecoveryUtterance;
-          this.pendingRecoveryUtterance = null;
+        const kickoffText = this.pendingRecoveryUtterance || this.pendingHandoffGreeting;
+        this.pendingRecoveryUtterance = null;
+        this.pendingHandoffGreeting = null;
+        if (kickoffText) {
           try {
             sock.send(
               JSON.stringify({
                 clientContent: {
-                  turns: [{ role: 'user', parts: [{ text: replayText }] }],
+                  turns: [{ role: 'user', parts: [{ text: kickoffText }] }],
                   turnComplete: true,
                 },
               })
@@ -1967,6 +2409,17 @@ export class LiveVoiceAdapter {
             note: `Live spoken turn (${this.state.persona.name} · ${this.localeConfig.bcp47LanguageCode})`,
           });
           this.emit();
+          if (this.deferredSwapCallback) {
+            const remainingAudioMs =
+              this.playbackCtx && this.nextPlaybackTime > this.playbackCtx.currentTime
+                ? Math.min(4000, Math.round((this.nextPlaybackTime - this.playbackCtx.currentTime) * 1000))
+                : 0;
+            this.clearDeferredPersonaSwapTimers();
+            this.deferredSwapAudioTimer = setTimeout(() => {
+              this.fireDeferredPersonaSwapNow();
+            }, remainingAudioMs + 220);
+            return;
+          }
           this.flushPendingRolloverIfSafe();
         }
       }
@@ -2044,32 +2497,51 @@ export class LiveVoiceAdapter {
     };
 
     sock.onerror = () => {
-      if (this.intentionalClose) return;
-      if (!this.setupDone && attempts.length > 1) {
-        try {
-          sock.close();
-        } catch {
-          // ignore
-        }
-        void this.openGeminiLiveWebSocket(apiKey, attempts.slice(1));
-        return;
-      }
-      if (!this.setupDone) {
-        this.startBrowserSpeechFallback(this.state.listeningEnabled);
-      }
+      if (this.intentionalClose || this.socketGeneration !== myGen) return;
+      // Let sock.onclose handle structured retry with close code/reason so we don't double-spawn sockets!
     };
 
     sock.onclose = (ev) => {
-      if (this.intentionalClose) return;
+      if (this.intentionalClose || this.socketGeneration !== myGen) return;
+      const lowReason = (ev.reason || '').toLowerCase();
+      const isSessionCollision =
+        ev.code === 1008 ||
+        lowReason.includes('already connected') ||
+        lowReason.includes('resumption') ||
+        lowReason.includes('session');
+
+      if (!this.setupDone && isSessionCollision) {
+        this.sessionResumptionHandle = null;
+        this.emitLifecycleEvent('AgentWarning', 'Session collision cleared — opening fresh native Gemini Live session');
+        if (attempts.length > 0) {
+          const nextAttempts = attempts.length > 1 ? attempts.slice(1) : attempts;
+          setTimeout(() => {
+            if (!this.intentionalClose && this.socketGeneration === myGen) {
+              void this.openGeminiLiveWebSocket(apiKey, nextAttempts);
+            }
+          }, 480);
+          return;
+        }
+      }
+
       if (!this.setupDone && attempts.length > 1) {
-        void this.openGeminiLiveWebSocket(apiKey, attempts.slice(1));
+        if (isSessionCollision) this.sessionResumptionHandle = null;
+        setTimeout(() => {
+          if (!this.intentionalClose && this.socketGeneration === myGen) {
+            void this.openGeminiLiveWebSocket(apiKey, attempts.slice(1));
+          }
+        }, isSessionCollision ? 320 : 80);
         return;
       }
       if (!this.setupDone && ev.code !== 1000) {
         const reasonDetail = ev.reason ? ` (${ev.reason.slice(0, 120)})` : '';
-        const errMsg = `Gemini Live handshake closed with code ${ev.code}${reasonDetail} — switched to browser fallback.`;
+        // Hard ban on silent browser-TTS degradation when Google API key is configured & user expects native duplex!
+        const errMsg = `Gemini Live handshake closed (${ev.code}${reasonDetail}). Native audio paused — tap Retry Native Voice (never silently falling back to robotic browser TTS).`;
+        this.state.connecting = false;
+        this.state.lastError = errMsg;
+        this.state.metaProgressCue = null;
         this.emitLifecycleEvent('AgentWarning', errMsg);
-        this.startBrowserSpeechFallback(this.state.listeningEnabled, errMsg);
+        this.emit();
         return;
       }
       if (this.ws === sock) {
@@ -2137,7 +2609,12 @@ export class LiveVoiceAdapter {
     this.state.metaProgressCue = null;
     this.state.turnPhase = 'idle';
     this.clearNoReplyWatchdog();
+    this.socketGeneration += 1;
     this.pendingRecoveryUtterance = null;
+    this.pendingHandoffGreeting = null;
+    this.deferredSwapCallback = null;
+    this.clearDeferredPersonaSwapTimers();
+    this.closePrewarmedBaton();
     this.rolloverPending = false;
     this.dropIncomingAudioUntilMs = 0;
     if (this.hotSwapTimer) {

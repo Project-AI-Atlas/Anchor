@@ -28,6 +28,10 @@ import {
 import type { IntakeLedgerPatch } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import type { NetworkFabricDesignInput } from '../../workflow/networkFabricEngine';
+import {
+  resolveSpecialistHumanName,
+  type SpecialistRosterOverrideMap,
+} from '../../platform/personas/specialistVoicePersonas';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import {
   createDefaultSiteMdcInput,
@@ -87,6 +91,10 @@ export interface PursuitCoordinationWorkspaceProps {
   playbook: AnchorPlaybookSet;
   systemRag: SystemSyncRagStatus;
   onOpenPlaybooksModal: () => void;
+  onOpenTeamRosterModal: () => void;
+  specialistOverrides: SpecialistRosterOverrideMap;
+  principalAdvisorName: string;
+  principalCountryCode: string;
   onRecalculateAllQueuedWaves: () => void;
   onChangeSyncMode: (mode: DesignSyncMode) => void;
   onUpdateSiteMdc: (patch: Partial<SiteMdcDesignInput>) => void;
@@ -225,6 +233,10 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   playbook,
   systemRag,
   onOpenPlaybooksModal,
+  onOpenTeamRosterModal,
+  specialistOverrides,
+  principalAdvisorName,
+  principalCountryCode,
   onRecalculateAllQueuedWaves,
   onChangeSyncMode,
   onUpdateSiteMdc,
@@ -638,6 +650,16 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           title="View & edit Engineering Playbook rules (DAC/AEC reach, AC/DLC thermal separation, PUE governance)"
         >
           📘 Playbooks ({playbook.rules.filter((r) => r.enabled).length})
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={onOpenTeamRosterModal}
+          title="Configure Specialist Team Names, 4-Part Voice Fingerprints & Sarvam Bulbul v3 Hybrid Voices"
+        >
+          👥 Team Roster
         </button>
       </div>
 
@@ -1086,8 +1108,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   onClick={() => onHandoffToSpecialistVoice(inspectingSpec.agentId)}
                 >
                   {activeVoiceSpecialistId === inspectingSpec.agentId
-                    ? '🎙 Active Speaker'
-                    : '🎙 Talk to Specialist'}
+                    ? `🎙 Live w/ ${resolveSpecialistHumanName(inspectingSpec.agentId, principalCountryCode, principalAdvisorName, specialistOverrides)}`
+                    : `🎙 Talk to ${resolveSpecialistHumanName(inspectingSpec.agentId, principalCountryCode, principalAdvisorName, specialistOverrides)}`}
                 </button>
                 <button
                   type="button"
@@ -1788,7 +1810,9 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                         onHandoffToSpecialistVoice(spec.agentId);
                       }}
                     >
-                      {activeVoiceSpecialistId === spec.agentId ? '🎙 Active' : '🎙 Talk to Specialist'}
+                      {activeVoiceSpecialistId === spec.agentId
+                        ? `🎙 Live (${resolveSpecialistHumanName(spec.agentId, principalCountryCode, principalAdvisorName, specialistOverrides)})`
+                        : `🎙 Talk to ${resolveSpecialistHumanName(spec.agentId, principalCountryCode, principalAdvisorName, specialistOverrides)}`}
                     </button>
                     {spec.optionalSpecialist && (
                       <button

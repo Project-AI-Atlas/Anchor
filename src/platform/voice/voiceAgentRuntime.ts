@@ -132,6 +132,24 @@ export class VoiceAgentRuntime {
     this.adapter.pushAuthoritativeStateUpdate(digest);
   }
 
+  public queueHandoffGreeting(promptText: string): void {
+    this.adapter.queueHandoffGreeting(promptText);
+  }
+
+  public scheduleDeferredPersonaSwap(onReadyToSwap: () => void, maxWaitMs = 6500): void {
+    this.adapter.scheduleDeferredPersonaSwap(onReadyToSwap, maxWaitMs);
+  }
+
+  public prewarmBatonSocket(opts: {
+    persona: AgentPersonaConfig;
+    geoDictionInstruction: string;
+    sarvamSpeaker?: string;
+    systemContext: string;
+    persistentMemory: string;
+  }): void {
+    this.adapter.prewarmBatonSocket(opts);
+  }
+
   public restoreDealSessionHistory(
     turns: LiveTranscriptTurn[],
     resetResumptionHandle = false,
