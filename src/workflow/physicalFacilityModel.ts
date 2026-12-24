@@ -347,8 +347,8 @@ export function createDefaultPhysicalFacilityModel(
     placedRacks: [],
     hasManualRackPlacements: false,
     mdcLand: {
-      landLengthM: 85,
-      landWidthM: 55,
+      landLengthM: 95,
+      landWidthM: 60,
       boundarySetbackM: 3.0,
       perimeterFireRoadM: fireRoad,
       trailerTurnRadiusM: 12.5,

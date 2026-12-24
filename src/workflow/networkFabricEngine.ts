@@ -666,11 +666,11 @@ export function evaluateNetworkFabricDesign(
   const totalStorageRdmaPorts = cs.totalStorageRdmaPorts;
   const totalComputeRacks = cs.totalComputeRacks;
   const totalStorageRacks = cs.totalStorageRacks;
-  const totalNodes = Math.max(
-    totalComputeRacks,
-    cs.computeBlocks.reduce((acc, b) => acc + b.totalNodes, 0)
+  const totalGpus = Math.max(
+    1,
+    cs.finalProvisionedAccelerators || totalComputeRacks * (intakeLedger?.gpusPerRack || 8)
   );
-  const totalGpus = cs.totalGpus;
+  const totalNodes = Math.max(totalComputeRacks, Math.ceil(totalGpus / 8));
 
   const ewCageSpeed = tech.portSpeedGbps;
   const ewHostSpeed = netIn.hostPortSpeedGbps ?? ewCageSpeed;

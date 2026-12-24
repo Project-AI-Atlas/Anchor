@@ -147,7 +147,16 @@ export function buildLiveTelemetryDigest(
 
   const netInput =
     branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics);
-  const net = evaluateNetworkFabricDesign(branch.strategyPhysics, csInput, netInput, ledger);
+  const fac = branch.physicalFacility ?? createDefaultPhysicalFacilityModel();
+  const facEval = evaluatePhysicalFacility({ facility: fac });
+  const net = evaluateNetworkFabricDesign(
+    branch.strategyPhysics,
+    csInput,
+    netInput,
+    ledger,
+    fac
+  );
+  const lengthMatrix = formatCableLengthMatrixText(net);
   const activeOptionalLabels = (branch.enabledOptionalSpecialists || []).join(', ') || 'None (Bespoke Research & Sovereignty dormant)';
 
   return [
