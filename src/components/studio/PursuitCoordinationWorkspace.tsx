@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { DealViewMode } from '../../types/anchorProject';
 import {
   AGENT_DAG_SPECS,
@@ -28,6 +28,13 @@ import {
 import type { IntakeLedgerPatch } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import type { NetworkFabricDesignInput } from '../../workflow/networkFabricEngine';
+import {
+  detectSiliconScaleUpProfile,
+  evaluateClusterTopologyPlan,
+  loadClusterTopologyConfig,
+  saveClusterTopologyConfig,
+  type ClusterTopologyConfig,
+} from '../../workflow/clusterTopologyEngine';
 import {
   createDefaultPhysicalFacilityModel,
   getInRackSwitchCascadeImpact,
@@ -272,6 +279,61 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [facilityModalOpen, setFacilityModalOpen] = useState<boolean>(false);
   const [networkTwinModalOpen, setNetworkTwinModalOpen] = useState<boolean>(false);
   const [physical3dModalOpen, setPhysical3dModalOpen] = useState<boolean>(false);
+
+  const initialSiliconProfile = useMemo(
+    () =>
+      detectSiliconScaleUpProfile({
+        intakeLedger: branch.intakeLedger,
+        gpusPerRack: branch.intakeLedger?.gpusPerRack || 80,
+        kwPerRack: branch.intakeLedger?.kwPerRack || 265,
+      }),
+    [branch.intakeLedger]
+  );
+
+  const [topologyConfig, setTopologyConfig] = useState<ClusterTopologyConfig>(() =>
+    loadClusterTopologyConfig(branch.branchId, initialSiliconProfile)
+  );
+
+  useEffect(() => {
+    setTopologyConfig(loadClusterTopologyConfig(branch.branchId, initialSiliconProfile));
+  }, [branch.branchId]);
+
+  const liveTopologyPlan = useMemo(
+    () =>
+      evaluateClusterTopologyPlan({
+        strategyPhysics: branch.strategyPhysics,
+        computeDesign: branch.computeStorageDesign,
+        networkDesign: branch.networkFabricDesign,
+        intakeLedger: branch.intakeLedger,
+        physicalFacility: branch.physicalFacility,
+        playbook,
+        topologyConfig,
+      }),
+    [
+      branch.strategyPhysics,
+      branch.computeStorageDesign,
+      branch.networkFabricDesign,
+      branch.intakeLedger,
+      branch.physicalFacility,
+      playbook,
+      topologyConfig,
+    ]
+  );
+
+  const handleUpdateTopologyConfig = (
+    patch: Partial<ClusterTopologyConfig>,
+    _changeReason?: string
+  ) => {
+    setTopologyConfig((prev) => {
+      const next: ClusterTopologyConfig = { ...prev, ...patch };
+      saveClusterTopologyConfig(branch.branchId, next);
+      return next;
+    });
+    // Trigger downstream network/RAG waterfall sync on topology mode or building-block edits
+    if (patch.mode !== undefined || patch.racksPerUnit !== undefined || patch.locked !== undefined) {
+      onUpdateNetworkFabric({});
+    }
+  };
   const [waveCStudioTab, setWaveCStudioTab] = useState<'facility_layout' | 'site_ashrae'>('facility_layout');
   const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
 
@@ -1685,6 +1747,49 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   </div>
                 </div>
 
+                <div
+                  className="visual-panel-card"
+                  style={{
+                    gap: 6,
+                    padding: '9px 12px',
+                    borderColor: liveTopologyPlan.config.locked ? '#15803D' : '#F59E0B',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 11.4 }}>
+                      <strong>🧩 Compute ↔ Network Building Block (Arjun ↔ Vikram):</strong>{' '}
+                      <span>{liveTopologyPlan.scaleUpSummary}</span> →{' '}
+                      <strong>{liveTopologyPlan.effectiveModeLabel}</strong>{' '}
+                      <span className="mono-tag" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 99, background: liveTopologyPlan.config.locked ? '#DCFCE7' : '#FEF3C7', color: liveTopologyPlan.config.locked ? '#166534' : '#92400E', fontWeight: 700 }}>
+                        {liveTopologyPlan.config.locked ? '🔒 LOCKED' : '✎ OPEN Q&A'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="shell-btn primary"
+                        style={{ padding: '3px 9px', fontSize: 10.6 }}
+                        onClick={() => onNavigateView('stage_4_wave_b2', null)}
+                      >
+                        Configure Pod / Cell Q&amp;A →
+                      </button>
+                      <button
+                        type="button"
+                        className="shell-btn accent"
+                        style={{ padding: '3px 9px', fontSize: 10.6 }}
+                        onClick={() => onHandoffToSpecialistVoice('role_6a_compute')}
+                      >
+                        🎙 Arjun
+                      </button>
+                    </div>
+                  </div>
+                  {liveTopologyPlan.siliconProfile.isHardRestricted265Kw && (
+                    <div style={{ fontSize: 10.6, color: '#B45309', fontWeight: 600 }}>
+                      {liveTopologyPlan.siliconProfile.guardrailBanner}
+                    </div>
+                  )}
+                </div>
+
                 <ComputeStorageStudio
                   strategyPhysics={branch.strategyPhysics}
                   designInput={branch.computeStorageDesign}
@@ -1701,8 +1806,12 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 intakeLedger={branch.intakeLedger}
                 physicalFacility={branch.physicalFacility}
                 playbook={playbook}
+                topologyConfig={topologyConfig}
+                topologyPlan={liveTopologyPlan}
+                onUpdateTopologyConfig={handleUpdateTopologyConfig}
                 onUpdateNetworkDesign={onUpdateNetworkFabric}
                 onHandoffToNetworkSpecialist={() => onHandoffToSpecialistVoice('role_6b_network')}
+                onHandoffToSpecialist={(agentId) => onHandoffToSpecialistVoice(agentId)}
                 onLaunch3dLogicalTwin={() => setNetworkTwinModalOpen(true)}
               />
             )}
@@ -1743,6 +1852,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     intakeLedger={branch.intakeLedger}
                     physicalFacility={branch.physicalFacility}
                     playbook={playbook}
+                    topologyPlan={liveTopologyPlan}
                     onLaunch3dWalkthrough={() => setPhysical3dModalOpen(true)}
                     onUpdateFacility={onUpdatePhysicalFacility}
                     onSyncNetworkSwitchCooling={(cooling) =>
@@ -2196,6 +2306,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             intakeLedger={branch.intakeLedger}
             physicalFacility={branch.physicalFacility}
             playbook={playbook}
+            topologyPlan={liveTopologyPlan}
             isFullScreen={true}
             onCloseFullScreen={() => setFacilityModalOpen(false)}
             onLaunch3dWalkthrough={() => {
@@ -2236,6 +2347,9 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             intakeLedger={branch.intakeLedger}
             physicalFacility={branch.physicalFacility}
             playbook={playbook}
+            topologyConfig={topologyConfig}
+            topologyPlan={liveTopologyPlan}
+            onUpdateTopologyConfig={handleUpdateTopologyConfig}
             isFullScreen={true}
             onCloseFullScreen={() => setNetworkTwinModalOpen(false)}
             onUpdateNetworkDesign={onUpdateNetworkFabric}
@@ -2269,6 +2383,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             intakeLedger={branch.intakeLedger}
             physicalFacility={branch.physicalFacility}
             playbook={playbook}
+            topologyPlan={liveTopologyPlan}
             isFullScreen={true}
             onCloseFullScreen={() => setPhysical3dModalOpen(false)}
             onSwitchTo2dLayout={() => {

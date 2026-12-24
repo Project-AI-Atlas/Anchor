@@ -3,6 +3,7 @@ import {
   buildCameraBasis,
   drawBoxes3D,
   drawCurvedLink3D,
+  drawCutawayShell3D,
   drawTierPlatform3D,
   hitTestProjectedBoxes,
   type Box3DSpec,
@@ -29,6 +30,12 @@ import {
   traceLogicalPath,
   type LogicalTwinNode,
 } from '../../workflow/networkLogicalTwinModel';
+import {
+  evaluateClusterTopologyPlan,
+  type ClusterTopologyConfig,
+  type ClusterTopologyMode,
+  type ClusterTopologyPlan,
+} from '../../workflow/clusterTopologyEngine';
 import type { PhysicalFacilityModel } from '../../workflow/physicalFacilityModel';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
@@ -42,6 +49,9 @@ export interface NetworkLogical3DTwinStudioProps {
   playbook?: AnchorPlaybookSet;
   isFullScreen?: boolean;
   onCloseFullScreen?: () => void;
+  topologyConfig?: ClusterTopologyConfig;
+  topologyPlan?: ClusterTopologyPlan;
+  onUpdateTopologyConfig?: (patch: Partial<ClusterTopologyConfig>, changeReason?: string) => void;
   onUpdateNetworkDesign: (patch: Partial<NetworkFabricDesignInput>) => void;
   onHandoffToNetworkSpecialist?: () => void;
 }
@@ -95,6 +105,9 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   playbook,
   isFullScreen = true,
   onCloseFullScreen,
+  topologyConfig,
+  topologyPlan,
+  onUpdateTopologyConfig,
   onUpdateNetworkDesign,
   onHandoffToNetworkSpecialist,
 }) => {
@@ -116,14 +129,41 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
     [strategyPhysics, computeDesign, safeInput, intakeLedger, physicalFacility, playbook]
   );
 
+  const effectiveTopologyPlan = useMemo(
+    () =>
+      topologyPlan ??
+      evaluateClusterTopologyPlan({
+        strategyPhysics,
+        computeDesign,
+        networkDesign: safeInput,
+        intakeLedger,
+        physicalFacility,
+        playbook,
+        topologyConfig,
+        precomputedNet: netRes,
+      }),
+    [
+      topologyPlan,
+      strategyPhysics,
+      computeDesign,
+      safeInput,
+      intakeLedger,
+      physicalFacility,
+      playbook,
+      topologyConfig,
+      netRes,
+    ]
+  );
+
   const graph = useMemo(
     () =>
       buildNetworkLogicalTwinGraph({
         net: netRes,
         netInput: safeInput,
         facility: physicalFacility,
+        topologyPlan: effectiveTopologyPlan,
       }),
-    [netRes, safeInput, physicalFacility]
+    [netRes, safeInput, physicalFacility, effectiveTopologyPlan]
   );
 
   // Open cleanly on Plane 1 (EW Scale-Out) by default so zero planes overlap on first load!
@@ -167,7 +207,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
     if (visibleNodes.length > 0 && !visibleNodes.some((n) => n.nodeId === selectedNodeId)) {
       setSelectedNodeId(visibleNodes[0].nodeId);
     }
-  }, [planeFilter, graph.ewTierCount]);
+  }, [planeFilter, graph.ewTierCount, graph.isDragonflyPlus, effectiveTopologyPlan.units.length]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -205,7 +245,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   const adjustZoom = useCallback((deltaDist: number) => {
     setCamera((c) => ({
       ...c,
-      distance: Math.max(9, Math.min(54, Number((c.distance + deltaDist).toFixed(1)))),
+      distance: Math.max(7, Math.min(58, Number((c.distance + deltaDist).toFixed(1)))),
     }));
   }, []);
 
@@ -256,8 +296,32 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
       drawTierPlatform3D(ctx, basis, cssW, cssH, fov, 0.0, platHalfX, platHalfZ, '#64748B');
       drawTierPlatform3D(ctx, basis, cssW, cssH, fov, 2.75, platHalfX * 0.94, platHalfZ, '#D8522B');
       drawTierPlatform3D(ctx, basis, cssW, cssH, fov, 5.55, platHalfX * 0.84, platHalfZ, '#0284C7');
-      if (graph.ewTierCount === 3 && (planeFilter === 'ALL' || planeFilter === 'EW')) {
+      if (!graph.isDragonflyPlus && graph.ewTierCount === 3 && (planeFilter === 'ALL' || planeFilter === 'EW')) {
         drawTierPlatform3D(ctx, basis, cssW, cssH, fov, 8.15, 4.8, 2.0, '#7C2D12');
+      }
+
+      // Draw crisp 3D Pod / Rail-Block / Dragonfly+ Cell bounding frames with exact GPUs·Racks·L1·L2 labels!
+      if ((planeFilter === 'EW' || planeFilter === 'ALL') && graph.podEnvelopes && graph.podEnvelopes.length > 0) {
+        graph.podEnvelopes.forEach((env) => {
+          drawCutawayShell3D(
+            ctx,
+            basis,
+            cssW,
+            cssH,
+            fov,
+            env.minX,
+            env.minZ,
+            env.maxX,
+            env.maxZ,
+            env.baseY,
+            env.topY - env.baseY,
+            env.accentColor,
+            env.accentColor,
+            false,
+            true,
+            env.caption
+          );
+        });
       }
 
       const nodeMap = new Map(graph.nodes.map((n) => [n.nodeId, n]));
@@ -286,7 +350,9 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
         const baseColor =
           colorMode === 'medium_xray'
             ? MEDIUM_XRAY_COLOR[lnk.medium].color
-            : PLANE_TWIN_STYLE[lnk.plane].color;
+            : lnk.linkRole === 'df_global_trunk'
+              ? '#0D9488'
+              : PLANE_TWIN_STYLE[lnk.plane].color;
 
         const strokeColor = isOffline
           ? '#DC2626'
@@ -314,7 +380,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
             to: { x: b.position.x, y: b.position.y - b.size.y * 0.45, z: b.position.z },
             color: strokeColor,
             width: strokeWidth,
-            arcLift: lnk.linkRole === 'l1_to_l2' ? 0.35 : 0.22,
+            arcLift: lnk.linkRole === 'df_global_trunk' ? 1.85 : lnk.linkRole === 'l1_to_l2' ? 0.35 : 0.22,
             dashed: isOffline || lnk.crossesSeparateAcZone,
             opacity,
             animatedPulse: isTraced || isBackup,
@@ -379,16 +445,19 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pinchRef.current) return;
     const down = pointerDownRef.current;
     if (!down) return;
     const dx = e.clientX - down.x;
     const dy = e.clientY - down.y;
     if (Math.hypot(dx, dy) > 4) down.moved = true;
     if (down.moved) {
+      const nextYaw = down.yaw - dx * 0.0085;
+      const nextPitch = Math.max(0.08, Math.min(1.46, down.pitch + dy * 0.007));
       setCamera((c) => ({
         ...c,
-        yaw: down.yaw - dx * 0.0085,
-        pitch: Math.max(0.08, Math.min(1.46, down.pitch + dy * 0.007)),
+        yaw: nextYaw,
+        pitch: nextPitch,
       }));
     }
   };
@@ -396,7 +465,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const down = pointerDownRef.current;
     pointerDownRef.current = null;
-    if (!down || down.moved) return;
+    if (!down || down.moved || pinchRef.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -411,12 +480,14 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   };
 
   const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     adjustZoom(e.deltaY > 0 ? 1.8 : -1.8);
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
     if (e.touches.length === 2) {
+      // Cancel single-finger orbit cleanly when starting a 2-finger pinch!
+      pointerDownRef.current = null;
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
@@ -426,21 +497,28 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    if (e.touches.length === 2 && pinchRef.current) {
+    const pinch = pinchRef.current;
+    if (e.touches.length === 2 && pinch) {
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       );
-      const ratio = pinchRef.current.startDist / Math.max(10, dist);
-      setCamera((c) => ({
-        ...c,
-        distance: Math.max(9, Math.min(54, Number((pinchRef.current!.startCamDist * ratio).toFixed(1)))),
-      }));
+      const ratio = pinch.startDist / Math.max(10, dist);
+      // Compute primitive distance synchronously BEFORE queuing React state update (prevents null-ref crash on touchend!)
+      const nextDistance = Math.max(7, Math.min(58, Number((pinch.startCamDist * ratio).toFixed(1))));
+      if (Number.isFinite(nextDistance)) {
+        setCamera((c) => ({
+          ...c,
+          distance: nextDistance,
+        }));
+      }
     }
   };
 
-  const handleTouchEnd = () => {
-    pinchRef.current = null;
+  const handleTouchEnd = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length < 2) {
+      pinchRef.current = null;
+    }
   };
 
   return (
@@ -483,9 +561,30 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
             <strong style={{ fontSize: 13.4 }}>
               🧊 3D Network Logical Twin (WBS-2.3)
             </strong>
-            <span className="mono-tag" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 99, background: '#FFEDD5', color: '#9A3412', fontWeight: 700 }}>
-              {graph.ewTierCount}-Tier · {graph.ewBreakoutFactor}x Breakout · {netRes.totalSwitchesAllPlanes} Switches
+            <span className="mono-tag" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 99, background: graph.isDragonflyPlus ? '#CCFBF1' : '#FFEDD5', color: graph.isDragonflyPlus ? '#115E59' : '#9A3412', fontWeight: 700 }}>
+              {effectiveTopologyPlan.effectiveModeLabel} · {graph.ewBreakoutFactor}x Breakout · {effectiveTopologyPlan.totalEwSwitches} EW Sw
             </span>
+            {onUpdateTopologyConfig && (
+              <div style={{ display: 'inline-flex', gap: 2, border: '1px solid var(--anvaya-border)', borderRadius: 7, padding: 1 }}>
+                {(
+                  [
+                    { id: 'modular_rail_blocks', lbl: 'Rail Blocks' },
+                    { id: 'silicon_reference_pod', lbl: effectiveTopologyPlan.siliconProfile.podOptionShortLabel.split(' ')[0] + ' Pod' },
+                    { id: 'hpc_dragonfly_plus_cells', lbl: 'DF+ Cells' },
+                  ] as Array<{ id: ClusterTopologyMode; lbl: string }>
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={'shell-btn ' + (effectiveTopologyPlan.config.mode === m.id ? 'primary' : '')}
+                    style={{ padding: '1px 7px', fontSize: 9.8, border: 'none' }}
+                    onClick={() => onUpdateTopologyConfig({ mode: m.id, locked: false }, `Switched 3D Twin topology to ${m.lbl}`)}
+                  >
+                    {m.lbl}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -649,20 +748,39 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
             pointerEvents: 'none',
           }}
         >
-          {graph.ewTierCount === 3 && (planeFilter === 'ALL' || planeFilter === 'EW') && (
-            <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(124,45,18,0.9)', color: '#FFFFFF' }}>
-              TIER 3 · L3 Super-Spine ({netRes.totalSuperSpineSwitches})
-            </div>
+          {graph.isDragonflyPlus && (planeFilter === 'ALL' || planeFilter === 'EW') ? (
+            <>
+              <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(15,118,110,0.92)', color: '#FFFFFF' }}>
+                GLOBAL ALL-TO-ALL · {effectiveTopologyPlan.dfGlobalOpticalTrunksTotal.toLocaleString()} SMF Trunks (0 L3)
+              </div>
+              <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(2,132,199,0.9)', color: '#FFFFFF' }}>
+                CELL L2 · Local Spines ({effectiveTopologyPlan.ewSpineTotal})
+              </div>
+              <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(216,82,43,0.9)', color: '#FFFFFF' }}>
+                CELL L1 · Local Leaves ({effectiveTopologyPlan.ewLeafTotal})
+              </div>
+              <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(71,85,105,0.88)', color: '#FFFFFF' }}>
+                TIER 0 · {effectiveTopologyPlan.units.length} DF+ Cells ({effectiveTopologyPlan.totalGpus.toLocaleString()} GPUs)
+              </div>
+            </>
+          ) : (
+            <>
+              {graph.ewTierCount === 3 && (planeFilter === 'ALL' || planeFilter === 'EW') && (
+                <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(124,45,18,0.9)', color: '#FFFFFF' }}>
+                  TIER 3 · L3 Super-Spine ({effectiveTopologyPlan.ewSuperSpineTotal})
+                </div>
+              )}
+              <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(2,132,199,0.9)', color: '#FFFFFF' }}>
+                TIER 2 · L2 Spine ({effectiveTopologyPlan.ewSpineTotal} EW)
+              </div>
+              <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(216,82,43,0.9)', color: '#FFFFFF' }}>
+                TIER 1 · L1 Leaf ({effectiveTopologyPlan.ewLeafTotal} EW)
+              </div>
+              <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(71,85,105,0.88)', color: '#FFFFFF' }}>
+                TIER 0 · {effectiveTopologyPlan.units.length} Units ({effectiveTopologyPlan.totalGpus.toLocaleString()} GPUs)
+              </div>
+            </>
           )}
-          <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(2,132,199,0.9)', color: '#FFFFFF' }}>
-            TIER 2 · L2 Spine / MMR ({netRes.totalSpineSwitches})
-          </div>
-          <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(216,82,43,0.9)', color: '#FFFFFF' }}>
-            TIER 1 · L1 Leaf / ToR ({netRes.totalLeafSwitches})
-          </div>
-          <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(71,85,105,0.88)', color: '#FFFFFF' }}>
-            TIER 0 · Compute / Storage / OOB
-          </div>
         </div>
 
         {/* FLOATING BOTTOM SELECTION HUD BAR (FULL DETAILS WITHOUT TAKING HALF THE SCREEN!) */}

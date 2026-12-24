@@ -29,6 +29,7 @@ import {
   type FacilityRackType,
   type PhysicalFacilityModel,
 } from '../../workflow/physicalFacilityModel';
+import type { ClusterTopologyPlan } from '../../workflow/clusterTopologyEngine';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { SpecialistAgentId } from '../../workflow/pursuitTypes';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
@@ -40,6 +41,7 @@ export interface PhysicalFacility3DWalkthroughStudioProps {
   intakeLedger?: AiFactoryIntakeLedger;
   physicalFacility?: PhysicalFacilityModel;
   playbook?: AnchorPlaybookSet;
+  topologyPlan?: ClusterTopologyPlan;
   isFullScreen?: boolean;
   onCloseFullScreen?: () => void;
   onSwitchTo2dLayout?: () => void;
@@ -69,6 +71,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   intakeLedger,
   physicalFacility,
   playbook,
+  topologyPlan,
   isFullScreen = true,
   onCloseFullScreen,
   onSwitchTo2dLayout,
@@ -542,7 +545,10 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           id: item.rack.rackId,
           center: { x: item.worldX, y: item.baseY + item.heightM * 0.5, z: item.worldZ },
           size: { x: item.widthM, y: item.heightM, z: item.depthM },
-          baseColor: st.fill,
+          baseColor:
+            item.rack.rackType === 'compute_dlc' && topologyPlan?.rackIdToUnitMap[item.rack.label]
+              ? topologyPlan.rackIdToUnitMap[item.rack.label].accentColor
+              : st.fill,
           edgeColor: st.edge,
           ledColor: st.led,
           selected: item.rack.rackId === selectedRackId,
@@ -593,7 +599,8 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           sh.wallColor,
           sh.edgeColor,
           showRoof,
-          sh.dashed
+          sh.dashed,
+          sh.label
         );
       });
 
@@ -634,6 +641,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     showCampusYard,
     showHuman,
     showRoof,
+    topologyPlan,
   ]);
 
   // Pointer Orbit / Pan / Walk-Human Handlers
@@ -655,6 +663,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (touchPinchPanRef.current) return;
     const down = pointerRef.current;
     if (!down) return;
     const dx = e.clientX - down.x;
@@ -735,7 +744,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     if (cameraMode === 'free_3d' && e.shiftKey) {
       panCameraByMeters(e.deltaX * 0.03, -e.deltaY * 0.03);
       return;
@@ -746,6 +755,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   // Two-finger Touch Pinch-to-Zoom + Two-finger Pan on iPad / Pixel Fold!
   const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
     if (e.touches.length === 2) {
+      pointerRef.current = null;
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
@@ -797,8 +807,10 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     }
   };
 
-  const handleTouchEnd = () => {
-    touchPinchPanRef.current = null;
+  const handleTouchEnd = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length < 2) {
+      touchPinchPanRef.current = null;
+    }
   };
 
   const activeSpecInfo = WALKTHROUGH_SPECIALIST_BAR.find((s) => s.agentId === activeSpecialistLayer) ?? null;
@@ -1064,6 +1076,43 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           </div>
         )}
 
+
+        {/* TOP-RIGHT VISUAL KEY: SOLID BLOCKS = RACKS · OUTER FRAME = CONTAINERS / HALLS */}
+        {!rackElevation && (
+          <div
+            style={{
+              position: 'absolute',
+              right: 12,
+              top: 12,
+              background: 'rgba(255, 255, 255, 0.92)',
+              border: '1px solid var(--anvaya-border)',
+              borderRadius: 8,
+              padding: '5px 9px',
+              fontSize: 9.8,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 3,
+              pointerEvents: 'none',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
+            }}
+          >
+            <div className="mono-tag" style={{ fontWeight: 700, color: '#1C1E21' }}>
+              3D VISUAL KEY
+            </div>
+            <div className="mono-tag" style={{ opacity: 0.86 }}>
+              ■ Solid Blocks = Individual Racks &amp; PACs
+            </div>
+            <div className="mono-tag" style={{ opacity: 0.86 }}>
+              ▭ Outer Framed Shells = {scene.isMdc ? 'Shipped MDC Containers / Bays' : 'Data Halls'}
+            </div>
+            {topologyPlan && (
+              <div className="mono-tag" style={{ color: '#0F766E', fontWeight: 700 }}>
+                🧩 {topologyPlan.effectiveModeLabel}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* COMPACT HUMAN WALKING D-PAD (ONLY WHEN HUMAN VISIBLE — NEVER MOVES OR SPINS THE FREE CAMERA!) */}
         {showHuman && (
           <div
@@ -1128,6 +1177,11 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
 
             <div style={{ fontSize: 11, padding: '5px 8px', borderRadius: 7, background: '#FAF8F3', border: '1px solid var(--anvaya-border)' }}>
               <strong>Zone:</strong> {rackElevation.zoneLabel} · {rackElevation.coolingNote}
+              {topologyPlan?.rackIdToUnitMap[rackElevation.label] && (
+                <div className="mono-tag" style={{ marginTop: 3, fontWeight: 700, color: topologyPlan.rackIdToUnitMap[rackElevation.label].accentColor }}>
+                  Cluster Unit: {topologyPlan.rackIdToUnitMap[rackElevation.label].shortLabel} ({topologyPlan.effectiveModeLabel})
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

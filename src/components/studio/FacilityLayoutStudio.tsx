@@ -38,6 +38,7 @@ import {
   type PlacedFacilityRack,
   type TrailerClassId,
 } from '../../workflow/physicalFacilityModel';
+import type { ClusterTopologyPlan } from '../../workflow/clusterTopologyEngine';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 
@@ -48,6 +49,7 @@ export interface FacilityLayoutStudioProps {
   intakeLedger?: AiFactoryIntakeLedger;
   physicalFacility?: PhysicalFacilityModel;
   playbook?: AnchorPlaybookSet;
+  topologyPlan?: ClusterTopologyPlan;
   isFullScreen?: boolean;
   onCloseFullScreen?: () => void;
   onLaunch3dWalkthrough?: () => void;
@@ -100,6 +102,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
   intakeLedger,
   physicalFacility,
   playbook,
+  topologyPlan,
   isFullScreen = false,
   onCloseFullScreen,
   onLaunch3dWalkthrough,
@@ -1452,6 +1455,10 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
                   const isDay2 = r.phaseTag === 'day2_reserved';
                   const isPac = r.rackType === 'pac_crah';
                   const shortText = compactRackLabel(r);
+                  const unitBadge =
+                    r.rackType === 'compute_dlc' && topologyPlan
+                      ? topologyPlan.rackIdToUnitMap[r.label] ?? topologyPlan.rackIdToUnitMap[r.rackId]
+                      : undefined;
                   const cx = rx + rw / 2;
                   const cy = ry + rd / 2;
                   const rotateText = rd > rw * 1.15 && shortText.length > 2;
@@ -1476,7 +1483,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
                         height={rd}
                         rx={3}
                         fill={isDay2 ? '#F1F5F9' : style.fill}
-                        stroke={isSel ? '#1C1E21' : style.stroke}
+                        stroke={isSel ? '#1C1E21' : unitBadge ? unitBadge.accentColor : style.stroke}
                         strokeWidth={isSel ? 2.6 : 1.5}
                         strokeDasharray={isDay2 ? '4 2' : undefined}
                       />
@@ -1494,10 +1501,28 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
                       >
                         {shortText}
                       </text>
+                      {unitBadge && rw >= 16 && (
+                        <rect
+                          x={rx + 1}
+                          y={ry + 1}
+                          width={Math.min(rw - 2, 10)}
+                          height={4}
+                          rx={1}
+                          fill={unitBadge.accentColor}
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      )}
                     </g>
                   );
                 })}
 
+                {topologyPlan && (
+                  <g transform={`translate(${padPx}, ${viewH - 30})`}>
+                    <text x={0} y={0} fontSize={8.8} fontWeight={700} fill="#0F766E" fontFamily="monospace">
+                      TOPOLOGY SYNC: {topologyPlan.effectiveModeLabel} · {topologyPlan.agentNegotiationNotes.siddharth.slice(0, 108)}
+                    </text>
+                  </g>
+                )}
                 <g transform={`translate(${padPx}, ${viewH - 16})`}>
                   <line x1={0} y1={0} x2={5 * worldPxPerM} y2={0} stroke="#1C1E21" strokeWidth={2} />
                   <line x1={0} y1={-4} x2={0} y2={4} stroke="#1C1E21" strokeWidth={1.6} />

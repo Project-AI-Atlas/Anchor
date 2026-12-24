@@ -5,6 +5,7 @@ import type {
   NetworkFabricDesignInput,
   NetworkFabricDesignResult,
 } from './networkFabricEngine';
+import type { ClusterTopologyPlan } from './clusterTopologyEngine';
 import type { PhysicalFacilityModel } from './physicalFacilityModel';
 
 export type LogicalTierId = 'endpoint' | 'l1_leaf' | 'l2_spine' | 'l3_superspine';
@@ -34,7 +35,7 @@ export interface LogicalTwinLink {
   plane: CablePlaneTag;
   fromNodeId: string;
   toNodeId: string;
-  linkRole: 'host_to_l1' | 'l1_to_l2' | 'l2_to_l3' | 'border_mmr' | 'oob_drop';
+  linkRole: 'host_to_l1' | 'l1_to_l2' | 'l2_to_l3' | 'df_global_trunk' | 'border_mmr' | 'oob_drop';
   cableCountRepresented: number;
   standardLengthM: number;
   medium: CableMediumKind;
@@ -45,6 +46,19 @@ export interface LogicalTwinLink {
   hostSideSku: string;
   hopLatencyUs: number;
   crossesSeparateAcZone: boolean;
+}
+
+export interface LogicalTwinPodEnvelope {
+  unitId: string;
+  shortLabel: string;
+  caption: string;
+  accentColor: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  baseY: number;
+  topY: number;
 }
 
 export interface LogicalTwinGraph {
@@ -58,6 +72,10 @@ export interface LogicalTwinGraph {
   symmetryScorePct: number;
   planeCounts: Record<CablePlaneTag, { nodes: number; links: number }>;
   headlineSummary: string;
+  podEnvelopes?: LogicalTwinPodEnvelope[];
+  isDragonflyPlus?: boolean;
+  topologyModeLabel?: string;
+  scaleUpDomainLabel?: string;
 }
 
 export interface LogicalPathHopDetail {
@@ -155,6 +173,7 @@ export function buildNetworkLogicalTwinGraph(params: {
   net: NetworkFabricDesignResult;
   netInput: NetworkFabricDesignInput;
   facility?: PhysicalFacilityModel;
+  topologyPlan?: ClusterTopologyPlan;
 }): LogicalTwinGraph {
   const { net, netInput } = params;
   const nodes: LogicalTwinNode[] = [];
@@ -177,10 +196,9 @@ export function buildNetworkLogicalTwinGraph(params: {
       : 'Inline DLC Hall';
 
   const ewStyle = PLANE_TWIN_STYLE.EW;
-  const ewPodCount = Math.min(6, Math.max(2, Math.ceil(net.physicalRacks.filter((r) => r.rackKind === 'compute').length / 5)));
-  const ewL1VisCount = Math.min(6, Math.max(2, Math.min(p1.leafSwitches, 6)));
-  const ewL2VisCount = p1.spineSwitches > 0 ? Math.min(4, Math.max(2, Math.ceil(p1.spineSwitches / 8))) : 0;
-  const ewL3VisCount = p1.superSpineSwitches > 0 ? Math.min(3, Math.max(2, Math.ceil(p1.superSpineSwitches / 4))) : 0;
+  const topo = params.topologyPlan;
+  const isDfPlus = Boolean(topo?.isDragonflyPlus);
+  const podEnvelopes: LogicalTwinPodEnvelope[] = [];
 
   const spreadX = (idx: number, count: number, span: number): number =>
     count <= 1 ? 0 : -span * 0.5 + (span * idx) / (count - 1);
@@ -190,125 +208,112 @@ export function buildNetworkLogicalTwinGraph(params: {
   const ewHostLenM = net.inRackL1Active ? 2 : ewMetrics.stdLenM;
   const ewHostMediumLbl = net.inRackL1Active ? 'Passive Copper DAC (In-Rack)' : ewMetrics.mediumLabel;
   const ewUplinkMedium: CableMediumKind = 'fiber_smf';
+  const effectiveEwTierCount: 1 | 2 | 3 = topo ? topo.effectiveTierCount : net.ewTierCount;
   const ewSingleHopUs = Number(
-    (net.estimatedAllReduceHopLatencyUs / (p1.tierCount === 3 ? 5 : p1.tierCount === 2 ? 3 : 1)).toFixed(2)
+    (
+      (topo ? topo.estimatedAllReduceOrGlobalUs : net.estimatedAllReduceHopLatencyUs) /
+      (isDfPlus ? 3 : effectiveEwTierCount === 3 ? 5 : effectiveEwTierCount === 2 ? 3 : 1)
+    ).toFixed(2)
   );
 
-  // --- PLANE 1: EAST-WEST AI SCALE-OUT (Tier 0 GPU Pods -> L1 Leaf -> L2 Spine [-> L3 Super-Spine]) ---
-  const ewPodIds: string[] = [];
-  for (let i = 0; i < ewPodCount; i++) {
-    const id = `ew-pod-${i + 1}`;
-    ewPodIds.push(id);
-    const racksHere = Math.max(1, Math.round(computeRacksTotal / ewPodCount));
-    nodes.push({
-      nodeId: id,
-      plane: 'EW',
-      tier: 'endpoint',
-      label: `SU-${i + 1} (${racksHere} Racks)`,
-      shortTag: `SU-${i + 1}`,
-      roleTitle: `GPU Compute Scalable Unit ${i + 1}`,
-      hardwareSpec: `${racksHere} DLC Compute Racks · ${Math.round(net.totalComputeNicPorts / ewPodCount)} × ${netInput.hostPortSpeedGbps ?? 800}G NICs`,
-      representedCount: racksHere,
-      portUtilizationPct: 100,
-      breakoutFactor: net.ewBreakoutFactor,
-      coolingZoneLabel: 'DLC Compute Zone',
-      position: { x: spreadX(i, ewPodCount, 12.5), y: 0.4, z: ewStyle.zOffset },
-      size: { x: 1.55, y: 0.72, z: 1.05 },
-      baseColor: '#FB923C',
-      edgeColor: '#9A3412',
-      ledColor: '#FEF08A',
-    });
-  }
-
-  const ewL1Ids: string[] = [];
-  for (let i = 0; i < ewL1VisCount; i++) {
-    const id = `ew-l1-${i + 1}`;
-    ewL1Ids.push(id);
-    const swRep = Math.max(1, Math.round(p1.leafSwitches / ewL1VisCount));
-    nodes.push({
-      nodeId: id,
-      plane: 'EW',
-      tier: 'l1_leaf',
-      label: `EW-L1-${i + 1} (×${swRep})`,
-      shortTag: `L1-${i + 1}`,
-      roleTitle: net.inRackL1Active ? `In-Rack DLC L1 Leaf Group ${i + 1}` : `EW L1 Rail Leaf Group ${i + 1}`,
-      hardwareSpec: `${swRep}× Leaf Switches · ${net.ewUsableLogicalPortsPerSwitch} usable logical ports/sw (${net.ewBreakoutFactor}x breakout)`,
-      representedCount: swRep,
-      portUtilizationPct: Math.min(98, Math.round((net.totalComputeNicPorts / Math.max(1, p1.leafSwitches * p1.usableLogicalPortsPerL1)) * 100)),
-      breakoutFactor: net.ewBreakoutFactor,
-      coolingZoneLabel: swZoneLabel,
-      position: { x: spreadX(i, ewL1VisCount, 11.8), y: 3.1, z: ewStyle.zOffset },
-      size: { x: 1.45, y: 0.56, z: 0.92 },
-      baseColor: ewStyle.color,
-      edgeColor: ewStyle.edge,
-      ledColor: ewStyle.led,
-    });
-  }
-
-  const ewL2Ids: string[] = [];
-  for (let i = 0; i < ewL2VisCount; i++) {
-    const id = `ew-l2-${i + 1}`;
-    ewL2Ids.push(id);
-    const swRep = Math.max(1, Math.round(p1.spineSwitches / ewL2VisCount));
-    nodes.push({
-      nodeId: id,
-      plane: 'EW',
-      tier: 'l2_spine',
-      label: `EW-L2-${i + 1} (×${swRep})`,
-      shortTag: `L2-${i + 1}`,
-      roleTitle: `EW L2 Spine Switch Group ${i + 1}`,
-      hardwareSpec: `${swRep}× L2 Spines · ${netInput.switchRadixPorts}p High-Radix (${net.oversubscriptionLabel})`,
-      representedCount: swRep,
-      portUtilizationPct: Math.min(96, Math.round(82 / netInput.oversubscriptionRatio + 12)),
-      breakoutFactor: 1,
-      coolingZoneLabel: net.switchesInSeparateAcZone ? `Separate AC Hall (${net.effectiveInterZoneCorridorM}m)` : 'Core Spine Row',
-      position: { x: spreadX(i, ewL2VisCount, 9.0), y: 5.9, z: ewStyle.zOffset },
-      size: { x: 1.7, y: 0.62, z: 1.0 },
-      baseColor: '#C2410C',
-      edgeColor: '#7C2D12',
-      ledColor: '#FDE047',
-    });
-  }
-
-  const ewL3Ids: string[] = [];
-  for (let i = 0; i < ewL3VisCount; i++) {
-    const id = `ew-l3-${i + 1}`;
-    ewL3Ids.push(id);
-    const swRep = Math.max(1, Math.round(p1.superSpineSwitches / ewL3VisCount));
-    nodes.push({
-      nodeId: id,
-      plane: 'EW',
-      tier: 'l3_superspine',
-      label: `L3-CORE-${i + 1} (×${swRep})`,
-      shortTag: `L3-${i + 1}`,
-      roleTitle: `Auto-Escalated L3 Super-Spine Group ${i + 1} (NET-07)`,
-      hardwareSpec: `${swRep}× L3 Super-Spines (triggered because ${p1.leafSwitches} L1 > ${netInput.switchRadixPorts} L2 radix)`,
-      representedCount: swRep,
-      portUtilizationPct: 78,
-      breakoutFactor: 1,
-      coolingZoneLabel: net.switchesInSeparateAcZone ? 'Separate AC Hall Core' : 'Core Super-Spine Row',
-      position: { x: spreadX(i, ewL3VisCount, 6.2), y: 8.5, z: ewStyle.zOffset },
-      size: { x: 1.9, y: 0.68, z: 1.05 },
-      baseColor: '#7C2D12',
-      edgeColor: '#431407',
-      ledColor: '#FDBA74',
-    });
-  }
-
-  // EW Links: Pod -> L1 (Rail-aligned dual-homing + breakout Y-split tag!)
   let linkSeq = 0;
-  ewPodIds.forEach((podId, pIdx) => {
-    const primaryLeaf = ewL1Ids[pIdx % ewL1Ids.length];
-    const secondaryLeaf = ewL1Ids[(pIdx + 1) % ewL1Ids.length];
-    [primaryLeaf, secondaryLeaf].forEach((leafId) => {
+
+  if (isDfPlus && topo) {
+    // --- DRAGONFLY+ ALL-TO-ALL CELL RING (ZERO L3 SUPER-SPINES!) ---
+    const visibleUnits = topo.units.slice(0, 8);
+    const cellCount = Math.max(2, visibleUnits.length);
+    const radiusX = cellCount <= 3 ? 5.6 : cellCount <= 5 ? 7.2 : 8.4;
+    const radiusZ = cellCount <= 3 ? 3.2 : cellCount <= 5 ? 4.4 : 5.2;
+    const cellSpineIds: string[] = [];
+
+    visibleUnits.forEach((u, idx) => {
+      const angle = (idx / cellCount) * Math.PI * 2 - Math.PI * 0.5;
+      const cx = Number((Math.cos(angle) * radiusX).toFixed(2));
+      const cz = Number((ewStyle.zOffset + Math.sin(angle) * radiusZ).toFixed(2));
+
+      const podId = `ew-pod-${idx + 1}`;
+      const l1Id = `ew-l1-${idx + 1}`;
+      const l2Id = `ew-l2-${idx + 1}`;
+      cellSpineIds.push(l2Id);
+
+      podEnvelopes.push({
+        unitId: u.unitId,
+        shortLabel: u.shortLabel,
+        caption: `${u.shortLabel} · ${u.gpuCount.toLocaleString()} GPUs · ${u.rackCount}r · ${u.l1LeafSwitches}L1/${u.l2LocalSpineSwitches}L2`,
+        accentColor: u.accentColor,
+        minX: cx - 1.35,
+        maxX: cx + 1.35,
+        minZ: cz - 1.15,
+        maxZ: cz + 1.15,
+        baseY: 0.0,
+        topY: 6.1,
+      });
+
+      nodes.push({
+        nodeId: podId,
+        plane: 'EW',
+        tier: 'endpoint',
+        label: `${u.shortLabel} (${u.gpuCount.toLocaleString()} GPUs · ${u.rackCount} Racks)`,
+        shortTag: u.shortLabel,
+        roleTitle: `Dragonfly+ Cell ${idx + 1} Compute (${topo.siliconProfile.scaleUpDomainLabel})`,
+        hardwareSpec: `${u.rackCount} Racks · ${u.gpuCount.toLocaleString()} GPUs · ${u.nicPorts.toLocaleString()} × ${netInput.hostPortSpeedGbps ?? 800}G NICs · ${u.storageScratchGbPerSec.toLocaleString()} GB/s local scratch`,
+        representedCount: u.rackCount,
+        portUtilizationPct: 100,
+        breakoutFactor: net.ewBreakoutFactor,
+        coolingZoneLabel: u.containerOrRowHint,
+        position: { x: cx, y: 0.4, z: cz },
+        size: { x: 1.75, y: 0.72, z: 1.1 },
+        baseColor: u.accentColor,
+        edgeColor: '#7C2D12',
+        ledColor: '#FEF08A',
+      });
+
+      nodes.push({
+        nodeId: l1Id,
+        plane: 'EW',
+        tier: 'l1_leaf',
+        label: `${u.shortLabel}-L1 (×${u.l1LeafSwitches})`,
+        shortTag: `C${idx + 1}-L1`,
+        roleTitle: `DF+ Cell ${idx + 1} Local Bipartite Leaf Switches`,
+        hardwareSpec: `${u.l1LeafSwitches}× Local L1 Leaves · ${net.ewUsableLogicalPortsPerSwitch} logical ports/sw (${net.ewBreakoutFactor}x breakout)`,
+        representedCount: u.l1LeafSwitches,
+        portUtilizationPct: 92,
+        breakoutFactor: net.ewBreakoutFactor,
+        coolingZoneLabel: swZoneLabel,
+        position: { x: cx, y: 2.9, z: cz },
+        size: { x: 1.55, y: 0.56, z: 0.92 },
+        baseColor: ewStyle.color,
+        edgeColor: ewStyle.edge,
+        ledColor: ewStyle.led,
+      });
+
+      nodes.push({
+        nodeId: l2Id,
+        plane: 'EW',
+        tier: 'l2_spine',
+        label: `${u.shortLabel}-L2 (×${u.l2LocalSpineSwitches})`,
+        shortTag: `C${idx + 1}-L2`,
+        roleTitle: `DF+ Cell ${idx + 1} Local Spine & Global Optical Gateway`,
+        hardwareSpec: `${u.l2LocalSpineSwitches}× Local Spines · ${u.globalTrunkLinksOut} Global SMF Trunks to each peer Cell (0 L3 Super-Spines)`,
+        representedCount: u.l2LocalSpineSwitches,
+        portUtilizationPct: 86,
+        breakoutFactor: 1,
+        coolingZoneLabel: net.switchesInSeparateAcZone ? `Separate AC Hall (${net.effectiveInterZoneCorridorM}m)` : 'Cell Local Spine',
+        position: { x: cx, y: 5.35, z: cz },
+        size: { x: 1.65, y: 0.62, z: 0.96 },
+        baseColor: '#0F766E',
+        edgeColor: '#115E59',
+        ledColor: '#99F6E4',
+      });
+
       linkSeq += 1;
       links.push({
         linkId: `lnk-${linkSeq}`,
         plane: 'EW',
         fromNodeId: podId,
-        toNodeId: leafId,
+        toNodeId: l1Id,
         linkRole: 'host_to_l1',
-        cableCountRepresented: Math.max(8, Math.round(net.totalComputeNicPorts / (ewPodIds.length * 2 * net.ewBreakoutFactor))),
+        cableCountRepresented: Math.max(8, Math.round(u.nicPorts / Math.max(1, net.ewBreakoutFactor))),
         standardLengthM: ewHostLenM,
         medium: ewHostMedium,
         mediumLabel: ewHostMediumLbl,
@@ -319,12 +324,7 @@ export function buildNetworkLogicalTwinGraph(params: {
         hopLatencyUs: ewSingleHopUs,
         crossesSeparateAcZone: !net.inRackL1Active && net.switchesInSeparateAcZone,
       });
-    });
-  });
 
-  // EW Links: Full Clos mesh L1 -> L2
-  ewL1Ids.forEach((l1Id) => {
-    ewL2Ids.forEach((l2Id) => {
       linkSeq += 1;
       links.push({
         linkId: `lnk-${linkSeq}`,
@@ -332,43 +332,271 @@ export function buildNetworkLogicalTwinGraph(params: {
         fromNodeId: l1Id,
         toNodeId: l2Id,
         linkRole: 'l1_to_l2',
-        cableCountRepresented: Math.max(4, Math.round((p1.leafSwitches * 16) / Math.max(1, ewL1Ids.length * ewL2Ids.length))),
-        standardLengthM: net.switchesInSeparateAcZone ? Math.max(15, net.effectiveInterZoneCorridorM + 6) : 10,
-        medium: ewUplinkMedium,
-        mediumLabel: 'SMF Optical Fiber (L1→L2 Trunk)',
-        isBreakoutY: false,
-        isDualPortAB: false,
-        switchSideSku: '800G Finned OSFP DR8',
-        hostSideSku: '800G Finned OSFP DR8 (Switch-to-Switch)',
-        hopLatencyUs: ewSingleHopUs,
-        crossesSeparateAcZone: net.switchesInSeparateAcZone,
-      });
-    });
-  });
-
-  // EW Links: L2 -> L3 Super-Spine (if 3-Tier auto-escalated!)
-  ewL2Ids.forEach((l2Id) => {
-    ewL3Ids.forEach((l3Id) => {
-      linkSeq += 1;
-      links.push({
-        linkId: `lnk-${linkSeq}`,
-        plane: 'EW',
-        fromNodeId: l2Id,
-        toNodeId: l3Id,
-        linkRole: 'l2_to_l3',
-        cableCountRepresented: Math.max(4, Math.round((p1.spineSwitches * 16) / Math.max(1, ewL2Ids.length * ewL3Ids.length))),
-        standardLengthM: 15,
+        cableCountRepresented: Math.max(8, u.l1LeafSwitches * 16),
+        standardLengthM: 7,
         medium: 'fiber_smf',
-        mediumLabel: 'SMF Optical Fiber (L2→L3 Super-Spine)',
+        mediumLabel: 'SMF Optical Fiber (Intra-Cell Bipartite)',
         isBreakoutY: false,
         isDualPortAB: false,
         switchSideSku: '800G Finned OSFP DR8',
-        hostSideSku: '800G Finned OSFP DR8 (Core Trunk)',
+        hostSideSku: '800G Finned OSFP DR8',
         hopLatencyUs: ewSingleHopUs,
         crossesSeparateAcZone: false,
       });
     });
-  });
+
+    for (let i = 0; i < cellSpineIds.length; i++) {
+      for (let j = i + 1; j < cellSpineIds.length; j++) {
+        linkSeq += 1;
+        links.push({
+          linkId: `lnk-${linkSeq}`,
+          plane: 'EW',
+          fromNodeId: cellSpineIds[i],
+          toNodeId: cellSpineIds[j],
+          linkRole: 'df_global_trunk',
+          cableCountRepresented: Math.max(8, visibleUnits[i]?.globalTrunkLinksOut ?? 16),
+          standardLengthM: net.switchesInSeparateAcZone
+            ? Math.max(30, net.effectiveInterZoneCorridorM + 15)
+            : 20,
+          medium: 'fiber_smf',
+          mediumLabel: 'DF+ All-to-All Global SMF Optical Trunk',
+          isBreakoutY: false,
+          isDualPortAB: false,
+          switchSideSku: '800G Finned OSFP DR8+ (Global Inter-Cell)',
+          hostSideSku: '800G Finned OSFP DR8+ (Global Inter-Cell)',
+          hopLatencyUs: Number((ewSingleHopUs + 0.15).toFixed(2)),
+          crossesSeparateAcZone: net.switchesInSeparateAcZone,
+        });
+      }
+    }
+  } else {
+    // --- CLOS / MODULAR RAIL BLOCKS / SILICON REFERENCE PODS ---
+    const visibleUnits = topo ? topo.units.slice(0, 8) : null;
+    const ewPodCount = visibleUnits
+      ? visibleUnits.length
+      : Math.min(6, Math.max(2, Math.ceil(computeRacksTotal / 5)));
+    const ewL1VisCount = visibleUnits
+      ? visibleUnits.length
+      : Math.min(6, Math.max(2, Math.min(p1.leafSwitches, 6)));
+    const totalL2Switches = topo ? topo.ewSpineTotal : p1.spineSwitches;
+    const totalL3Switches = topo ? topo.ewSuperSpineTotal : p1.superSpineSwitches;
+    const ewL2VisCount =
+      totalL2Switches > 0
+        ? visibleUnits && effectiveEwTierCount === 3
+          ? visibleUnits.length
+          : Math.min(4, Math.max(2, Math.ceil(totalL2Switches / 8)))
+        : 0;
+    const ewL3VisCount =
+      totalL3Switches > 0 ? Math.min(3, Math.max(2, Math.ceil(totalL3Switches / 4))) : 0;
+
+    const spanX = Math.max(11.5, Math.min(18.5, ewPodCount * 2.9));
+    const ewPodIds: string[] = [];
+    const ewL1Ids: string[] = [];
+    const ewL2Ids: string[] = [];
+    const ewL3Ids: string[] = [];
+
+    for (let i = 0; i < ewPodCount; i++) {
+      const u = visibleUnits ? visibleUnits[i] : null;
+      const id = `ew-pod-${i + 1}`;
+      ewPodIds.push(id);
+      const racksHere = u ? u.rackCount : Math.max(1, Math.round(computeRacksTotal / ewPodCount));
+      const gpusHere = u ? u.gpuCount : Math.round(net.totalComputeNicPorts / ewPodCount);
+      const px = spreadX(i, ewPodCount, spanX);
+      const tag = u ? u.shortLabel : `SU-${i + 1}`;
+
+      nodes.push({
+        nodeId: id,
+        plane: 'EW',
+        tier: 'endpoint',
+        label: u
+          ? `${u.shortLabel} (${u.gpuCount.toLocaleString()} GPUs · ${u.rackCount}r)`
+          : `SU-${i + 1} (${racksHere} Racks)`,
+        shortTag: tag,
+        roleTitle: u
+          ? `${u.displayTitle} · ${topo!.siliconProfile.scaleUpDomainLabel}`
+          : `GPU Compute Scalable Unit ${i + 1}`,
+        hardwareSpec: u
+          ? `${u.rackCount} DLC Racks · ${u.gpuCount.toLocaleString()} GPUs · ${u.l1LeafSwitches} L1 Leaves · ${u.containerOrRowHint}`
+          : `${racksHere} DLC Compute Racks · ${gpusHere} × ${netInput.hostPortSpeedGbps ?? 800}G NICs`,
+        representedCount: racksHere,
+        portUtilizationPct: 100,
+        breakoutFactor: net.ewBreakoutFactor,
+        coolingZoneLabel: u ? u.containerOrRowHint : 'DLC Compute Zone',
+        position: { x: px, y: 0.4, z: ewStyle.zOffset },
+        size: { x: 1.55, y: 0.72, z: 1.05 },
+        baseColor: u ? u.accentColor : '#FB923C',
+        edgeColor: '#9A3412',
+        ledColor: '#FEF08A',
+      });
+
+      if (u && topo) {
+        podEnvelopes.push({
+          unitId: u.unitId,
+          shortLabel: u.shortLabel,
+          caption: `${u.shortLabel} · ${u.gpuCount.toLocaleString()} GPUs · ${u.rackCount}r · ${u.l1LeafSwitches}L1${effectiveEwTierCount === 3 ? `/${u.l2LocalSpineSwitches}L2` : ''}`,
+          accentColor: u.accentColor,
+          minX: px - 1.15,
+          maxX: px + 1.15,
+          minZ: ewStyle.zOffset - 0.95,
+          maxZ: ewStyle.zOffset + 0.95,
+          baseY: 0.0,
+          topY: effectiveEwTierCount === 3 ? 6.5 : 3.85,
+        });
+      }
+    }
+
+    for (let i = 0; i < ewL1VisCount; i++) {
+      const u = visibleUnits ? visibleUnits[i] : null;
+      const id = `ew-l1-${i + 1}`;
+      ewL1Ids.push(id);
+      const swRep = u ? u.l1LeafSwitches : Math.max(1, Math.round(p1.leafSwitches / ewL1VisCount));
+      nodes.push({
+        nodeId: id,
+        plane: 'EW',
+        tier: 'l1_leaf',
+        label: u ? `${u.shortLabel}-L1 (×${swRep})` : `EW-L1-${i + 1} (×${swRep})`,
+        shortTag: `L1-${i + 1} (×${swRep})`,
+        roleTitle: net.inRackL1Active ? `In-Rack DLC L1 Leaf Group ${i + 1}` : `EW L1 Rail Leaf Group ${i + 1}`,
+        hardwareSpec: `${swRep}× Leaf Switches · ${net.ewUsableLogicalPortsPerSwitch} usable logical ports/sw (${net.ewBreakoutFactor}x breakout)`,
+        representedCount: swRep,
+        portUtilizationPct: Math.min(98, Math.round((net.totalComputeNicPorts / Math.max(1, p1.leafSwitches * p1.usableLogicalPortsPerL1)) * 100)),
+        breakoutFactor: net.ewBreakoutFactor,
+        coolingZoneLabel: swZoneLabel,
+        position: { x: spreadX(i, ewL1VisCount, visibleUnits ? spanX : 11.8), y: 3.1, z: ewStyle.zOffset },
+        size: { x: 1.45, y: 0.56, z: 0.92 },
+        baseColor: ewStyle.color,
+        edgeColor: ewStyle.edge,
+        ledColor: ewStyle.led,
+      });
+    }
+
+    for (let i = 0; i < ewL2VisCount; i++) {
+      const u = visibleUnits && effectiveEwTierCount === 3 ? visibleUnits[i] : null;
+      const id = `ew-l2-${i + 1}`;
+      ewL2Ids.push(id);
+      const swRep = u
+        ? u.l2LocalSpineSwitches
+        : Math.max(1, Math.round(totalL2Switches / Math.max(1, ewL2VisCount)));
+      nodes.push({
+        nodeId: id,
+        plane: 'EW',
+        tier: 'l2_spine',
+        label: u ? `${u.shortLabel}-L2 (×${swRep})` : `EW-L2-${i + 1} (×${swRep})`,
+        shortTag: `L2-${i + 1} (×${swRep})`,
+        roleTitle: u ? `${u.shortLabel} Pod-Local L2 Spine Group` : `EW L2 Spine Switch Group ${i + 1}`,
+        hardwareSpec: `${swRep}× L2 Spines · ${netInput.switchRadixPorts}p High-Radix (${net.oversubscriptionLabel})`,
+        representedCount: swRep,
+        portUtilizationPct: Math.min(96, Math.round(82 / netInput.oversubscriptionRatio + 12)),
+        breakoutFactor: 1,
+        coolingZoneLabel: net.switchesInSeparateAcZone ? `Separate AC Hall (${net.effectiveInterZoneCorridorM}m)` : 'Core Spine Row',
+        position: { x: spreadX(i, ewL2VisCount, u ? spanX : 9.4), y: 5.9, z: ewStyle.zOffset },
+        size: { x: 1.65, y: 0.62, z: 1.0 },
+        baseColor: '#C2410C',
+        edgeColor: '#7C2D12',
+        ledColor: '#FDE047',
+      });
+    }
+
+    for (let i = 0; i < ewL3VisCount; i++) {
+      const id = `ew-l3-${i + 1}`;
+      ewL3Ids.push(id);
+      const swRep = Math.max(1, Math.round(totalL3Switches / Math.max(1, ewL3VisCount)));
+      nodes.push({
+        nodeId: id,
+        plane: 'EW',
+        tier: 'l3_superspine',
+        label: `L3-CORE-${i + 1} (×${swRep})`,
+        shortTag: `L3-${i + 1} (×${swRep})`,
+        roleTitle: `Cluster L3 Inter-Pod Super-Spine Group ${i + 1} (NET-07)`,
+        hardwareSpec: `${swRep}× L3 Super-Spines interconnecting ${ewPodCount} Pods (${totalL3Switches} total L3)`,
+        representedCount: swRep,
+        portUtilizationPct: 78,
+        breakoutFactor: 1,
+        coolingZoneLabel: net.switchesInSeparateAcZone ? 'Separate AC Hall Core' : 'Core Super-Spine Row',
+        position: { x: spreadX(i, ewL3VisCount, 6.4), y: 8.5, z: ewStyle.zOffset },
+        size: { x: 1.9, y: 0.68, z: 1.05 },
+        baseColor: '#7C2D12',
+        edgeColor: '#431407',
+        ledColor: '#FDBA74',
+      });
+    }
+
+    ewPodIds.forEach((podId, pIdx) => {
+      const targets = visibleUnits
+        ? [ewL1Ids[pIdx % ewL1Ids.length]]
+        : [ewL1Ids[pIdx % ewL1Ids.length], ewL1Ids[(pIdx + 1) % ewL1Ids.length]];
+      targets.forEach((leafId) => {
+        linkSeq += 1;
+        links.push({
+          linkId: `lnk-${linkSeq}`,
+          plane: 'EW',
+          fromNodeId: podId,
+          toNodeId: leafId,
+          linkRole: 'host_to_l1',
+          cableCountRepresented: Math.max(8, Math.round(net.totalComputeNicPorts / (ewPodIds.length * targets.length * net.ewBreakoutFactor))),
+          standardLengthM: ewHostLenM,
+          medium: ewHostMedium,
+          mediumLabel: ewHostMediumLbl,
+          isBreakoutY: net.ewBreakoutFactor > 1,
+          isDualPortAB: false,
+          switchSideSku: net.ewBreakoutFactor > 1 ? `800G Finned OSFP (${net.ewBreakoutFactor}x Breakout)` : '800G Finned OSFP DR8',
+          hostSideSku: `${netInput.hostPortSpeedGbps ?? 800}G Flat-Top OSFP`,
+          hopLatencyUs: ewSingleHopUs,
+          crossesSeparateAcZone: !net.inRackL1Active && net.switchesInSeparateAcZone,
+        });
+      });
+    });
+
+    ewL1Ids.forEach((l1Id, idx) => {
+      const l2Targets =
+        visibleUnits && effectiveEwTierCount === 3 && ewL2Ids.length === ewL1Ids.length
+          ? [ewL2Ids[idx]]
+          : ewL2Ids;
+      l2Targets.forEach((l2Id) => {
+        linkSeq += 1;
+        links.push({
+          linkId: `lnk-${linkSeq}`,
+          plane: 'EW',
+          fromNodeId: l1Id,
+          toNodeId: l2Id,
+          linkRole: 'l1_to_l2',
+          cableCountRepresented: Math.max(4, Math.round((p1.leafSwitches * 16) / Math.max(1, ewL1Ids.length * l2Targets.length))),
+          standardLengthM: net.switchesInSeparateAcZone ? Math.max(15, net.effectiveInterZoneCorridorM + 6) : 10,
+          medium: ewUplinkMedium,
+          mediumLabel: 'SMF Optical Fiber (L1→L2 Trunk)',
+          isBreakoutY: false,
+          isDualPortAB: false,
+          switchSideSku: '800G Finned OSFP DR8',
+          hostSideSku: '800G Finned OSFP DR8 (Switch-to-Switch)',
+          hopLatencyUs: ewSingleHopUs,
+          crossesSeparateAcZone: net.switchesInSeparateAcZone,
+        });
+      });
+    });
+
+    ewL2Ids.forEach((l2Id) => {
+      ewL3Ids.forEach((l3Id) => {
+        linkSeq += 1;
+        links.push({
+          linkId: `lnk-${linkSeq}`,
+          plane: 'EW',
+          fromNodeId: l2Id,
+          toNodeId: l3Id,
+          linkRole: 'l2_to_l3',
+          cableCountRepresented: Math.max(4, Math.round((totalL2Switches * 16) / Math.max(1, ewL2Ids.length * ewL3Ids.length))),
+          standardLengthM: 15,
+          medium: ewUplinkMedium,
+          mediumLabel: 'SMF Optical Fiber (L2→L3 Inter-Pod Core)',
+          isBreakoutY: false,
+          isDualPortAB: false,
+          switchSideSku: '800G Finned OSFP DR8',
+          hostSideSku: '800G Finned OSFP DR8 (Core Trunk)',
+          hopLatencyUs: ewSingleHopUs,
+          crossesSeparateAcZone: false,
+        });
+      });
+    });
+  }
 
   // --- PLANE 2: DEDICATED STORAGE RDMA (A/B Dual-Ported Active-Active) ---
   const stgStyle = PLANE_TWIN_STYLE.STORAGE_RDMA;
@@ -707,14 +935,20 @@ export function buildNetworkLogicalTwinGraph(params: {
   return {
     nodes,
     links,
-    ewTierCount: net.ewTierCount,
+    ewTierCount: effectiveEwTierCount,
     ewBreakoutFactor: net.ewBreakoutFactor,
     inRackL1Active: net.inRackL1Active,
     switchesInSeparateAcZone: net.switchesInSeparateAcZone,
     interZoneCorridorM: net.effectiveInterZoneCorridorM,
     symmetryScorePct: net.oversubscriptionLabel.includes('1:1') ? 100 : netInput.oversubscriptionRatio === 1.5 ? 88 : 75,
     planeCounts,
-    headlineSummary: `${net.ewTierCount}-Tier Clos (${net.scaleOutTechLabel.split('(')[0].trim()}) · ${net.totalSwitchesAllPlanes} switches across 4 isolated planes · ${net.ewBreakoutFactor}x breakout · ~${net.estimatedAllReduceHopLatencyUs} µs AllReduce`,
+    headlineSummary: topo
+      ? `${topo.effectiveModeLabel} · ${topo.totalEwSwitches} EW switches (${net.ewBreakoutFactor}x breakout) · ~${topo.estimatedAllReduceOrGlobalUs} µs`
+      : `${net.ewTierCount}-Tier Clos (${net.scaleOutTechLabel.split('(')[0].trim()}) · ${net.totalSwitchesAllPlanes} switches across 4 isolated planes · ${net.ewBreakoutFactor}x breakout · ~${net.estimatedAllReduceHopLatencyUs} µs AllReduce`,
+    podEnvelopes,
+    isDragonflyPlus: isDfPlus,
+    topologyModeLabel: topo?.effectiveModeLabel,
+    scaleUpDomainLabel: topo?.scaleUpSummary,
   };
 }
 
@@ -757,7 +991,18 @@ export function traceLogicalPath(
     const spine = sel.tier === 'l2_spine' ? sel : l2s[0];
     const superSpine = sel.tier === 'l3_superspine' ? sel : l3s[0];
 
-    if (superSpine && spine && srcL1 && dstL1 && srcPod && dstPod) {
+    if (graph.isDragonflyPlus && pods.length >= 2 && l1s.length >= 2 && l2s.length >= 2) {
+      const srcIdx = Math.max(0, pods.findIndex((p) => p.nodeId === srcPod.nodeId));
+      const dstIdx = (srcIdx + 1) % pods.length;
+      const sPod = pods[srcIdx];
+      const dPod = pods[dstIdx];
+      const sL1 = l1s[srcIdx] || l1s[0];
+      const sL2 = l2s[srcIdx] || l2s[0];
+      const dL2 = l2s[dstIdx] || l2s[l2s.length - 1];
+      const dL1 = l1s[dstIdx] || l1s[l1s.length - 1];
+      orderedNodeIds = [sPod.nodeId, sL1.nodeId, sL2.nodeId, dL2.nodeId, dL1.nodeId, dPod.nodeId];
+      title = 'Dragonfly+ Global Inter-Cell Optical Path (Minimal 3-Switch Hop · Adaptive UGAL)';
+    } else if (superSpine && spine && srcL1 && dstL1 && srcPod && dstPod) {
       const spine2 = l2s.find((s) => s.nodeId !== spine.nodeId) || spine;
       orderedNodeIds = [
         srcPod.nodeId,
@@ -894,7 +1139,9 @@ export function simulateLogicalFailure(
         : `ZERO OUTAGE · Graceful ECMP Reroute (-${bwLoss}% Bisection BW)`,
       engineeringExplanation: isSingle
         ? `Only 1 switch in tier — add a redundant pair immediately.`
-        : `Losing 1 of ${totalPhysicalInTier} switches in ${target.tier.toUpperCase()} removes only ${bwLoss}% of cross-tier fabric bandwidth. All ${survivingBackupLinkIds.length} surviving ECMP/A-B paths absorb traffic with 0% disconnected endpoints.`,
+        : graph.isDragonflyPlus
+          ? `Dragonfly+ Adaptive UGAL Reroute: losing 1 of ${totalPhysicalInTier} Cell Spines removes ~${bwLoss}% global optical trunk capacity; UGAL non-minimal adaptive routing seamlessly bounces traffic through a sibling peer Cell with 0% disconnected endpoints.`
+          : `Losing 1 of ${totalPhysicalInTier} switches in ${target.tier.toUpperCase()} removes only ${bwLoss}% of cross-tier fabric bandwidth. All ${survivingBackupLinkIds.length} surviving ECMP/A-B paths absorb traffic with 0% disconnected endpoints.`,
     };
   }
 

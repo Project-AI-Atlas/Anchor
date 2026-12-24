@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 20.0)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 20.1)
 
 Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alignment before Wave D Commercials: Step 2B-3 split cleanly into Step 2B-3A [3-Mode Interactive Pod/SU/Dragonfly+ Cells, Mid-Pursuit Reiteration, Agent Choreography, 2D/3D Pod-Cell Sync & International Accent Mirroring] + Step 2B-3B [4K CAD Diagram Exporter, Per-Deal Client Logo, Editable Names for ALL Agents & Collapsible Right-Side Wave Controls]; Added Step 2C [Deep Storage WBS-2.2, Standard Software/Platform WBS-3.2, Performance & Benchmarking WBS-3.3, Implementation/Managed Services WBS-3.4, Full Specialist Deep-Dives & Unified Pursuit Notes/Sketch/Pending/Feedback Hub]; Phase B5 covers Wave D Commercials WBS-4.1 + Always-Available CoS Living Solution Document [.docx + Print-PDF] + .pptx & .xlsx Export Factory)
 
@@ -42,15 +42,15 @@ Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alig
 
 ## 4. Pending Queue — Drop 3B: Phase B4 Step 2B-3 (Stepwise: 2B-3A Topology/Pods/Cells → 2B-3B 4K Blueprints, Logos, All-Agent Names & UX Collapse)
 
-### Step 2B-3A — Interactive Pod/SU/Dragonfly+ Cell Design, Topology Cascade, Mid-Pursuit Reiteration & 2D/3D Sync
-- [ ] **3-Mode Interactive Cluster Building Blocks (`Arjun WBS-2.1 ↔ Vikram WBS-2.3 ↔ Meera WBS-2.2 ↔ Siddharth WBS-3.1` + Customer):**
+### Completed — Step 2B-3A: Interactive Pod/SU/Dragonfly+ Cell Design, Lock-In Q&A, Topology Cascade & 2D/3D Sync
+- [x] **3-Mode Interactive Cluster Building Blocks (`Arjun WBS-2.1 ↔ Vikram WBS-2.3 ↔ Meera WBS-2.2 ↔ Siddharth WBS-3.1` + Customer):** (with hard `265 kW` intra-node vs. `NVL72` SuperPOD SU & `AMD Helios` UALoE guardrails)
   1. **Flexible Rail-Optimized Clos / Fat-Tree:** Exact MW/budget fit aligned to GPU rails, with automatic **2-Tier Clos Cliff Alerts** (e.g., recommending trimming racks or `2×400G` breakout to stay 2-Tier and eliminate an expensive L3 Super-Spine tier).
   2. **OEM Reference Pod / NVIDIA SuperPOD Scalable Units (`SU`):** Radix-aligned vendor SUs (`256 / 512 / 576 / 1,024` GPUs or custom editable Pod size) with clear separation of **Scale-Up Domain (`NVLink/UALink`)** vs. **Scale-Out Pod/SU Boundary**, eliminating stranded switch ports.
   3. **HPC Dragonfly+ Cells (`DF+`):** Bipartite local Leaf + local Spine per Cell with **zero L3 Super-Spine**, interconnected via all-to-all global optical inter-cell trunks (cutting switch CapEx ~25–35% at large HPC scale).
-- [ ] **Mid-Pursuit Topology Switching, Reiteration & Cross-Agent Interaction:**
+- [x] **Mid-Pursuit Topology Switching, Reiteration & Cross-Agent Interaction:** (4-step Arjun↔Vikram↔Meera↔Siddharth Lock-In Q&A + waterfall sync; *note: 2-line Gemini Live French/international accent diction tweak moves cleanly to Step 2B-3B alongside `TeamRosterModal` & `geoVoiceLocale`*)
   - Switching topology mode or Pod/Cell size mid-pursuit triggers clean **System RAG (`AMBER`) impact propagation** across Compute racks, L1/L2/L3 (or Local/Global) switches, `1m–50m` copper/fiber BOM, Storage RDMA per-Pod/Cell alignment (`Meera`), and contiguous Pod/Cell-to-Row or Container mapping (`Siddharth`).
   - Interactive Arjun ↔ Vikram ↔ Siddharth voice & UI negotiation (voice tool support to switch topology, snap to clean 2-Tier SU, or compare Clos vs. `DF+` switch savings) + **International Multilingual Accent Mirroring** (Gemini Live Native replies in natural French/international accents when spoken to by international colleagues, while transcripts, tool calls, specs & handoffs remain in canonical English).
-- [ ] **2D & 3D Visual Upgrades for Pods / SUs / `DF+` Cells:**
+- [x] **2D & 3D Visual Upgrades for Pods / SUs / `DF+` Cells:** (framed 3D Clos Pod/Block envelopes + 3D All-to-All `DF+` Cell Ring + 2D Wired Network & 2D/3D Hall rack unit tags)
   - **3D Network Logical Twin:** Morph cleanly between framed **Clos Pod / SU Enclosures** (printing exact `GPUs · Racks · L1 · L2` per Pod/SU) and a **3D All-to-All Dragonfly+ Cell Ring** (showing local bipartite Leaf+Spine cells + sweeping global optical trunks, zero L3 tier).
   - **2D Wired Network & 2D/3D Physical Hall/MDC:** Group racks visually by Pod/SU/Cell badges (`POD-1`, `CELL-1`) and align contiguous rows or MDC container bays per Pod/Cell to minimize cross-container cabling.
 

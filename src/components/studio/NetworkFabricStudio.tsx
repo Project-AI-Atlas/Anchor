@@ -17,7 +17,14 @@ import {
 } from '../../workflow/networkFabricEngine';
 import type { PhysicalFacilityModel } from '../../workflow/physicalFacilityModel';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
+import {
+  evaluateClusterTopologyPlan,
+  type ClusterTopologyConfig,
+  type ClusterTopologyPlan,
+} from '../../workflow/clusterTopologyEngine';
+import type { SpecialistAgentId } from '../../workflow/pursuitTypes';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
+import { ClusterTopologyLockInPanel } from './ClusterTopologyLockInPanel';
 
 export interface NetworkFabricStudioProps {
   strategyPhysics: StrategyWorkloadInput;
@@ -26,8 +33,12 @@ export interface NetworkFabricStudioProps {
   intakeLedger?: AiFactoryIntakeLedger;
   physicalFacility?: PhysicalFacilityModel;
   playbook?: AnchorPlaybookSet;
+  topologyConfig?: ClusterTopologyConfig;
+  topologyPlan?: ClusterTopologyPlan;
+  onUpdateTopologyConfig?: (patch: Partial<ClusterTopologyConfig>, changeReason?: string) => void;
   onUpdateNetworkDesign: (patch: Partial<NetworkFabricDesignInput>) => void;
   onHandoffToNetworkSpecialist: () => void;
+  onHandoffToSpecialist?: (agentId: SpecialistAgentId) => void;
   onLaunch3dLogicalTwin?: () => void;
 }
 
@@ -57,8 +68,12 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
   intakeLedger,
   physicalFacility,
   playbook,
+  topologyConfig,
+  topologyPlan,
+  onUpdateTopologyConfig,
   onUpdateNetworkDesign,
   onHandoffToNetworkSpecialist,
+  onHandoffToSpecialist,
   onLaunch3dLogicalTwin,
 }) => {
   const safeInput = useMemo(
@@ -76,6 +91,32 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
         playbook
       ),
     [strategyPhysics, computeDesign, safeInput, intakeLedger, physicalFacility, playbook]
+  );
+
+  const effectiveTopoPlan = useMemo(
+    () =>
+      topologyPlan ??
+      evaluateClusterTopologyPlan({
+        strategyPhysics,
+        computeDesign,
+        networkDesign: safeInput,
+        intakeLedger,
+        physicalFacility,
+        playbook,
+        topologyConfig,
+        precomputedNet: res,
+      }),
+    [
+      topologyPlan,
+      strategyPhysics,
+      computeDesign,
+      safeInput,
+      intakeLedger,
+      physicalFacility,
+      playbook,
+      topologyConfig,
+      res,
+    ]
   );
 
   const [planeFilter, setPlaneFilter] = useState<PlaneFilterMode>('ALL');
@@ -137,6 +178,22 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
 
   return (
     <div className="strategy-studio-canvas">
+      {/* 0. INTERACTIVE CLUSTER BUILDING BLOCKS & LOCK-IN Q&A (ARJUN <-> VIKRAM <-> MEERA <-> SIDDHARTH) */}
+      {onUpdateTopologyConfig && (
+        <ClusterTopologyLockInPanel
+          plan={effectiveTopoPlan}
+          onUpdateTopologyConfig={onUpdateTopologyConfig}
+          onApplyBreakout400g={() =>
+            onUpdateNetworkDesign({
+              hostPortSpeedGbps: 400,
+              ewBreakoutMode: 'auto_by_host_speed',
+            })
+          }
+          onHandoffToSpecialist={onHandoffToSpecialist ?? (() => onHandoffToNetworkSpecialist())}
+          onLaunch3dLogicalTwin={onLaunch3dLogicalTwin}
+        />
+      )}
+
       {/* 1. HEADER & FABRIC / GEOMETRY CONTROLS */}
       <div className="visual-panel-card" style={{ gap: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -553,6 +610,7 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
               const st = RACK_STYLE[rk.rackKind];
               const isSelected = selectedRackId === rk.rackId;
               const isDark = rk.rackKind === 'network_spine';
+              const unitTag = rk.rackKind === 'compute' ? effectiveTopoPlan.rackIdToUnitMap[rk.rackId] : undefined;
 
               return (
                 <g
@@ -566,9 +624,32 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
                     height={svgLayout.rackH}
                     rx={7}
                     fill={st.fill}
-                    stroke={isSelected ? '#1C1E21' : st.stroke}
+                    stroke={isSelected ? '#1C1E21' : unitTag ? unitTag.accentColor : st.stroke}
                     strokeWidth={isSelected ? 2.8 : 1.5}
                   />
+                  {unitTag && (
+                    <g>
+                      <rect
+                        x={svgLayout.rackW - 34}
+                        y={-7}
+                        width={34}
+                        height={12}
+                        rx={4}
+                        fill={unitTag.accentColor}
+                      />
+                      <text
+                        x={svgLayout.rackW - 17}
+                        y={1}
+                        textAnchor="middle"
+                        fontSize={7.2}
+                        fontWeight={700}
+                        fill="#FFFFFF"
+                        fontFamily="monospace"
+                      >
+                        {unitTag.shortLabel}
+                      </text>
+                    </g>
+                  )}
                   <text
                     x={svgLayout.rackW / 2}
                     y={15}
