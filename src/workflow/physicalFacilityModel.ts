@@ -497,8 +497,8 @@ export function resolveFloorCduRackCount(
 
 export function resolvePerimeterPacCount(acHallItKw: number): number {
   if (acHallItKw <= 15) return 0;
-  // Standard ~120 kW perimeter PAC/CRAH unit with N+1 redundancy!
-  return Math.max(2, Math.ceil(acHallItKw / 120) + 1);
+  // High-sensible 180 kW chilled-water CRAH / perimeter PAC unit with N+1 redundancy (capped to physical wall feasibility)
+  return Math.min(12, Math.max(2, Math.ceil(acHallItKw / 180) + 1));
 }
 
 export function createDefaultPhysicalFacilityModel(
@@ -1207,29 +1207,54 @@ export function autoArrangeFacilityRacks(params: {
       slotIdx += 1;
     }
 
-    // Place Perimeter PAC / CRAH Units strictly along the bottom perimeter wall (never inline in rack rows!)
-    if (pacCountForHall > 0) {
+    // Place Perimeter PAC / CRAH Units strictly around outer walls (Bottom -> Right -> Left -> Top) with ZERO overlap!
+    if (pacCountForHall > 0 && pacWallReserveY > 0) {
       const pacSp = specs.pac_crah;
-      const usableSpan = Math.max(pacSp.widthM, hall.lengthM - padX * 2);
-      const step = Math.max(pacSp.widthM + 0.6, usableSpan / Math.max(1, pacCountForHall));
-      const wallY = Number(Math.max(0.2, hall.widthM - pacSp.depthM - 0.15).toFixed(2));
-      for (let p = 0; p < pacCountForHall; p++) {
-        const px = snapToDcTileGrid(
-          Math.min(hall.lengthM - pacSp.widthM - 0.2, padX + p * step)
-        );
-        if (wallY > 0 && pacWallReserveY > 0) {
+      const pacPitch = pacSp.widthM + 0.4; // 2.6m pitch between 2.2m CRAH cabinets
+      const candidateSlots: Array<{ xM: number; yM: number; rot: 0 | 90 | 180 | 270 }> = [];
+
+      // 1. Bottom perimeter wall (horizontal, facing up into hall)
+      const botY = Number(Math.max(0.15, hall.widthM - pacSp.depthM - 0.15).toFixed(2));
+      for (let x = 0.6; x + pacSp.widthM <= hall.lengthM - 0.4; x = Number((x + pacPitch).toFixed(2))) {
+        candidateSlots.push({ xM: snapToDcTileGrid(x), yM: botY, rot: 0 });
+      }
+      // 2. Right perimeter wall (rotated 90deg: w=1.0m, d=2.2m)
+      const rightX = Number(Math.max(0.15, hall.lengthM - pacSp.depthM - 0.15).toFixed(2));
+      for (let y = 0.6; y + pacSp.widthM <= botY - 0.4; y = Number((y + pacPitch).toFixed(2))) {
+        candidateSlots.push({ xM: rightX, yM: snapToDcTileGrid(y), rot: 90 });
+      }
+      // 3. Left perimeter wall (rotated 270deg: w=1.0m, d=2.2m)
+      for (let y = 0.6; y + pacSp.widthM <= botY - 0.4; y = Number((y + pacPitch).toFixed(2))) {
+        candidateSlots.push({ xM: 0.15, yM: snapToDcTileGrid(y), rot: 270 });
+      }
+      // 4. Top perimeter wall (horizontal, facing down into hall)
+      for (let x = 1.6; x + pacSp.widthM <= rightX - 0.4; x = Number((x + pacPitch).toFixed(2))) {
+        candidateSlots.push({ xM: snapToDcTileGrid(x), yM: 0.15, rot: 180 });
+      }
+
+      let placedPac = 0;
+      for (let s = 0; s < candidateSlots.length && placedPac < pacCountForHall; s++) {
+        const slot = candidateSlots[s];
+        const sw = slot.rot === 90 || slot.rot === 270 ? pacSp.depthM : pacSp.widthM;
+        const sd = slot.rot === 90 || slot.rot === 270 ? pacSp.widthM : pacSp.depthM;
+        const collidesExisting = placed.some((ex) => {
+          const efp = getEffectiveRackFootprintM(ex, specs);
+          return rectsOverlap(slot.xM, slot.yM, sw, sd, ex.xM, ex.yM, efp.wM, efp.dM, 0.04);
+        });
+        if (!collidesExisting && !isBlocked(slot.xM, slot.yM, sw, sd)) {
+          placedPac += 1;
           placed.push({
-            rackId: `PAC-${String(p + 1).padStart(2, '0')}`,
+            rackId: `PAC-${String(placedPac).padStart(2, '0')}`,
             rackType: 'pac_crah',
-            label: `PAC-${p + 1}`,
+            label: `PAC-${placedPac}`,
             zoneId,
-            xM: px,
-            yM: wallY,
-            rotationDeg: 0,
+            xM: slot.xM,
+            yM: slot.yM,
+            rotationDeg: slot.rot,
             phaseTag: 'day1_active',
             coolingClass: 'ac',
             rowIndex: -1,
-            slotIndexInRow: p,
+            slotIndexInRow: placedPac - 1,
           });
         }
       }

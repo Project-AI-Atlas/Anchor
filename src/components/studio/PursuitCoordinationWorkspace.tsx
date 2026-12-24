@@ -702,7 +702,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: '1 1 auto', minWidth: 0, maxWidth: '100%' }}>
           {branches.length > 1 &&
             branches.map((b) => (
               <button
@@ -2137,39 +2137,36 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
       {facilityModalOpen && (
         <div
-          className="drawer-overlay"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setFacilityModalOpen(false);
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 90,
+            background: '#FAF8F3',
+            display: 'flex',
+            flexDirection: 'column',
+            width: '100vw',
+            height: '100vh',
+            overflow: 'hidden',
           }}
         >
-          <div className="drawer-panel" style={{ width: 'min(1040px, 97vw)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <strong style={{ fontSize: 15.5 }}>
-                📐 2D Hall Blueprint, Drag-Drop Rack Layout &amp; MDC Campus Land Master-Planner
-              </strong>
-              <button type="button" className="shell-btn primary" onClick={() => setFacilityModalOpen(false)}>
-                Done
-              </button>
-            </div>
-            <div style={{ overflowY: 'auto', paddingRight: 2 }}>
-              <FacilityLayoutStudio
-                strategyPhysics={branch.strategyPhysics}
-                computeDesign={branch.computeStorageDesign}
-                networkDesign={branch.networkFabricDesign}
-                intakeLedger={branch.intakeLedger}
-                physicalFacility={branch.physicalFacility}
-                playbook={playbook}
-                onUpdateFacility={onUpdatePhysicalFacility}
-                onSyncNetworkSwitchCooling={(cooling) =>
-                  onUpdateNetworkFabric({ switchCoolingClass: cooling })
-                }
-                onHandoffToMdcSpecialist={() => {
-                  setFacilityModalOpen(false);
-                  onHandoffToSpecialistVoice('role_7_mdc');
-                }}
-              />
-            </div>
-          </div>
+          <FacilityLayoutStudio
+            strategyPhysics={branch.strategyPhysics}
+            computeDesign={branch.computeStorageDesign}
+            networkDesign={branch.networkFabricDesign}
+            intakeLedger={branch.intakeLedger}
+            physicalFacility={branch.physicalFacility}
+            playbook={playbook}
+            isFullScreen={true}
+            onCloseFullScreen={() => setFacilityModalOpen(false)}
+            onUpdateFacility={onUpdatePhysicalFacility}
+            onSyncNetworkSwitchCooling={(cooling) =>
+              onUpdateNetworkFabric({ switchCoolingClass: cooling })
+            }
+            onHandoffToMdcSpecialist={() => {
+              setFacilityModalOpen(false);
+              onHandoffToSpecialistVoice('role_7_mdc');
+            }}
+          />
         </div>
       )}
     </section>

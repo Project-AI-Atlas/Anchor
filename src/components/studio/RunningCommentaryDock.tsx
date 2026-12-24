@@ -238,14 +238,15 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
         style={{ flexShrink: 0 }}
       >
         {!liveSnap?.connected && !liveSnap?.connecting ? (
-          <div style={{ display: 'flex', gap: 5 }}>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="shell-btn accent"
-              style={{ flex: 1, padding: '7px 10px', fontSize: 12 }}
+              style={{ flex: '1 1 130px', minWidth: 0, padding: '7px 10px', fontSize: 11.8 }}
+              title={`Speak with ${persona.name}`}
               onClick={() => onConnectVoice(true)}
             >
-              🎙 Speak with {persona.name}
+              🎙 Speak · {persona.name.split('·')[0].trim()}
             </button>
             {liveSnap?.agentSpeaking ? (
               <button
@@ -354,6 +355,7 @@ export const RunningCommentaryDock: React.FC<RunningCommentaryDockProps> = ({
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: 5,
+            flexWrap: 'wrap',
             paddingTop: 4,
             borderTop: '1px dashed var(--anvaya-border)',
           }}

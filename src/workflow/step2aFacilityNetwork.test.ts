@@ -220,6 +220,12 @@ describe('Phase B4 Step 2A — Shared PhysicalFacilityModel, 2D Pillar Layout, M
     expect(sepRacks.some((r) => r.zoneId === 'ac_hall' && r.rackType === 'network_switch')).toBe(true);
     expect(sepRacks.some((r) => r.rackType === 'cdu_cooling')).toBe(false);
     expect(sepRacks.some((r) => r.zoneId === 'ac_hall' && r.rackType === 'pac_crah')).toBe(true);
+    // Multi-wall perimeter PAC placement must have ZERO overlapping PAC footprints!
+    const sepEval = evaluatePhysicalFacility({
+      facility: branch.physicalFacility!,
+      playbook: STARTER_ANCHOR_PLAYBOOK,
+    });
+    expect(sepEval.collisionCount).toBe(0);
     expect(sepRacks.some((r) => r.label.startsWith('P2-'))).toBe(false);
 
     // 3. Right-sized MDC Containers respect Class 3 Trailer cap (<= 12.2m, NEVER an unshippable 24m box!)
