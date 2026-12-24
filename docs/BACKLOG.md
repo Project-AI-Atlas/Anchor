@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 18.0)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 18.5)
 
 Last Updated: 2026-12-24 (Rev 17.7 — Step 2A-v2 Shipped: Right-Sized Trailer-Compatible MDC Containers, Integrated In-Rack CDUs [MDC-03], Perimeter PACs, 0.6m DC Tile Grid Snap, Zoom & 20-Step Undo/Redo; Drop 1 Complete: Playbook Rules LAY-01..05 & NET-05..07, MDC Campus Land Master-Planner & Auto Container-Size Optimizer, 2D Customer Blueprint Upload & Drag-Drop Rack Layout with Provisional-to-Exact Waterfall, In-Rack DLC Switches, Bandwidth-Driven L1/L2/L3 Switch & 1m..50m Copper/Fiber BOM, Independent 3D Network Logical Twin & 3D AC/DLC Physical Walkthrough with 6-ft Human Avatar, Wave D Export Factory, and Post-B5 Yantra Voice SDK Extraction)
 
@@ -72,9 +72,9 @@ Last Updated: 2026-12-24 (Rev 17.7 — Step 2A-v2 Shipped: Right-Sized Trailer-C
 
 ---
 
-## 4. Pending Queue — Drop 3: Phase B4 Step 2B-2 (DC Hall & MDC 3D Physical Walkthrough — AC, DLC & Campus)
+## 4. Completed — Drop 3: Phase B4 Step 2B-2 (DC Hall & MDC 3D Physical Walkthrough — AC, DLC & Campus)
 
-- [ ] **Independent Three.js Physical Facility Studio (`WBS-3.1` Full-Screen Deep Dive — `What · Why · How`):**
+- [x] **Independent Three.js Physical Facility Studio (`WBS-3.1` Full-Screen Deep Dive — `What · Why · How`):**
   - Driven 1:1 from the exact 2D Land Master Plan + `(x, y, rotation, zone)` rack layout, structural pillars, and clearances.
   - **Outdoor Campus Mode:** Plinths, seismic/flood elevation, `6 m` fire/truck roads, `12.5 m` turning arcs, crane pads, MEP Utility Yard (dry/adiabatic coolers, chillers, water tanks, HT transformers, DG yard), Admin/Unloading/Unpacking/Staging block, and outdoor IP67 fiber bridges.
   - **Interior Cutaway & Eye-Level Walk (Both DLC and AC Halls/Containers):** Cold/hot aisles, CDUs, CRAHs, rear liquid manifolds, overhead vs. under-floor 3D cable trays, and clickable `42U`/`48U` inside-rack elevation explode (showing GPU sleds and any in-rack DLC switches).

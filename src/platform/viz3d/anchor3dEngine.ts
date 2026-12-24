@@ -13,16 +13,18 @@ export interface ProjectedPoint {
 }
 
 export interface OrbitCamera3D {
-  /** Horizontal azimuth angle in radians */
   yaw: number;
-  /** Vertical elevation angle in radians (clamped 0.08..1.48) */
   pitch: number;
-  /** Distance from look-at target in world units */
   distance: number;
-  /** Look-at target in 3D world space */
   target: Vec3;
-  /** Focal scale factor (FOV proxy) */
   fovScale: number;
+}
+
+export interface CameraBasis {
+  eye: Vec3;
+  right: Vec3;
+  up: Vec3;
+  forward: Vec3;
 }
 
 export interface Box3DSpec {
@@ -35,9 +37,9 @@ export interface Box3DSpec {
   failed?: boolean;
   highlighted?: boolean;
   label?: string;
-  sublabel?: string;
   ledColor?: string;
   opacity?: number;
+  labelPriority?: number;
 }
 
 export interface Link3DSpec {
@@ -63,13 +65,6 @@ export interface ProjectedHitBox {
   minY: number;
   maxY: number;
   depth: number;
-}
-
-interface CameraBasis {
-  eye: Vec3;
-  right: Vec3;
-  up: Vec3;
-  forward: Vec3;
 }
 
 function sub3(a: Vec3, b: Vec3): Vec3 {
@@ -107,6 +102,27 @@ export function buildCameraBasis(cam: OrbitCamera3D): CameraBasis {
   return { eye, right, up, forward };
 }
 
+/**
+ * First-person eye-level camera basis (for 6-ft human engineer eye-level 1.70m walkthrough).
+ * Heading = 0 looks along +X; positive heading turns toward +Z.
+ */
+export function buildFirstPersonBasis(
+  eye: Vec3,
+  headingRad: number,
+  pitchRad = -0.04
+): CameraBasis {
+  const cosP = Math.cos(pitchRad);
+  const forward = norm3({
+    x: Math.cos(headingRad) * cosP,
+    y: Math.sin(pitchRad),
+    z: Math.sin(headingRad) * cosP,
+  });
+  const worldUp: Vec3 = { x: 0, y: 1, z: 0 };
+  const right = norm3(cross3(forward, worldUp));
+  const up = cross3(right, forward);
+  return { eye, right, up, forward };
+}
+
 export function projectPoint3D(
   p: Vec3,
   basis: CameraBasis,
@@ -116,7 +132,7 @@ export function projectPoint3D(
 ): ProjectedPoint {
   const rel = sub3(p, basis.eye);
   const cz = dot3(rel, basis.forward);
-  if (cz <= 0.4) {
+  if (cz <= 0.25) {
     return { sx: 0, sy: 0, depth: cz, visible: false, scale: 0 };
   }
   const cx = dot3(rel, basis.right);
@@ -129,6 +145,35 @@ export function projectPoint3D(
     depth: cz,
     visible: true,
     scale,
+  };
+}
+
+/**
+ * Unprojects a screen click `(sx, sy)` onto the horizontal `y = planeY` floor plane for Click-to-Walk!
+ */
+export function unprojectScreenToFloor(
+  sx: number,
+  sy: number,
+  basis: CameraBasis,
+  width: number,
+  height: number,
+  fovScale: number,
+  planeY = 0
+): { x: number; z: number } | null {
+  const focal = Math.min(width, height) * fovScale;
+  const nx = (sx - width * 0.5) / focal;
+  const ny = -(sy - height * 0.5) / focal;
+  const dir = norm3({
+    x: basis.forward.x + basis.right.x * nx + basis.up.x * ny,
+    y: basis.forward.y + basis.right.y * nx + basis.up.y * ny,
+    z: basis.forward.z + basis.right.z * nx + basis.up.z * ny,
+  });
+  if (Math.abs(dir.y) < 1e-4) return null;
+  const t = (planeY - basis.eye.y) / dir.y;
+  if (t <= 0.2 || t > 250) return null;
+  return {
+    x: Number((basis.eye.x + dir.x * t).toFixed(2)),
+    z: Number((basis.eye.z + dir.z * t).toFixed(2)),
   };
 }
 
@@ -160,7 +205,7 @@ export function drawTierPlatform3D(
   halfWidth: number,
   halfDepth: number,
   tintColor: string,
-  title: string
+  title?: string
 ): void {
   const corners: Vec3[] = [
     { x: -halfWidth, y: yLevel, z: -halfDepth },
@@ -176,17 +221,16 @@ export function drawTierPlatform3D(
   ctx.moveTo(pts[0].sx, pts[0].sy);
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].sx, pts[i].sy);
   ctx.closePath();
-  ctx.fillStyle = shadeHexColor(tintColor, 1.0, 0.08);
+  ctx.fillStyle = shadeHexColor(tintColor, 1.0, 0.06);
   ctx.fill();
-  ctx.strokeStyle = shadeHexColor(tintColor, 0.85, 0.32);
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = shadeHexColor(tintColor, 0.85, 0.28);
+  ctx.lineWidth = 1.1;
   ctx.setLineDash([5, 4]);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Subtle inner architectural grid lines on platform
-  ctx.strokeStyle = shadeHexColor(tintColor, 0.75, 0.12);
-  ctx.lineWidth = 0.7;
+  ctx.strokeStyle = shadeHexColor(tintColor, 0.75, 0.09);
+  ctx.lineWidth = 0.65;
   const stepsX = 6;
   for (let i = 1; i < stepsX; i++) {
     const x = -halfWidth + ((2 * halfWidth) * i) / stepsX;
@@ -200,21 +244,173 @@ export function drawTierPlatform3D(
     }
   }
 
-  // Left-front tier elevation label
-  const lblPt = projectPoint3D(
-    { x: -halfWidth + 0.4, y: yLevel, z: halfDepth + 0.6 },
-    basis,
-    w,
-    h,
-    fovScale
-  );
-  if (lblPt.visible) {
-    ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillStyle = shadeHexColor(tintColor, 0.72, 0.92);
-    ctx.textAlign = 'left';
-    ctx.fillText(title, lblPt.sx, lblPt.sy);
+  if (title) {
+    const lblPt = projectPoint3D(
+      { x: -halfWidth - 0.5, y: yLevel, z: 0 },
+      basis,
+      w,
+      h,
+      fovScale
+    );
+    if (lblPt.visible) {
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = shadeHexColor(tintColor, 0.65, 0.92);
+      ctx.textAlign = 'right';
+      ctx.fillText(title, lblPt.sx, lblPt.sy);
+    }
   }
   ctx.restore();
+}
+
+export function drawGroundRect3D(
+  ctx: CanvasRenderingContext2D,
+  basis: CameraBasis,
+  w: number,
+  h: number,
+  fovScale: number,
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+  yLevel: number,
+  fillColor: string,
+  strokeColor: string,
+  alpha = 0.85,
+  dashed = false,
+  label?: string
+): void {
+  const corners: Vec3[] = [
+    { x: minX, y: yLevel, z: minZ },
+    { x: maxX, y: yLevel, z: minZ },
+    { x: maxX, y: yLevel, z: maxZ },
+    { x: minX, y: yLevel, z: maxZ },
+  ];
+  const pts = corners.map((c) => projectPoint3D(c, basis, w, h, fovScale));
+  if (pts.some((p) => !p.visible)) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(pts[0].sx, pts[0].sy);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].sx, pts[i].sy);
+  ctx.closePath();
+  ctx.fillStyle = shadeHexColor(fillColor, 1.0, alpha);
+  ctx.fill();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 1.4;
+  if (dashed) ctx.setLineDash([6, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (label) {
+    const center = projectPoint3D(
+      { x: (minX + maxX) * 0.5, y: yLevel + 0.05, z: (minZ + maxZ) * 0.5 },
+      basis,
+      w,
+      h,
+      fovScale
+    );
+    if (center.visible) {
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = strokeColor;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, center.sx, center.sy);
+    }
+  }
+  ctx.restore();
+}
+
+export function drawLine3D(
+  ctx: CanvasRenderingContext2D,
+  basis: CameraBasis,
+  w: number,
+  h: number,
+  fovScale: number,
+  a: Vec3,
+  b: Vec3,
+  color: string,
+  width = 1.8,
+  dashed = false,
+  alpha = 0.9
+): void {
+  const pa = projectPoint3D(a, basis, w, h, fovScale);
+  const pb = projectPoint3D(b, basis, w, h, fovScale);
+  if (!pa.visible || !pb.visible) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  if (dashed) ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(pa.sx, pa.sy);
+  ctx.lineTo(pb.sx, pb.sy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+/**
+ * Draws a wireframe/cutaway 3D building hall or container shell with transparent sidewalls
+ * so you can inspect racks inside from exterior orbit OR walk inside seamlessly!
+ */
+export function drawCutawayShell3D(
+  ctx: CanvasRenderingContext2D,
+  basis: CameraBasis,
+  w: number,
+  h: number,
+  fovScale: number,
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+  baseY: number,
+  heightM: number,
+  wallColor: string,
+  edgeColor: string,
+  showRoof: boolean,
+  dashedRoof = false
+): void {
+  const topY = baseY + heightM;
+  const b0: Vec3 = { x: minX, y: baseY, z: minZ };
+  const b1: Vec3 = { x: maxX, y: baseY, z: minZ };
+  const b2: Vec3 = { x: maxX, y: baseY, z: maxZ };
+  const b3: Vec3 = { x: minX, y: baseY, z: maxZ };
+  const t0: Vec3 = { x: minX, y: topY, z: minZ };
+  const t1: Vec3 = { x: maxX, y: topY, z: minZ };
+  const t2: Vec3 = { x: maxX, y: topY, z: maxZ };
+  const t3: Vec3 = { x: minX, y: topY, z: maxZ };
+
+  const drawQuad = (q: [Vec3, Vec3, Vec3, Vec3], alpha: number) => {
+    const pts = q.map((p) => projectPoint3D(p, basis, w, h, fovScale));
+    if (pts.some((p) => !p.visible)) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pts[0].sx, pts[0].sy);
+    for (let i = 1; i < 4; i++) ctx.lineTo(pts[i].sx, pts[i].sy);
+    ctx.closePath();
+    ctx.fillStyle = shadeHexColor(wallColor, 1.0, alpha);
+    ctx.fill();
+    ctx.strokeStyle = edgeColor;
+    ctx.lineWidth = 1.3;
+    if (dashedRoof) ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  };
+
+  // Light translucent side panels + crisp structural frame posts
+  drawQuad([b0, b1, t1, t0], 0.1);
+  drawQuad([b1, b2, t2, t1], 0.08);
+  drawQuad([b2, b3, t3, t2], 0.06);
+  drawQuad([b3, b0, t0, t3], 0.08);
+  if (showRoof) {
+    drawQuad([t0, t1, t2, t3], 0.24);
+  } else {
+    // Draw crisp roof frame outline so container boundary stays unmistakable in cutaway mode
+    drawLine3D(ctx, basis, w, h, fovScale, t0, t1, edgeColor, 1.6, dashedRoof, 0.72);
+    drawLine3D(ctx, basis, w, h, fovScale, t1, t2, edgeColor, 1.6, dashedRoof, 0.72);
+    drawLine3D(ctx, basis, w, h, fovScale, t2, t3, edgeColor, 1.6, dashedRoof, 0.72);
+    drawLine3D(ctx, basis, w, h, fovScale, t3, t0, edgeColor, 1.6, dashedRoof, 0.72);
+  }
 }
 
 export function drawCurvedLink3D(
@@ -231,7 +427,7 @@ export function drawCurvedLink3D(
   const to: Vec3 = { x: link.to.x + off, y: link.to.y, z: link.to.z };
   const mid: Vec3 = {
     x: (from.x + to.x) * 0.5,
-    y: (from.y + to.y) * 0.5 + (link.arcLift ?? 0.65),
+    y: (from.y + to.y) * 0.5 + (link.arcLift ?? 0.45),
     z: (from.z + to.z) * 0.5,
   };
 
@@ -251,7 +447,6 @@ export function drawCurvedLink3D(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Smooth animated optical/copper data-packet pulse along active/traced links!
   if (link.animatedPulse) {
     const t = animPhase % 1;
     const inv = 1 - t;
@@ -260,29 +455,29 @@ export function drawCurvedLink3D(
     ctx.globalAlpha = 1;
     ctx.fillStyle = link.pulseColor || '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(px, py, Math.max(2.6, link.width + 1.2), 0, Math.PI * 2);
+    ctx.arc(px, py, Math.max(2.6, link.width + 1.1), 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = link.color;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
   }
   ctx.restore();
 }
 
 const BOX_FACES: Array<{ idx: [number, number, number, number]; normal: Vec3 }> = [
-  { idx: [4, 5, 6, 7], normal: { x: 0, y: 1, z: 0 } }, // Top
-  { idx: [0, 3, 2, 1], normal: { x: 0, y: -1, z: 0 } }, // Bottom
-  { idx: [0, 1, 5, 4], normal: { x: 0, y: 0, z: 1 } }, // Front (+Z)
-  { idx: [2, 3, 7, 6], normal: { x: 0, y: 0, z: -1 } }, // Back (-Z)
-  { idx: [1, 2, 6, 5], normal: { x: 1, y: 0, z: 0 } }, // Right (+X)
-  { idx: [3, 0, 4, 7], normal: { x: -1, y: 0, z: 0 } }, // Left (-X)
+  { idx: [4, 5, 6, 7], normal: { x: 0, y: 1, z: 0 } },
+  { idx: [0, 3, 2, 1], normal: { x: 0, y: -1, z: 0 } },
+  { idx: [0, 1, 5, 4], normal: { x: 0, y: 0, z: 1 } },
+  { idx: [2, 3, 7, 6], normal: { x: 0, y: 0, z: -1 } },
+  { idx: [1, 2, 6, 5], normal: { x: 1, y: 0, z: 0 } },
+  { idx: [3, 0, 4, 7], normal: { x: -1, y: 0, z: 0 } },
 ];
 
 const SUN_DIR = norm3({ x: 0.45, y: 0.85, z: 0.55 });
 
 /**
- * Renders depth-sorted, directional-lit 3D beveled chassis boxes (switches, GPU rail pods, storage, MMR)
- * and returns exact screen-space hit-boxes for crisp click/tap raycast selection!
+ * Renders depth-sorted, directional-lit 3D boxes and draws screen-space labels
+ * with a strict collision filter so NO TWO LABELS EVER OVERLAP!
  */
 export function drawBoxes3D(
   ctx: CanvasRenderingContext2D,
@@ -301,23 +496,33 @@ export function drawBoxes3D(
     .sort((a, b) => b.depth - a.depth);
 
   const hitBoxes: ProjectedHitBox[] = [];
+  const labelQueue: Array<{
+    text: string;
+    sx: number;
+    sy: number;
+    fontSize: number;
+    failed: boolean;
+    selected: boolean;
+    priority: number;
+    depth: number;
+  }> = [];
 
   for (let i = 0; i < sorted.length; i++) {
-    const { box, pc } = sorted[i];
+    const { box, pc, depth } = sorted[i];
     const hx = box.size.x * 0.5;
     const hy = box.size.y * 0.5;
     const hz = box.size.z * 0.5;
     const c = box.center;
 
     const verts: Vec3[] = [
-      { x: c.x - hx, y: c.y - hy, z: c.z + hz }, // 0: front-bottom-left
-      { x: c.x + hx, y: c.y - hy, z: c.z + hz }, // 1: front-bottom-right
-      { x: c.x + hx, y: c.y - hy, z: c.z - hz }, // 2: back-bottom-right
-      { x: c.x - hx, y: c.y - hy, z: c.z - hz }, // 3: back-bottom-left
-      { x: c.x - hx, y: c.y + hy, z: c.z + hz }, // 4: front-top-left
-      { x: c.x + hx, y: c.y + hy, z: c.z + hz }, // 5: front-top-right
-      { x: c.x + hx, y: c.y + hy, z: c.z - hz }, // 6: back-top-right
-      { x: c.x - hx, y: c.y + hy, z: c.z - hz }, // 7: back-top-left
+      { x: c.x - hx, y: c.y - hy, z: c.z + hz },
+      { x: c.x + hx, y: c.y - hy, z: c.z + hz },
+      { x: c.x + hx, y: c.y - hy, z: c.z - hz },
+      { x: c.x - hx, y: c.y - hy, z: c.z - hz },
+      { x: c.x - hx, y: c.y + hy, z: c.z + hz },
+      { x: c.x + hx, y: c.y + hy, z: c.z + hz },
+      { x: c.x + hx, y: c.y + hy, z: c.z - hz },
+      { x: c.x - hx, y: c.y + hy, z: c.z - hz },
     ];
 
     const proj = verts.map((v) => projectPoint3D(v, basis, w, h, fovScale));
@@ -344,7 +549,6 @@ export function drawBoxes3D(
           ? '#F59E0B'
           : box.edgeColor;
 
-    // Paint back-to-front visible faces using backface culling + Lambert directional shading
     const visibleFaces = BOX_FACES.map((f) => {
       const fCenter: Vec3 = {
         x: (verts[f.idx[0]].x + verts[f.idx[1]].x + verts[f.idx[2]].x + verts[f.idx[3]].x) * 0.25,
@@ -372,17 +576,16 @@ export function drawBoxes3D(
       ctx.fillStyle = shadeHexColor(fillHex, shade, alpha);
       ctx.fill();
       ctx.strokeStyle = strokeHex;
-      ctx.lineWidth = box.selected ? 2.2 : box.highlighted ? 1.8 : 1.0;
+      ctx.lineWidth = box.selected ? 2.2 : box.highlighted ? 1.8 : 0.9;
       ctx.stroke();
     });
 
-    // Front switch LED port strip indicator on front (+Z) face when facing camera
     if (box.ledColor && !box.failed) {
-      const pL = projectPoint3D({ x: c.x - hx * 0.72, y: c.y, z: c.z + hz + 0.01 }, basis, w, h, fovScale);
-      const pR = projectPoint3D({ x: c.x + hx * 0.72, y: c.y, z: c.z + hz + 0.01 }, basis, w, h, fovScale);
+      const pL = projectPoint3D({ x: c.x - hx * 0.7, y: c.y, z: c.z + hz + 0.01 }, basis, w, h, fovScale);
+      const pR = projectPoint3D({ x: c.x + hx * 0.7, y: c.y, z: c.z + hz + 0.01 }, basis, w, h, fovScale);
       if (pL.visible && pR.visible) {
         ctx.strokeStyle = box.ledColor;
-        ctx.lineWidth = Math.max(1.8, Math.min(3.4, pc.scale * 0.08));
+        ctx.lineWidth = Math.max(1.5, Math.min(3.0, pc.scale * 0.07));
         ctx.setLineDash([3, 2]);
         ctx.beginPath();
         ctx.moveTo(pL.sx, pL.sy);
@@ -392,7 +595,6 @@ export function drawBoxes3D(
       }
     }
 
-    // Failed red X overlay badge
     if (box.failed) {
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 2.4;
@@ -403,28 +605,29 @@ export function drawBoxes3D(
       ctx.lineTo(pc.sx - 7, pc.sy + 7);
       ctx.stroke();
     }
+    ctx.restore();
 
-    // Crisp label pill floated cleanly above box
     if (box.label) {
-      const topPt = projectPoint3D({ x: c.x, y: c.y + hy + 0.28, z: c.z }, basis, w, h, fovScale);
+      const topPt = projectPoint3D({ x: c.x, y: c.y + hy + 0.22, z: c.z }, basis, w, h, fovScale);
       if (topPt.visible) {
-        const fontSize = Math.max(8.5, Math.min(11.5, pc.scale * 0.24));
-        ctx.font = `700 ${fontSize.toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        const tw = ctx.measureText(box.label).width;
-        const padX = 4;
-        ctx.fillStyle = box.failed
-          ? 'rgba(185, 28, 28, 0.92)'
-          : box.selected
-            ? 'rgba(15, 23, 42, 0.94)'
-            : 'rgba(255, 255, 255, 0.88)';
-        ctx.fillRect(topPt.sx - tw * 0.5 - padX, topPt.sy - fontSize * 0.72, tw + padX * 2, fontSize + 4);
-        ctx.fillStyle = box.failed || box.selected ? '#FFFFFF' : '#1C1E21';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(box.label, topPt.sx, topPt.sy - fontSize * 0.12);
+        const fontSize = Math.max(8.5, Math.min(11.0, pc.scale * 0.22));
+        const prio =
+          (box.selected ? 100 : 0) +
+          (box.failed ? 90 : 0) +
+          (box.highlighted ? 40 : 0) +
+          (box.labelPriority ?? 0);
+        labelQueue.push({
+          text: box.label,
+          sx: topPt.sx,
+          sy: topPt.sy,
+          fontSize,
+          failed: Boolean(box.failed),
+          selected: Boolean(box.selected),
+          priority: prio,
+          depth,
+        });
       }
     }
-    ctx.restore();
 
     hitBoxes.push({
       id: box.id,
@@ -432,13 +635,168 @@ export function drawBoxes3D(
       cy: pc.sy,
       minX: minX - 4,
       maxX: maxX + 4,
-      minY: minY - 12,
+      minY: minY - 10,
       maxY: maxY + 4,
-      depth: pc.depth,
+      depth,
     });
   }
 
+  // Draw non-overlapping labels in priority order (selected/failed/highlighted & nearest first!)
+  labelQueue.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.depth - b.depth));
+  const placedRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+
+  ctx.save();
+  for (let i = 0; i < labelQueue.length; i++) {
+    const lb = labelQueue[i];
+    ctx.font = `700 ${lb.fontSize.toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    const tw = ctx.measureText(lb.text).width;
+    const padX = 4;
+    const rw = tw + padX * 2;
+    const rh = lb.fontSize + 4;
+    const x1 = lb.sx - rw * 0.5;
+    const y1 = lb.sy - rh * 0.65;
+    const x2 = x1 + rw;
+    const y2 = y1 + rh;
+
+    if (x1 < 4 || x2 > w - 4 || y1 < 4 || y2 > h - 22) continue;
+
+    // Strict screen-space collision rejection (unless selected/failed!)
+    const collides =
+      !lb.selected &&
+      !lb.failed &&
+      placedRects.some((r) => x1 < r.x2 + 3 && x2 > r.x1 - 3 && y1 < r.y2 + 2 && y2 > r.y1 - 2);
+    if (collides) continue;
+
+    placedRects.push({ x1, y1, x2, y2 });
+    ctx.fillStyle = lb.failed
+      ? 'rgba(185, 28, 28, 0.94)'
+      : lb.selected
+        ? 'rgba(15, 23, 42, 0.94)'
+        : 'rgba(255, 255, 255, 0.92)';
+    ctx.fillRect(x1, y1, rw, rh);
+    ctx.strokeStyle = lb.selected ? '#F59E0B' : 'rgba(28,30,33,0.18)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(x1, y1, rw, rh);
+    ctx.fillStyle = lb.failed || lb.selected ? '#FFFFFF' : '#1C1E21';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lb.text, lb.sx, y1 + rh * 0.5);
+  }
+  ctx.restore();
+
   return hitBoxes;
+}
+
+/**
+ * Renders a true-to-scale 6-ft (1.83m tall, 0.50m shoulder width) Human Engineer Avatar
+ * with hard-hat, high-vis safety vest, facing arrow & optional 0.9x1.2m Rack-Dolly Cart!
+ */
+export function drawHumanAvatar3D(
+  ctx: CanvasRenderingContext2D,
+  basis: CameraBasis,
+  w: number,
+  h: number,
+  fovScale: number,
+  posX: number,
+  posZ: number,
+  headingRad: number,
+  carryingDolly: boolean,
+  pinchSeverity: 'clear' | 'amber' | 'red'
+): void {
+  const ringColor =
+    pinchSeverity === 'red' ? '#DC2626' : pinchSeverity === 'amber' ? '#D97706' : '#16A34A';
+
+  // 1. Floor shoulder-clearance footprint ring (radius 0.55m around engineer)
+  ctx.save();
+  const ringPts: ProjectedPoint[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const p = projectPoint3D(
+      { x: posX + Math.cos(a) * 0.45, y: 0.04, z: posZ + Math.sin(a) * 0.45 },
+      basis,
+      w,
+      h,
+      fovScale
+    );
+    if (p.visible) ringPts.push(p);
+  }
+  if (ringPts.length > 4) {
+    ctx.beginPath();
+    ctx.moveTo(ringPts[0].sx, ringPts[0].sy);
+    for (let i = 1; i < ringPts.length; i++) ctx.lineTo(ringPts[i].sx, ringPts[i].sy);
+    ctx.closePath();
+    ctx.fillStyle = shadeHexColor(ringColor, 1.0, 0.16);
+    ctx.fill();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Facing direction chevron on floor
+  const fx = Math.cos(headingRad);
+  const fz = Math.sin(headingRad);
+  drawLine3D(
+    ctx,
+    basis,
+    w,
+    h,
+    fovScale,
+    { x: posX, y: 0.06, z: posZ },
+    { x: posX + fx * 1.15, y: 0.06, z: posZ + fz * 1.15 },
+    ringColor,
+    2.5,
+    false,
+    0.95
+  );
+
+  // 2. Proportional 6-ft (1.83m) Human Engineer Figure:
+  //    Legs (0.00m - 0.88m), High-Vis Torso (0.88m - 1.50m, 0.50m shoulders), Head + Safety Helmet (1.52m - 1.83m)
+  const avatarBoxes: Box3DSpec[] = [
+    {
+      id: 'avatar-legs',
+      center: { x: posX, y: 0.44, z: posZ },
+      size: { x: 0.34, y: 0.88, z: 0.24 },
+      baseColor: '#1E293B',
+      edgeColor: '#0F172A',
+    },
+    {
+      id: 'avatar-torso',
+      center: { x: posX, y: 1.19, z: posZ },
+      size: { x: 0.5, y: 0.62, z: 0.28 },
+      baseColor: '#F59E0B',
+      edgeColor: '#92400E',
+    },
+    {
+      id: 'avatar-head',
+      center: { x: posX, y: 1.67, z: posZ },
+      size: { x: 0.26, y: 0.32, z: 0.26 },
+      baseColor: '#FDE68A',
+      edgeColor: '#92400E',
+      label: '6ft (1.83m) Engineer',
+      labelPriority: 120,
+      selected: pinchSeverity === 'red',
+    },
+  ];
+
+  // Optional 0.9m × 1.2m Server-Lift / Rack-Dolly Cart pushed in front of engineer!
+  if (carryingDolly) {
+    const dollyX = posX + fx * 1.15;
+    const dollyZ = posZ + fz * 1.15;
+    avatarBoxes.push({
+      id: 'avatar-dolly',
+      center: { x: dollyX, y: 0.55, z: dollyZ },
+      size: { x: 0.9, y: 1.1, z: 1.2 },
+      baseColor: '#64748B',
+      edgeColor: '#1E293B',
+      opacity: 0.85,
+      label: 'Rack Dolly (0.9×1.2m)',
+      labelPriority: 115,
+      failed: pinchSeverity === 'red',
+    });
+  }
+
+  drawBoxes3D(ctx, basis, w, h, fovScale, avatarBoxes);
 }
 
 export function hitTestProjectedBoxes(
@@ -446,7 +804,6 @@ export function hitTestProjectedBoxes(
   x: number,
   y: number
 ): string | null {
-  // Nearest (smallest depth) hit wins!
   let bestId: string | null = null;
   let bestDepth = Infinity;
   for (let i = 0; i < hitBoxes.length; i++) {

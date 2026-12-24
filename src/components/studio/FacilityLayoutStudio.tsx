@@ -50,6 +50,7 @@ export interface FacilityLayoutStudioProps {
   playbook?: AnchorPlaybookSet;
   isFullScreen?: boolean;
   onCloseFullScreen?: () => void;
+  onLaunch3dWalkthrough?: () => void;
   onUpdateFacility: (
     patchOrUpdater:
       | Partial<PhysicalFacilityModel>
@@ -101,6 +102,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
   playbook,
   isFullScreen = false,
   onCloseFullScreen,
+  onLaunch3dWalkthrough,
   onUpdateFacility,
   onSyncNetworkSwitchCooling,
   onHandoffToMdcSpecialist,
@@ -737,6 +739,16 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            {onLaunch3dWalkthrough && (
+              <button
+                type="button"
+                className="shell-btn primary"
+                style={{ padding: '4px 9px', fontSize: 10.8 }}
+                onClick={onLaunch3dWalkthrough}
+              >
+                🏢 3D Walkthrough (6ft Human)
+              </button>
+            )}
             <button
               type="button"
               className={'shell-btn ' + (showSettingsDrawer ? 'accent' : '')}

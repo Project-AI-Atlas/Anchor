@@ -51,6 +51,7 @@ import { ComputeStorageStudio } from './ComputeStorageStudio';
 import { FacilityLayoutStudio } from './FacilityLayoutStudio';
 import { NetworkFabricStudio } from './NetworkFabricStudio';
 import { NetworkLogical3DTwinStudio } from './NetworkLogical3DTwinStudio';
+import { PhysicalFacility3DWalkthroughStudio } from './PhysicalFacility3DWalkthroughStudio';
 import { SiteAshraeStudio } from './SiteAshraeStudio';
 import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
 
@@ -270,6 +271,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [siteModalOpen, setSiteModalOpen] = useState<boolean>(false);
   const [facilityModalOpen, setFacilityModalOpen] = useState<boolean>(false);
   const [networkTwinModalOpen, setNetworkTwinModalOpen] = useState<boolean>(false);
+  const [physical3dModalOpen, setPhysical3dModalOpen] = useState<boolean>(false);
   const [waveCStudioTab, setWaveCStudioTab] = useState<'facility_layout' | 'site_ashrae'>('facility_layout');
   const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
 
@@ -671,15 +673,6 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           📐 2D Hall / Land Layout
         </button>
 
-        <button
-          type="button"
-          className="shell-btn"
-          style={{ padding: '3px 9px', fontSize: 10.8 }}
-          onClick={() => setNetworkTwinModalOpen(true)}
-          title="Open 3D Network Logical Digital Twin (4-Plane Clos, Breakout Y-Splits, Click-to-Trace & Failure Domain Sim)"
-        >
-          🧊 3D Network Twin
-        </button>
 
         <button
           type="button"
@@ -1267,14 +1260,24 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     </button>
                   )}
                   {inspectingSpec.agentId === 'role_7_mdc' && (
-                    <button
-                      type="button"
-                      className="shell-btn primary"
-                      style={{ padding: '5px 12px', fontSize: 11.4 }}
-                      onClick={() => setFacilityModalOpen(true)}
-                    >
-                      📐 Open Full-Screen 2D Hall / Land Studio
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="shell-btn"
+                        style={{ padding: '5px 11px', fontSize: 11.2 }}
+                        onClick={() => setFacilityModalOpen(true)}
+                      >
+                        📐 2D Hall / Land Studio
+                      </button>
+                      <button
+                        type="button"
+                        className="shell-btn primary"
+                        style={{ padding: '5px 12px', fontSize: 11.2 }}
+                        onClick={() => setPhysical3dModalOpen(true)}
+                      >
+                        🏢 3D Hall &amp; MDC Walkthrough (6ft Human)
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div
@@ -1730,6 +1733,14 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                   >
                     🌡 Site Geography, ASHRAE Charts &amp; Bottom-Up PUE
                   </button>
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    style={{ padding: '5px 12px', fontSize: 11.4 }}
+                    onClick={() => setPhysical3dModalOpen(true)}
+                  >
+                    🏢 3D Hall &amp; MDC Walkthrough (6ft Human)
+                  </button>
                 </div>
 
                 {waveCStudioTab === 'facility_layout' ? (
@@ -1740,6 +1751,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     intakeLedger={branch.intakeLedger}
                     physicalFacility={branch.physicalFacility}
                     playbook={playbook}
+                    onLaunch3dWalkthrough={() => setPhysical3dModalOpen(true)}
                     onUpdateFacility={onUpdatePhysicalFacility}
                     onSyncNetworkSwitchCooling={(cooling) =>
                       onUpdateNetworkFabric({ switchCoolingClass: cooling })
@@ -2193,6 +2205,10 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             playbook={playbook}
             isFullScreen={true}
             onCloseFullScreen={() => setFacilityModalOpen(false)}
+            onLaunch3dWalkthrough={() => {
+              setFacilityModalOpen(false);
+              setPhysical3dModalOpen(true);
+            }}
             onUpdateFacility={onUpdatePhysicalFacility}
             onSyncNetworkSwitchCooling={(cooling) =>
               onUpdateNetworkFabric({ switchCoolingClass: cooling })
@@ -2232,6 +2248,41 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             onHandoffToNetworkSpecialist={() => {
               setNetworkTwinModalOpen(false);
               onHandoffToSpecialistVoice('role_6b_network');
+            }}
+          />
+        </div>
+      )}
+
+      {physical3dModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 93,
+            background: '#FAF8F3',
+            display: 'flex',
+            flexDirection: 'column',
+            width: '100vw',
+            height: '100vh',
+            overflow: 'hidden',
+          }}
+        >
+          <PhysicalFacility3DWalkthroughStudio
+            strategyPhysics={branch.strategyPhysics}
+            computeDesign={branch.computeStorageDesign}
+            networkDesign={branch.networkFabricDesign}
+            intakeLedger={branch.intakeLedger}
+            physicalFacility={branch.physicalFacility}
+            playbook={playbook}
+            isFullScreen={true}
+            onCloseFullScreen={() => setPhysical3dModalOpen(false)}
+            onSwitchTo2dLayout={() => {
+              setPhysical3dModalOpen(false);
+              setFacilityModalOpen(true);
+            }}
+            onSummonSpecialistVoice={(agentId) => {
+              setPhysical3dModalOpen(false);
+              onHandoffToSpecialistVoice(agentId);
             }}
           />
         </div>
