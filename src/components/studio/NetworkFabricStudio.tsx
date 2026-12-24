@@ -28,6 +28,7 @@ export interface NetworkFabricStudioProps {
   playbook?: AnchorPlaybookSet;
   onUpdateNetworkDesign: (patch: Partial<NetworkFabricDesignInput>) => void;
   onHandoffToNetworkSpecialist: () => void;
+  onLaunch3dLogicalTwin?: () => void;
 }
 
 type PlaneFilterMode = 'ALL' | CablePlaneTag;
@@ -58,6 +59,7 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
   playbook,
   onUpdateNetworkDesign,
   onHandoffToNetworkSpecialist,
+  onLaunch3dLogicalTwin,
 }) => {
   const safeInput = useMemo(
     () => networkDesign ?? createDefaultNetworkFabricInput(strategyPhysics),
@@ -147,12 +149,23 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            className="shell-btn accent"
-            style={{ padding: '5px 11px', fontSize: 11.2 }}
-            onClick={onHandoffToNetworkSpecialist}
-          >
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {onLaunch3dLogicalTwin && (
+              <button
+                type="button"
+                className="shell-btn primary"
+                style={{ padding: '5px 11px', fontSize: 11.2 }}
+                onClick={onLaunch3dLogicalTwin}
+              >
+                🧊 Launch 3D Logical Network Twin
+              </button>
+            )}
+            <button
+              type="button"
+              className="shell-btn accent"
+              style={{ padding: '5px 11px', fontSize: 11.2 }}
+              onClick={onHandoffToNetworkSpecialist}
+            >
             🎙 Talk to Network Architect
           </button>
         </div>

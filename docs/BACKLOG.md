@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 17.7)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 18.0)
 
 Last Updated: 2026-12-24 (Rev 17.7 — Step 2A-v2 Shipped: Right-Sized Trailer-Compatible MDC Containers, Integrated In-Rack CDUs [MDC-03], Perimeter PACs, 0.6m DC Tile Grid Snap, Zoom & 20-Step Undo/Redo; Drop 1 Complete: Playbook Rules LAY-01..05 & NET-05..07, MDC Campus Land Master-Planner & Auto Container-Size Optimizer, 2D Customer Blueprint Upload & Drag-Drop Rack Layout with Provisional-to-Exact Waterfall, In-Rack DLC Switches, Bandwidth-Driven L1/L2/L3 Switch & 1m..50m Copper/Fiber BOM, Independent 3D Network Logical Twin & 3D AC/DLC Physical Walkthrough with 6-ft Human Avatar, Wave D Export Factory, and Post-B5 Yantra Voice SDK Extraction)
 
@@ -64,9 +64,9 @@ Last Updated: 2026-12-24 (Rev 17.7 — Step 2A-v2 Shipped: Right-Sized Trailer-C
 
 ---
 
-## 3. Pending Queue — Drop 2: Phase B4 Step 2B-1 (Network 3D Logical Digital Twin)
+## 3. Completed — Drop 2: Phase B4 Step 2B-1 (Network 3D Logical Digital Twin)
 
-- [ ] **Independent Three.js Logical Fabric Validator (`WBS-2.3` Full-Screen Deep Dive — `What · Why · How`):**
+- [x] **Independent Three.js Logical Fabric Validator (`WBS-2.3` Full-Screen Deep Dive — `What · Why · How`):**
   - Clean 3D Clos/Fat-Tree logical hierarchy (**GPU Rails → L1 Leaf → L2 Spine → L3 Super-Spine**) across all 4 isolated planes (**EW Scale-Out**, **Storage RDMA**, **NS Border/MMR**, **OOB BMC**) with zero walls/MEP clutter.
   - Visualizes breakout Y-splits (`1×800G → 2×400G`), A/B dual-port redundancy, Medium X-Ray (Gold DAC / Teal AEC / Cyan SMF / Green Cat6A), click-to-trace logical path inspector (`hops`, `µs`, transceiver & cable SKU), and single-switch/rail failure-domain simulation.
 

@@ -50,6 +50,7 @@ import { CalculationLedgerStudio } from './CalculationLedgerStudio';
 import { ComputeStorageStudio } from './ComputeStorageStudio';
 import { FacilityLayoutStudio } from './FacilityLayoutStudio';
 import { NetworkFabricStudio } from './NetworkFabricStudio';
+import { NetworkLogical3DTwinStudio } from './NetworkLogical3DTwinStudio';
 import { SiteAshraeStudio } from './SiteAshraeStudio';
 import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
 
@@ -268,6 +269,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [ragPopoverOpen, setRagPopoverOpen] = useState<boolean>(false);
   const [siteModalOpen, setSiteModalOpen] = useState<boolean>(false);
   const [facilityModalOpen, setFacilityModalOpen] = useState<boolean>(false);
+  const [networkTwinModalOpen, setNetworkTwinModalOpen] = useState<boolean>(false);
   const [waveCStudioTab, setWaveCStudioTab] = useState<'facility_layout' | 'site_ashrae'>('facility_layout');
   const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
 
@@ -667,6 +669,16 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           title="Open 2D Hall Blueprint, Drag-Drop Rack Layout & MDC Campus Land Optimizer"
         >
           📐 2D Hall / Land Layout
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={() => setNetworkTwinModalOpen(true)}
+          title="Open 3D Network Logical Digital Twin (4-Plane Clos, Breakout Y-Splits, Click-to-Trace & Failure Domain Sim)"
+        >
+          🧊 3D Network Twin
         </button>
 
         <button
@@ -1239,10 +1251,32 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
             {deepDiveTab === 'architecture' && (
               <div className="card-calm" style={{ marginBottom: 0, display: 'grid', gap: 10 }}>
-                <strong>
-                  {inspectingRuntime.output?.deepDive.architectureVisualSlotTitle ||
-                    `${inspectingSpec.wbsCode} Visual Blueprint Slot`}
-                </strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong>
+                    {inspectingRuntime.output?.deepDive.architectureVisualSlotTitle ||
+                      `${inspectingSpec.wbsCode} Visual Blueprint Slot`}
+                  </strong>
+                  {inspectingSpec.agentId === 'role_6b_network' && (
+                    <button
+                      type="button"
+                      className="shell-btn primary"
+                      style={{ padding: '5px 12px', fontSize: 11.4 }}
+                      onClick={() => setNetworkTwinModalOpen(true)}
+                    >
+                      🧊 Open Full-Screen 3D Logical Network Twin
+                    </button>
+                  )}
+                  {inspectingSpec.agentId === 'role_7_mdc' && (
+                    <button
+                      type="button"
+                      className="shell-btn primary"
+                      style={{ padding: '5px 12px', fontSize: 11.4 }}
+                      onClick={() => setFacilityModalOpen(true)}
+                    >
+                      📐 Open Full-Screen 2D Hall / Land Studio
+                    </button>
+                  )}
+                </div>
                 <div
                   style={{
                     padding: 16,
@@ -1674,6 +1708,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 playbook={playbook}
                 onUpdateNetworkDesign={onUpdateNetworkFabric}
                 onHandoffToNetworkSpecialist={() => onHandoffToSpecialistVoice('role_6b_network')}
+                onLaunch3dLogicalTwin={() => setNetworkTwinModalOpen(true)}
               />
             )}
             {activeStageEntry.waveId === 'wave_c' && (
@@ -2165,6 +2200,38 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             onHandoffToMdcSpecialist={() => {
               setFacilityModalOpen(false);
               onHandoffToSpecialistVoice('role_7_mdc');
+            }}
+          />
+        </div>
+      )}
+
+      {networkTwinModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 92,
+            background: '#FAF8F3',
+            display: 'flex',
+            flexDirection: 'column',
+            width: '100vw',
+            height: '100vh',
+            overflow: 'hidden',
+          }}
+        >
+          <NetworkLogical3DTwinStudio
+            strategyPhysics={branch.strategyPhysics}
+            computeDesign={branch.computeStorageDesign}
+            networkDesign={branch.networkFabricDesign}
+            intakeLedger={branch.intakeLedger}
+            physicalFacility={branch.physicalFacility}
+            playbook={playbook}
+            isFullScreen={true}
+            onCloseFullScreen={() => setNetworkTwinModalOpen(false)}
+            onUpdateNetworkDesign={onUpdateNetworkFabric}
+            onHandoffToNetworkSpecialist={() => {
+              setNetworkTwinModalOpen(false);
+              onHandoffToSpecialistVoice('role_6b_network');
             }}
           />
         </div>
