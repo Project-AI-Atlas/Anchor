@@ -156,7 +156,8 @@ export function buildLiveTelemetryDigest(
     `Locked Inputs: ${lockedList.join(' ; ')}.`,
     `STEP-BY-STEP MATH: ${stepLines}.`,
     `FINAL VERIFIED COMPUTE & STORAGE (WAVE B1): ${c.wholeRacks} Full Racks · ${c.totalGpus.toLocaleString()} ${ledger.acceleratorLabel || 'GPUs'} (${c.actualComputeKwConsumed.toLocaleString()} kW Compute IT · ${c.unallocatedComputeHeadroomKw.toLocaleString()} kW Headroom · Cooling: ${c.coolingClass}) | Storage: ${cs.totalStorageRacks} racks (${cs.totalStorageItKw} kW) · Ports: ${cs.totalComputeNicPorts} Compute NICs + ${cs.totalStorageRdmaPorts} Storage RDMA.`,
-    `FINAL VERIFIED NETWORK & CABLING (WAVE B2 · WBS-2.3): ${net.headlineSummary} | Copper Cables: ${net.totalCopperCables.toLocaleString()} (${net.copperSharePct}%) | Fiber Cables: ${net.totalFiberCables.toLocaleString()} (${net.fiberSharePct}%) | Optical Modules: ${net.totalOpticalTransceivers.toLocaleString()} | Total Linear Cable: ${net.totalCableLinearMeters.toLocaleString()} m | Optics+AEC Draw: ${net.opticsAndCablePowerKw} kW | AllReduce Hop Latency: ~${net.estimatedAllReduceHopLatencyUs} us | Spine Placement: ${netInput.spinePlacement.replace(/_/g, ' ')}.`,
+    `FINAL VERIFIED NETWORK & CABLING (WAVE B2 · WBS-2.3): ${net.headlineSummary} | Breakout: ${net.ewBreakoutFactor}x (${net.ewUsableLogicalPortsPerSwitch} usable ports/sw, ${net.ewTierCount}-tier) | Copper: ${net.totalCopperCables.toLocaleString()} (${net.copperSharePct}%) | Fiber: ${net.totalFiberCables.toLocaleString()} (${net.fiberSharePct}%) | EXACT LENGTH MATRIX (OEM 1m..50m): [${lengthMatrix}] | Optics Split: ${net.switchSideOpticalTransceivers.toLocaleString()} Switch-Side Finned + ${net.hostSideOpticalTransceivers.toLocaleString()} Host-Side Flat-Top (+${net.sparesOpticalTransceivers.toLocaleString()} spares @ ${net.sparesReservePct}%) | Total Linear: ${net.totalCableLinearMeters.toLocaleString()} m | Optics+AEC Draw: ${net.opticsAndCablePowerKw} kW | AllReduce: ~${net.estimatedAllReduceHopLatencyUs} us | Switch Placement: ${net.inRackL1Active ? 'In-Rack DLC L1 Leaf inside compute racks' : net.switchesInSeparateAcZone ? `Separate AC Hall/Container (${net.effectiveInterZoneCorridorM}m corridor/bridge)` : netInput.spinePlacement.replace(/_/g, ' ')}.`,
+    `PHYSICAL FACILITY & LAND LAYOUT (SHARED WBS-2.3/3.1): Mode=${facEval.enclosureModeLabel} (${fac.layoutBasis}) | DLC Hall ${fac.dlcHall.lengthM}x${fac.dlcHall.widthM}x${fac.dlcHall.clearHeightM}m | AC Hall ${fac.acHall.lengthM}x${fac.acHall.widthM}m (corridor ${fac.interZoneCorridorMeters}m) | In-Rack Switches=${fac.inRackSwitchMode} | Fit=${facEval.fittedDay1Racks}/${facEval.totalRequiredDay1Racks} Day-1 racks (overflow=${facEval.overflowRackCount}, pillars=${fac.obstructions.length}, pillarConflicts=${facEval.pillarConflictCount}, AC-in-DLC violations=${facEval.acInDlcViolationCount}) | Clear-Height=${facEval.verticalClearanceOk ? 'OK' : 'SHORTFALL'} | Slab=${facEval.effectiveSlabLoadKgPerM2} kg/m2${fac.enclosureMode.startsWith('mdc_') ? ` | MDC Land: ${evaluateMdcLandPlan({ mdcLand: fac.mdcLand, targetFacilityMw: ledger.totalFacilityMw || 10, acSupportLoadKw: cs.totalStorageItKw + net.totalNetworkPowerKw }).headlineSummary}` : ''}.`,
     `SITE ASHRAE & EVOLVING PUE (WBS-3.1 MDC): ${(() => {
       const siteEval = evaluateSiteThermalAndPue({
         locationCity: ledger.locationCity,
@@ -165,6 +166,7 @@ export function buildLiveTelemetryDigest(
         computeDesign: csInput,
         networkDesign: netInput,
         siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+        physicalFacility: fac,
       });
       return `${siteEval.siteProfile.displayName} (Elev ${siteEval.effectiveElevationMeters}m, ASHRAE 0.4% ${siteEval.effectiveDesignDryBulbC}C DB / ${siteEval.effectiveDesignWetBulbC}C WB, ${siteEval.siteProfile.seismicZone}, ${siteEval.freeCoolingHoursPct}% Free Cooling) | Expected PUE=${c.effectivePueRatio} vs Site-Engineered Annual PUE=${siteEval.engineeredAnnualPue} (Peak ${siteEval.engineeredPeakSummerPue})${siteEval.pueDriftExceedsThreshold ? ` [PUE DRIFT ALERT: ${siteEval.recommendationHeadline} — Ask user whether to keep Expected PUE or adopt Site-Engineered PUE!]` : ''}`;
     })()}.`,
@@ -876,6 +878,89 @@ export function parseStructuredNetworkToolArgs(
     patch.spinePlacement = 'middle_of_row' as SpinePlacementMode;
   } else if (spRaw.includes('end') || spRaw === 'eor') {
     patch.spinePlacement = 'end_of_row' as SpinePlacementMode;
+  }
+
+  const hostSpd = asFiniteNumber(args.hostPortSpeedGbps);
+  if (hostSpd === 200 || hostSpd === 400 || hostSpd === 800) {
+    patch.hostPortSpeedGbps = hostSpd;
+  }
+  const bo = typeof args.ewBreakoutMode === 'string' ? args.ewBreakoutMode.toLowerCase() : '';
+  if (bo.includes('2x400') || bo.includes('dual') || bo === '2') {
+    patch.ewBreakoutMode = '2x400g_breakout' as BreakoutPolicyMode;
+  } else if (bo.includes('4x200') || bo.includes('quad') || bo === '4') {
+    patch.ewBreakoutMode = '4x200g_breakout' as BreakoutPolicyMode;
+  } else if (bo.includes('1_to_1') || bo.includes('native')) {
+    patch.ewBreakoutMode = '1_to_1_native' as BreakoutPolicyMode;
+  } else if (bo.includes('auto')) {
+    patch.ewBreakoutMode = 'auto_by_host_speed' as BreakoutPolicyMode;
+  }
+  const swCool = typeof args.switchCoolingClass === 'string' ? args.switchCoolingClass.toLowerCase() : '';
+  if (swCool.includes('ac') || swCool.includes('air')) {
+    patch.switchCoolingClass = 'ac_air' as SwitchCoolingClass;
+  } else if (swCool.includes('dlc') || swCool.includes('liquid')) {
+    patch.switchCoolingClass = 'dlc_liquid' as SwitchCoolingClass;
+  }
+  if (typeof args.nsDualPortActiveActive === 'boolean') {
+    patch.nsDualPortActiveActive = args.nsDualPortActiveActive;
+  }
+  const spares = asFiniteNumber(args.sparesReservePct);
+  if (spares !== undefined && spares >= 0 && spares <= 25) {
+    patch.sparesReservePct = spares;
+  }
+  return patch;
+}
+
+export function parseStructuredFacilityToolArgs(
+  args: Record<string, unknown>,
+  prev: PhysicalFacilityModel
+): Partial<PhysicalFacilityModel> {
+  const patch: Partial<PhysicalFacilityModel> = {};
+  const modeStr = typeof args.enclosureMode === 'string' ? args.enclosureMode.toLowerCase() : '';
+  if (modeStr.includes('separate') || modeStr.includes('ac_hall') || modeStr.includes('ac hall')) {
+    patch.enclosureMode = 'bnm_separate_dlc_ac' as FacilityEnclosureMode;
+  } else if (modeStr.includes('isolated')) {
+    patch.enclosureMode = 'mdc_isolated_containers' as FacilityEnclosureMode;
+  } else if (modeStr.includes('mated') || modeStr.includes('joined') || modeStr.includes('multi')) {
+    patch.enclosureMode = 'mdc_mated_multi_module' as FacilityEnclosureMode;
+  } else if (modeStr.includes('single') || modeStr.includes('mixed')) {
+    patch.enclosureMode = 'bnm_single_hall' as FacilityEnclosureMode;
+  }
+
+  const inRackStr = typeof args.inRackSwitchMode === 'string' ? args.inRackSwitchMode.toLowerCase() : '';
+  if (inRackStr.includes('dlc') || inRackStr.includes('l1') || inRackStr.includes('leaf')) {
+    patch.inRackSwitchMode = 'in_rack_dlc_l1_leaf' as InRackSwitchMountingMode;
+  } else if (inRackStr.includes('oob') || inRackStr.includes('ns') || inRackStr.includes('tor')) {
+    patch.inRackSwitchMode = 'in_rack_oob_ns_tor' as InRackSwitchMountingMode;
+  } else if (inRackStr.includes('dedicated') || inRackStr.includes('pure')) {
+    patch.inRackSwitchMode = 'dedicated_network_racks' as InRackSwitchMountingMode;
+  }
+
+  const corr = asFiniteNumber(args.interZoneCorridorMeters);
+  if (corr !== undefined && corr >= 2 && corr <= 200) {
+    patch.interZoneCorridorMeters = corr;
+  }
+
+  const lenM = asFiniteNumber(args.hallLengthM);
+  const widM = asFiniteNumber(args.hallWidthM);
+  if (lenM !== undefined || widM !== undefined) {
+    patch.dlcHall = {
+      ...prev.dlcHall,
+      ...(lenM !== undefined && lenM >= 6 && lenM <= 200 ? { lengthM: lenM } : {}),
+      ...(widM !== undefined && widM >= 6 && widM <= 200 ? { widthM: widM } : {}),
+    };
+  }
+
+  const clearM = asFiniteNumber(args.frontRearClearanceM);
+  if (clearM !== undefined && clearM >= 0.7 && clearM <= 2.5) {
+    const nextSpecs = { ...prev.rackSpecs };
+    (Object.keys(nextSpecs) as Array<keyof typeof nextSpecs>).forEach((k) => {
+      nextSpecs[k] = {
+        ...nextSpecs[k],
+        frontClearanceM: clearM,
+        rearClearanceM: clearM,
+      };
+    });
+    patch.rackSpecs = nextSpecs;
   }
 
   return patch;

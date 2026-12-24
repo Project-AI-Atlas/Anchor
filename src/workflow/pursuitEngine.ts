@@ -17,6 +17,11 @@ import {
   evaluateNetworkFabricDesign,
   type NetworkFabricDesignInput,
 } from './networkFabricEngine';
+import {
+  createDefaultPhysicalFacilityModel,
+  evaluatePhysicalFacility,
+  type PhysicalFacilityModel,
+} from './physicalFacilityModel';
 import { getPlaybookRuleValue, type AnchorPlaybookSet } from './playbooksEngine';
 import {
   createDefaultSiteMdcInput,
@@ -790,6 +795,7 @@ function buildPhaseAPlaceholderOutput(
       computeDesign: csInput,
       networkDesign: netInput,
       siteMdcInput: mdcInput,
+      physicalFacility: branch.physicalFacility,
     });
 
     return {
@@ -2961,4 +2967,71 @@ export function evaluateSystemSyncRag(
     needsPueDecision: false,
     canExportCleanly: true,
   };
+}
+
+
+export function updatePhysicalFacilityAndSync(
+  branch: PursuitBranchPayload,
+  patchOrUpdater:
+    | Partial<PhysicalFacilityModel>
+    | ((prev: PhysicalFacilityModel) => PhysicalFacilityModel),
+  changeSummaryNote?: string
+): PursuitBranchPayload {
+  const next = deepClone(branch);
+  const now = new Date().toISOString();
+  const baseFac = next.physicalFacility ?? createDefaultPhysicalFacilityModel();
+  const updatedFac =
+    typeof patchOrUpdater === 'function'
+      ? patchOrUpdater(baseFac)
+      : { ...baseFac, ...patchOrUpdater };
+  next.physicalFacility = updatedFac;
+
+  const facEval = evaluatePhysicalFacility({ facility: updatedFac });
+  const isManual = (next.syncMode ?? 'manual_queue') === 'manual_queue';
+
+  const refreshTrack = (agentId: SpecialistAgentId) => {
+    const spec = getAgentSpec(agentId);
+    const st = next.agents[agentId];
+    if (st.status === 'dormant_opt_in' || st.output === null) return;
+    if (isManual) {
+      st.status = 'out_of_sync';
+      st.staleReason =
+        changeSummaryNote || `Facility layout updated (${facEval.enclosureModeLabel})`;
+      return;
+    }
+    const freshUp: UpstreamHandoffDigest[] = spec.dependsOn
+      .filter((d) => next.agents[d].status !== 'dormant_opt_in' && next.agents[d].output !== null)
+      .map((d) => ({
+        fromAgentId: d,
+        fromRoleLabel: getAgentSpec(d).roleLabel,
+        fromOutputVersion: next.agents[d].output!.outputVersionTag,
+        interfaceContractNote: next.agents[d].output!.macro.downstreamInterfaceSummary,
+      }));
+    const prevVer = Number(st.output.outputVersionTag.split('.').pop() || '0') + 1;
+    st.memory.upstreamInputsReceived = freshUp;
+    st.output = buildPhaseAPlaceholderOutput(spec, next, freshUp, prevVer);
+    st.status = 'published';
+    st.staleReason = null;
+  };
+
+  refreshTrack('role_6b_network');
+  refreshTrack('role_7_mdc');
+  refreshTrack('role_10_finance');
+
+  if (isManual && (next.agents.role_6b_network.output || next.agents.role_7_mdc.output)) {
+    next.pendingSyncQueue = (next.pendingSyncQueue || []).concat([
+      {
+        id: nextPursuitUid('pq', 'fac'),
+        timestamp: now,
+        summary:
+          changeSummaryNote ||
+          `Facility layout refined (${facEval.enclosureModeLabel} · ${updatedFac.inRackSwitchMode.replace(/_/g, ' ')})`,
+        severity: 'high_impact',
+        impactedWaves: ['wave_b2', 'wave_c', 'wave_d'],
+      },
+    ]);
+    next.designDocument.cosCompiledMarkdown = null;
+  }
+
+  return next;
 }

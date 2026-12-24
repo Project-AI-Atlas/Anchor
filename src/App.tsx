@@ -100,6 +100,7 @@ import {
   updateComputeStorageAndRipple,
   updateIntakeLedgerAndSync,
   updateNetworkFabricAndRipple,
+  updatePhysicalFacilityAndSync,
   updateSiteMdcDesignAndSync,
   updateStrategyPhysicsAndRipple,
 } from './workflow/pursuitEngine';
@@ -115,8 +116,11 @@ import {
 } from './workflow/siteGeographyAshraeEngine';
 import {
   createDefaultNetworkFabricInput,
+  evaluateNetworkFabricDesign,
+  formatCableLengthMatrixText,
   type NetworkFabricDesignInput,
 } from './workflow/networkFabricEngine';
+import { createDefaultPhysicalFacilityModel } from './workflow/physicalFacilityModel';
 import {
   createEmptyIntakeLedger,
   evaluateCalculationLedger,
@@ -127,6 +131,7 @@ import {
   buildLiveTelemetryDigest,
   KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT,
   parseKoshExtractedStateJson,
+  parseStructuredFacilityToolArgs,
   parseStructuredIntakeToolArgs,
   parseStructuredNetworkToolArgs,
 } from './workflow/voiceTelemetryDigest';
@@ -236,6 +241,7 @@ function hydrateWorkspaceBackwardCompat(ws: PursuitWorkspaceState): PursuitWorks
         networkFabricDesign:
           b.networkFabricDesign ?? createDefaultNetworkFabricInput(phys),
         siteMdcDesign: b.siteMdcDesign ?? createDefaultSiteMdcInput(),
+        physicalFacility: b.physicalFacility ?? createDefaultPhysicalFacilityModel(),
         syncMode: b.syncMode ?? 'manual_queue',
         pendingSyncQueue: b.pendingSyncQueue ?? [],
         enabledOptionalSpecialists: b.enabledOptionalSpecialists ?? [],
@@ -404,6 +410,18 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
           type: 'STRING',
           description: 'middle_of_row (shorter copper) or end_of_row.',
         },
+        hostPortSpeedGbps: {
+          type: 'NUMBER',
+          description: 'Host NIC port speed in Gbps: 800 (1:1 native), 400 (2x400G breakout), or 200 (4x200G quad breakout).',
+        },
+        ewBreakoutMode: {
+          type: 'STRING',
+          description: 'auto_by_host_speed, 1_to_1_native, 2x400g_breakout, or 4x200g_breakout.',
+        },
+        switchCoolingClass: {
+          type: 'STRING',
+          description: 'dlc_liquid (inline inside DLC hall) or ac_air (places switch racks into separate AC Hall / CRAH per Playbook NET-02).',
+        },
         rackPitchMeters: { type: 'NUMBER', description: 'Rack pitch width in meters (e.g. 0.9).' },
         overheadTrayDropMeters: { type: 'NUMBER', description: 'Overhead tray vertical rise+drop in meters (e.g. 3.6).' },
         racksPerRow: { type: 'NUMBER', description: 'Number of racks per row (e.g. 12).' },
@@ -494,6 +512,56 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
         },
       },
       required: ['reason'],
+    },
+  },
+  {
+    name: 'get_cable_and_transceiver_bom',
+    description:
+      'Returns the exact pricing-grade OEM cable length breakdown (1m, 2m, 3m, 5m, 7m, 10m, 15m, 20m, 30m, 50m) for Copper vs SMF Fiber, plus split Switch-Side (Finned) vs Host-Side (Flat-Top) optical transceivers, breakouts, and spares.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        planeFilter: {
+          type: 'STRING',
+          description: 'ALL, EW, STORAGE_RDMA, NS, or OOB.',
+        },
+      },
+      required: ['planeFilter'],
+    },
+  },
+  {
+    name: 'configure_facility_layout',
+    description:
+      'Updates the shared PhysicalFacilityModel: enclosure mode (bnm_single_hall, bnm_separate_dlc_ac, mdc_isolated_containers, mdc_mated_multi_module), in-rack switch mounting (dedicated_network_racks, in_rack_oob_ns_tor, in_rack_dlc_l1_leaf), inter-hall corridor distance, hall length/width, or front/rear clearance.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        enclosureMode: {
+          type: 'STRING',
+          description: 'bnm_single_hall, bnm_separate_dlc_ac, mdc_isolated_containers, or mdc_mated_multi_module.',
+        },
+        inRackSwitchMode: {
+          type: 'STRING',
+          description: 'dedicated_network_racks, in_rack_oob_ns_tor, or in_rack_dlc_l1_leaf.',
+        },
+        interZoneCorridorMeters: {
+          type: 'NUMBER',
+          description: 'Inter-hall corridor or outdoor fiber bridge distance in meters (e.g. 25).',
+        },
+        hallLengthM: {
+          type: 'NUMBER',
+          description: 'DLC data hall length in meters.',
+        },
+        hallWidthM: {
+          type: 'NUMBER',
+          description: 'DLC data hall width in meters.',
+        },
+        frontRearClearanceM: {
+          type: 'NUMBER',
+          description: 'Front and rear service clearance per rack in meters (default 1.0).',
+        },
+      },
+      required: ['enclosureMode'],
     },
   },
 ];
@@ -1838,6 +1906,43 @@ export default function App() {
       return `Recalculated all published waves cleanly back to GREEN Synced. ${buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId)}`;
     }
 
+    if (toolName === 'get_cable_and_transceiver_bom') {
+      const b = getLatestActiveBranch();
+      const fac = b.physicalFacility ?? createDefaultPhysicalFacilityModel(playbook);
+      const netRes = evaluateNetworkFabricDesign(
+        b.strategyPhysics,
+        b.computeStorageDesign,
+        b.networkFabricDesign,
+        b.intakeLedger,
+        fac,
+        playbook
+      );
+      const matrix = formatCableLengthMatrixText(netRes);
+      return `[EXACT OEM CABLE & TRANSCEIVER BOM]: Length Matrix => ${matrix} | Totals: ${netRes.totalCopperCables.toLocaleString()} Copper (${netRes.copperSharePct}%) + ${netRes.totalFiberCables.toLocaleString()} SMF Fiber (${netRes.fiberSharePct}%) = ${netRes.totalCableLinearMeters.toLocaleString()} linear m | Transceivers: ${netRes.switchSideOpticalTransceivers.toLocaleString()} Switch-Side Finned + ${netRes.hostSideOpticalTransceivers.toLocaleString()} Host-Side Flat-Top + ${netRes.sparesOpticalTransceivers.toLocaleString()} Spares (${netRes.sparesReservePct}%) | Breakout Cables: ${netRes.breakoutCableCount.toLocaleString()} (${netRes.ewBreakoutFactor}x) | Outdoor Armoured Trunks: ${netRes.outdoorArmoredTrunkCount.toLocaleString()} | Switch Placement: ${netRes.inRackL1Active ? 'In-Rack DLC L1 inside compute racks' : netRes.switchesInSeparateAcZone ? `Separate AC Hall/Container (${netRes.effectiveInterZoneCorridorM}m corridor)` : 'Inline DLC hall'}.`;
+    }
+
+    if (toolName === 'configure_facility_layout') {
+      const curB = getLatestActiveBranch();
+      const prevFac = curB.physicalFacility ?? createDefaultPhysicalFacilityModel(playbook);
+      const facPatch = parseStructuredFacilityToolArgs(args, prevFac);
+      mutateActiveBranch((b) => {
+        let next = updatePhysicalFacilityAndSync(
+          b,
+          facPatch,
+          'Updated physical facility layout via voice'
+        );
+        if (
+          facPatch.enclosureMode === 'bnm_separate_dlc_ac' ||
+          facPatch.enclosureMode === 'mdc_isolated_containers'
+        ) {
+          next = updateNetworkFabricAndRipple(next, { switchCoolingClass: 'ac_air' });
+        }
+        return next;
+      });
+      flashScreenSyncBadge('📐 Updated 2D Physical Facility Layout & Cabling');
+      return `Updated PhysicalFacilityModel and recalculated rack cabling & PUE impact. ${buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId)}`;
+    }
+
     return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
   };
 
@@ -2506,6 +2611,11 @@ export default function App() {
           }}
           onUpdateSiteMdc={(patch: Partial<SiteMdcDesignInput>) => {
             mutateActiveBranch((b) => updateSiteMdcDesignAndSync(b, patch));
+          }}
+          onUpdatePhysicalFacility={(patchOrUpdater, changeNote) => {
+            mutateActiveBranch((b) =>
+              updatePhysicalFacilityAndSync(b, patchOrUpdater, changeNote)
+            );
           }}
           onApplyPueChoice={(choice) => {
             mutateActiveBranch((b) => applyPueReconciliationChoice(b, choice, playbook));

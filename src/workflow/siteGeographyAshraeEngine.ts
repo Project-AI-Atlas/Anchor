@@ -10,6 +10,7 @@ import {
   evaluateNetworkFabricDesign,
   type NetworkFabricDesignInput,
 } from './networkFabricEngine';
+import { getInRackSwitchCascadeImpact, type PhysicalFacilityModel } from './physicalFacilityModel';
 import { getPlaybookRuleValue, type AnchorPlaybookSet } from './playbooksEngine';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
 
@@ -382,6 +383,7 @@ export function evaluateSiteThermalAndPue(params: {
   computeDesign: ComputeStorageDesignInput;
   networkDesign?: NetworkFabricDesignInput;
   siteMdcInput?: SiteMdcDesignInput;
+  physicalFacility?: PhysicalFacilityModel;
   playbook?: AnchorPlaybookSet;
 }): SiteThermalPueEvaluation {
   const mdcIn = params.siteMdcInput ?? createDefaultSiteMdcInput();
@@ -435,7 +437,7 @@ export function evaluateSiteThermalAndPue(params: {
   const csIn = params.computeDesign ?? createDefaultComputeStorageInput(params.strategyPhysics);
   const cs = evaluateComputeStorageDesign(params.strategyPhysics, csIn, params.intakeLedger);
   const netIn = params.networkDesign ?? createDefaultNetworkFabricInput(params.strategyPhysics);
-  const net = evaluateNetworkFabricDesign(params.strategyPhysics, csIn, netIn, params.intakeLedger);
+  const net = evaluateNetworkFabricDesign(params.strategyPhysics, csIn, netIn, params.intakeLedger, params.physicalFacility, params.playbook);
 
   let dlcItKw = 0;
   let acItKw = cs.totalStorageItKw;
@@ -450,7 +452,18 @@ export function evaluateSiteThermalAndPue(params: {
       acItKw += blk.totalItPowerKw;
     }
   });
-  if (mdcIn.switchesAirCooled) {
+  const inRackImpact = params.physicalFacility
+    ? getInRackSwitchCascadeImpact(params.physicalFacility.inRackSwitchMode, params.playbook)
+    : null;
+  const effectiveSwitchesAc =
+    mdcIn.switchesAirCooled ||
+    netIn.switchCoolingClass === 'ac_air' ||
+    net.switchesInSeparateAcZone;
+
+  if (inRackImpact?.l1LeafInsideComputeRack) {
+    dlcItKw += net.totalNetworkPowerKw * 0.85;
+    acItKw += net.totalNetworkPowerKw * 0.15;
+  } else if (effectiveSwitchesAc) {
     acItKw += net.totalNetworkPowerKw;
   } else {
     dlcItKw += net.totalNetworkPowerKw * 0.75;

@@ -182,7 +182,7 @@ export const SPECIALIST_VOICE_PROFILES: Record<SpecialistAgentId, SpecialistVoic
       domainBoundary: 'Owns the 4-plane datacenter fabric (EW, Storage RDMA, NS Border/MMR, OOB BMC), cable lengths, and transceiver BOM.',
     },
     domainInstruction:
-      'Invoke `configure_network_fabric` whenever the user changes InfiniBand vs RoCEv2, oversubscription, copper/fiber media, Middle-of-Row vs End-of-Row spine placement, rack pitch, or NS bandwidth. Quote ONLY exact verified switch, cable meter, copper/fiber split, optics, and kW figures from the telemetry digest.',
+      'Proactively discuss switch cooling & hall placement (DLC inline vs AC switches in a separate AC hall vs In-Rack DLC L1 switches), bandwidth-driven breakout usable ports, and exact purchasable OEM cable lengths (1m, 2m, 3m, 5m, 7m, 10m, 15m, 20m, 30m, 50m) for copper vs fiber. Call `get_cable_and_transceiver_bom` when asked for length-by-length copper/fiber counts or transceiver splits, `configure_network_fabric` for fabric/breakout/AC-vs-DLC switch changes, and `configure_facility_layout` when moving switch racks to a separate AC hall or changing container mode.',
   },
   role_7_mdc: {
     agentId: 'role_7_mdc',

@@ -2,6 +2,7 @@ import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale
 import type { LiveTranscriptTurn } from '../platform/models/liveVoiceAdapter';
 import type { AiFactoryIntakeLedger, CalculationStepRow, IntakeFieldKey } from './calculationLedger';
 import type { NetworkFabricDesignInput } from './networkFabricEngine';
+import type { PhysicalFacilityModel } from './physicalFacilityModel';
 import type { SiteMdcDesignInput } from './siteGeographyAshraeEngine';
 import type { DealViewMode } from '../types/anchorProject';
 import type { ComputeStorageDesignInput } from './computeStorageEngine';
@@ -312,6 +313,7 @@ export interface PursuitBranchPayload {
   computeStorageDesign: ComputeStorageDesignInput;
   networkFabricDesign?: NetworkFabricDesignInput;
   siteMdcDesign?: SiteMdcDesignInput;
+  physicalFacility?: PhysicalFacilityModel;
   enabledOptionalSpecialists?: SpecialistAgentId[];
   syncMode?: DesignSyncMode;
   pendingSyncQueue?: PendingDesignMutation[];

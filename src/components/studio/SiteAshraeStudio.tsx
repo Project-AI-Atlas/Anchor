@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type { AiFactoryIntakeLedger } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import type { NetworkFabricDesignInput } from '../../workflow/networkFabricEngine';
+import type { PhysicalFacilityModel } from '../../workflow/physicalFacilityModel';
 import { getPlaybookRuleValue, type AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import {
   createDefaultSiteMdcInput,
@@ -20,6 +21,7 @@ export interface SiteAshraeStudioProps {
   computeDesign: ComputeStorageDesignInput;
   networkDesign?: NetworkFabricDesignInput;
   siteMdcDesign?: SiteMdcDesignInput;
+  physicalFacility?: PhysicalFacilityModel;
   playbook?: AnchorPlaybookSet;
   onUpdateLocationCity: (city: string) => void;
   onUpdateSiteMdc: (patch: Partial<SiteMdcDesignInput>) => void;
@@ -34,6 +36,7 @@ export const SiteAshraeStudio: React.FC<SiteAshraeStudioProps> = ({
   computeDesign,
   networkDesign,
   siteMdcDesign,
+  physicalFacility,
   playbook,
   onUpdateLocationCity,
   onUpdateSiteMdc,
@@ -50,9 +53,10 @@ export const SiteAshraeStudio: React.FC<SiteAshraeStudioProps> = ({
         computeDesign,
         networkDesign,
         siteMdcInput: safeMdc,
+        physicalFacility,
         playbook,
       }),
-    [locationCity, intakeLedger, strategyPhysics, computeDesign, networkDesign, safeMdc, playbook]
+    [locationCity, intakeLedger, strategyPhysics, computeDesign, networkDesign, safeMdc, physicalFacility, playbook]
   );
 
   const [showOverrides, setShowOverrides] = useState<boolean>(false);

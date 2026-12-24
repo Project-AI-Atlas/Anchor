@@ -15,6 +15,7 @@ export interface PlaybooksModalProps {
 
 const DOMAIN_LABEL: Record<PlaybookDomain, string> = {
   sizing_governance: 'Sizing & PUE Governance',
+  physical_layout: 'Physical Layout & Campus Land',
   network_cabling: 'Network & Cabling Rules',
   mdc_thermal: 'MDC & ASHRAE Thermal',
   electrical_civil: 'Electrical & Seismic Civil',

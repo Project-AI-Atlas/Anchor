@@ -29,6 +29,12 @@ import type { IntakeLedgerPatch } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import type { NetworkFabricDesignInput } from '../../workflow/networkFabricEngine';
 import {
+  createDefaultPhysicalFacilityModel,
+  getInRackSwitchCascadeImpact,
+  type InRackSwitchMountingMode,
+  type PhysicalFacilityModel,
+} from '../../workflow/physicalFacilityModel';
+import {
   resolveSpecialistHumanName,
   type SpecialistRosterOverrideMap,
 } from '../../platform/personas/specialistVoicePersonas';
@@ -42,6 +48,7 @@ import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngin
 import { ViewportPopover } from '../shell/ViewportPopover';
 import { CalculationLedgerStudio } from './CalculationLedgerStudio';
 import { ComputeStorageStudio } from './ComputeStorageStudio';
+import { FacilityLayoutStudio } from './FacilityLayoutStudio';
 import { NetworkFabricStudio } from './NetworkFabricStudio';
 import { SiteAshraeStudio } from './SiteAshraeStudio';
 import { StrategyWorkloadStudio } from './StrategyWorkloadStudio';
@@ -98,6 +105,12 @@ export interface PursuitCoordinationWorkspaceProps {
   onRecalculateAllQueuedWaves: () => void;
   onChangeSyncMode: (mode: DesignSyncMode) => void;
   onUpdateSiteMdc: (patch: Partial<SiteMdcDesignInput>) => void;
+  onUpdatePhysicalFacility: (
+    patchOrUpdater:
+      | Partial<PhysicalFacilityModel>
+      | ((prev: PhysicalFacilityModel) => PhysicalFacilityModel),
+    changeNote?: string
+  ) => void;
   onApplyPueChoice: (choice: 'keep_contractual' | 'adopt_engineered') => void;
   onIssuePrincipalRework: (agentId: SpecialistAgentId, directive: string) => void;
   onCompileCoSProposal: () => void;
@@ -240,6 +253,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   onRecalculateAllQueuedWaves,
   onChangeSyncMode,
   onUpdateSiteMdc,
+  onUpdatePhysicalFacility,
   onApplyPueChoice,
   onIssuePrincipalRework,
   onCompileCoSProposal,
@@ -253,6 +267,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [deepDiveTab, setDeepDiveTab] = useState<DeepDiveSubTab>('contract_calc');
   const [ragPopoverOpen, setRagPopoverOpen] = useState<boolean>(false);
   const [siteModalOpen, setSiteModalOpen] = useState<boolean>(false);
+  const [facilityModalOpen, setFacilityModalOpen] = useState<boolean>(false);
+  const [waveCStudioTab, setWaveCStudioTab] = useState<'facility_layout' | 'site_ashrae'>('facility_layout');
   const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
 
   const [storyMenuOpen, setStoryMenuOpen] = useState<boolean>(false);
@@ -356,6 +372,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         computeDesign: branch.computeStorageDesign,
         networkDesign: branch.networkFabricDesign,
         siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+        physicalFacility: branch.physicalFacility,
         playbook,
       }),
     [branch, playbook]
@@ -640,6 +657,16 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           title="Open Site Geography, ASHRAE 12-Month Climate Charts & Bottom-Up PUE Reconciliation"
         >
           📍 {liveSiteSummary.siteProfile.displayName.split(',')[0]} · ASHRAE {liveSiteSummary.effectiveDesignDryBulbC}°C · Eng. PUE {liveSiteSummary.engineeredAnnualPue}
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={() => setFacilityModalOpen(true)}
+          title="Open 2D Hall Blueprint, Drag-Drop Rack Layout & MDC Campus Land Optimizer"
+        >
+          📐 2D Hall / Land Layout
         </button>
 
         <button
@@ -1597,12 +1624,45 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               </div>
             )}
             {activeStageEntry.waveId === 'wave_b1' && (
-              <ComputeStorageStudio
-                strategyPhysics={branch.strategyPhysics}
-                designInput={branch.computeStorageDesign}
-                intakeLedger={branch.intakeLedger}
-                onUpdateDesign={onUpdateComputeStorage}
-              />
+              <div style={{ display: 'grid', gap: 10 }}>
+                <div className="visual-panel-card" style={{ gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div>
+                      <strong style={{ fontSize: 13 }}>
+                        Compute Rack Switch Integration (WBS-2.1 → Cascades to Network &amp; PUE)
+                      </strong>
+                      <div style={{ fontSize: 11.2, opacity: 0.8 }}>
+                        {getInRackSwitchCascadeImpact(
+                          (branch.physicalFacility ?? createDefaultPhysicalFacilityModel(playbook)).inRackSwitchMode,
+                          playbook
+                        ).summaryNote}
+                      </div>
+                    </div>
+                    <select
+                      className="shell-input"
+                      style={{ minWidth: 260 }}
+                      value={(branch.physicalFacility ?? createDefaultPhysicalFacilityModel(playbook)).inRackSwitchMode}
+                      onChange={(e) =>
+                        onUpdatePhysicalFacility(
+                          { inRackSwitchMode: e.target.value as InRackSwitchMountingMode },
+                          `Changed Compute in-rack switch mounting to ${e.target.value}`
+                        )
+                      }
+                    >
+                      <option value="dedicated_network_racks">Pure Compute Rack (0U External Switches Inside)</option>
+                      <option value="in_rack_oob_ns_tor">In-Rack OOB + NS ToR (2U Reserved · 1–2m Copper)</option>
+                      <option value="in_rack_dlc_l1_leaf">In-Rack Liquid-Cooled L1 Leaf + OOB/NS (4U · DLC CDU Loop)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <ComputeStorageStudio
+                  strategyPhysics={branch.strategyPhysics}
+                  designInput={branch.computeStorageDesign}
+                  intakeLedger={branch.intakeLedger}
+                  onUpdateDesign={onUpdateComputeStorage}
+                />
+              </div>
             )}
             {activeStageEntry.waveId === 'wave_b2' && (
               <NetworkFabricStudio
@@ -1610,24 +1670,64 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 computeDesign={branch.computeStorageDesign}
                 networkDesign={branch.networkFabricDesign}
                 intakeLedger={branch.intakeLedger}
+                physicalFacility={branch.physicalFacility}
+                playbook={playbook}
                 onUpdateNetworkDesign={onUpdateNetworkFabric}
                 onHandoffToNetworkSpecialist={() => onHandoffToSpecialistVoice('role_6b_network')}
               />
             )}
             {activeStageEntry.waveId === 'wave_c' && (
-              <SiteAshraeStudio
-                locationCity={branch.intakeLedger?.locationCity}
-                intakeLedger={branch.intakeLedger}
-                strategyPhysics={branch.strategyPhysics}
-                computeDesign={branch.computeStorageDesign}
-                networkDesign={branch.networkFabricDesign}
-                siteMdcDesign={branch.siteMdcDesign}
-                playbook={playbook}
-                onUpdateLocationCity={(city) => onUpdateIntakeLedger({ locationCity: city })}
-                onUpdateSiteMdc={onUpdateSiteMdc}
-                onApplyPueChoice={onApplyPueChoice}
-                onHandoffToMdcSpecialist={() => onHandoffToSpecialistVoice('role_7_mdc')}
-              />
+              <div style={{ display: 'grid', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={'shell-btn ' + (waveCStudioTab === 'facility_layout' ? 'primary' : '')}
+                    style={{ padding: '5px 12px', fontSize: 11.4 }}
+                    onClick={() => setWaveCStudioTab('facility_layout')}
+                  >
+                    📐 2D Hall Blueprint, Drag-Drop Racks &amp; MDC Land Planner
+                  </button>
+                  <button
+                    type="button"
+                    className={'shell-btn ' + (waveCStudioTab === 'site_ashrae' ? 'primary' : '')}
+                    style={{ padding: '5px 12px', fontSize: 11.4 }}
+                    onClick={() => setWaveCStudioTab('site_ashrae')}
+                  >
+                    🌡 Site Geography, ASHRAE Charts &amp; Bottom-Up PUE
+                  </button>
+                </div>
+
+                {waveCStudioTab === 'facility_layout' ? (
+                  <FacilityLayoutStudio
+                    strategyPhysics={branch.strategyPhysics}
+                    computeDesign={branch.computeStorageDesign}
+                    networkDesign={branch.networkFabricDesign}
+                    intakeLedger={branch.intakeLedger}
+                    physicalFacility={branch.physicalFacility}
+                    playbook={playbook}
+                    onUpdateFacility={onUpdatePhysicalFacility}
+                    onSyncNetworkSwitchCooling={(cooling) =>
+                      onUpdateNetworkFabric({ switchCoolingClass: cooling })
+                    }
+                    onHandoffToMdcSpecialist={() => onHandoffToSpecialistVoice('role_7_mdc')}
+                  />
+                ) : (
+                  <SiteAshraeStudio
+                    locationCity={branch.intakeLedger?.locationCity}
+                    intakeLedger={branch.intakeLedger}
+                    strategyPhysics={branch.strategyPhysics}
+                    computeDesign={branch.computeStorageDesign}
+                    networkDesign={branch.networkFabricDesign}
+                    siteMdcDesign={branch.siteMdcDesign}
+                    physicalFacility={branch.physicalFacility}
+                    playbook={playbook}
+                    onUpdateLocationCity={(city) => onUpdateIntakeLedger({ locationCity: city })}
+                    onUpdateSiteMdc={onUpdateSiteMdc}
+                    onApplyPueChoice={onApplyPueChoice}
+                    onHandoffToMdcSpecialist={() => onHandoffToSpecialistVoice('role_7_mdc')}
+                  />
+                )}
+              </div>
             )}
             <div className="stage-cards-grid">
             {AGENT_DAG_SPECS.filter((s) => s.wave === activeStageEntry.waveId).map((spec) => {
@@ -2020,12 +2120,51 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 computeDesign={branch.computeStorageDesign}
                 networkDesign={branch.networkFabricDesign}
                 siteMdcDesign={branch.siteMdcDesign}
+                physicalFacility={branch.physicalFacility}
                 playbook={playbook}
                 onUpdateLocationCity={(city) => onUpdateIntakeLedger({ locationCity: city })}
                 onUpdateSiteMdc={onUpdateSiteMdc}
                 onApplyPueChoice={onApplyPueChoice}
                 onHandoffToMdcSpecialist={() => {
                   setSiteModalOpen(false);
+                  onHandoffToSpecialistVoice('role_7_mdc');
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {facilityModalOpen && (
+        <div
+          className="drawer-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFacilityModalOpen(false);
+          }}
+        >
+          <div className="drawer-panel" style={{ width: 'min(1040px, 97vw)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <strong style={{ fontSize: 15.5 }}>
+                📐 2D Hall Blueprint, Drag-Drop Rack Layout &amp; MDC Campus Land Master-Planner
+              </strong>
+              <button type="button" className="shell-btn primary" onClick={() => setFacilityModalOpen(false)}>
+                Done
+              </button>
+            </div>
+            <div style={{ overflowY: 'auto', paddingRight: 2 }}>
+              <FacilityLayoutStudio
+                strategyPhysics={branch.strategyPhysics}
+                computeDesign={branch.computeStorageDesign}
+                networkDesign={branch.networkFabricDesign}
+                intakeLedger={branch.intakeLedger}
+                physicalFacility={branch.physicalFacility}
+                playbook={playbook}
+                onUpdateFacility={onUpdatePhysicalFacility}
+                onSyncNetworkSwitchCooling={(cooling) =>
+                  onUpdateNetworkFabric({ switchCoolingClass: cooling })
+                }
+                onHandoffToMdcSpecialist={() => {
+                  setFacilityModalOpen(false);
                   onHandoffToSpecialistVoice('role_7_mdc');
                 }}
               />

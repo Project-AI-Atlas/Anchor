@@ -1,6 +1,6 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 17.0)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 17.5)
 
-Last Updated: 2026-12-24 (Rev 17.0 — Comprehensive Pending Queue Locked Ahead of Step 2A: Playbook Rules LAY-01..05 & NET-05..07, MDC Campus Land Master-Planner & Auto Container-Size Optimizer, 2D Customer Blueprint Upload & Drag-Drop Rack Layout with Provisional-to-Exact Waterfall, In-Rack DLC Switches, Bandwidth-Driven L1/L2/L3 Switch & 1m..50m Copper/Fiber BOM, Independent 3D Network Logical Twin & 3D AC/DLC Physical Walkthrough with 6-ft Human Avatar, Wave D Export Factory, and Post-B5 Yantra Voice SDK Extraction)
+Last Updated: 2026-12-24 (Rev 17.5 — Drop 1 / Step 2A Shipped: Playbook Rules LAY-01..05 & NET-05..07, MDC Campus Land Master-Planner & Auto Container-Size Optimizer, 2D Customer Blueprint Upload & Drag-Drop Rack Layout with Provisional-to-Exact Waterfall, In-Rack DLC Switches, Bandwidth-Driven L1/L2/L3 Switch & 1m..50m Copper/Fiber BOM, Independent 3D Network Logical Twin & 3D AC/DLC Physical Walkthrough with 6-ft Human Avatar, Wave D Export Factory, and Post-B5 Yantra Voice SDK Extraction)
 
 ---
 
@@ -21,11 +21,11 @@ Last Updated: 2026-12-24 (Rev 17.0 — Comprehensive Pending Queue Locked Ahead 
 
 ---
 
-## 2. Pending Queue — Drop 1: Phase B4 Step 2A (Physics Core, Land/Hall 2D Layout, Bandwidth-Driven Switch/Cable Engine & Baton Polish)
+## 2. Completed — Drop 1: Phase B4 Step 2A (Physics Core, Land/Hall 2D Layout, Bandwidth-Driven Switch/Cable Engine & Baton Polish)
 
-- [ ] **Baton Exchange Audio Stutter Fix (`liveVoiceAdapter.ts`):**
+- [x] **Baton Exchange Audio Stutter Fix (`liveVoiceAdapter.ts`):**
   - Reset `nextPlaybackTime` playback cursor cleanly and enforce a ~280 ms mic echo-guard window on `completePromotion()` so the initial handoff syllable never stutters.
-- [ ] **Playbooks Library Expansion (`playbooksEngine.ts`, `PlaybooksModal.tsx`):**
+- [x] **Playbooks Library Expansion (`playbooksEngine.ts`, `PlaybooksModal.tsx`):**
   - `LAY-01`: Per-Rack Front & Rear Service Clearance (default `1.0 m` front / `1.0 m` rear, independently editable per rack type: Compute DLC, Network Switch, Storage, CDU/RPP).
   - `LAY-02`: Perimeter Egress & Rack-Dolly Turning Aisle (default `1.5 m` for `>1,400 kg` dense racks).
   - `LAY-03`: Floor Structural Slab Load & Column Clearance Limit (default `1,500 kg/m²` BnM slab/raised-floor check).
@@ -34,7 +34,7 @@ Last Updated: 2026-12-24 (Rev 17.0 — Comprehensive Pending Queue Locked Ahead 
   - `NET-05`: Speed-Dependent Copper DAC / AEC Reach Matrix (`800G/1.6T`: `2 m` DAC / `4 m` AEC; `400G`: `3 m` DAC / `5 m` AEC; `25G/100G`: `5 m` DAC; OOB Cat6A `50 m`).
   - `NET-06`: Standard Purchasable OEM Cable Length Increments (`[1, 2, 3, 5, 7, 10, 15, 20, 30, 50]` m).
   - `NET-07`: In-Rack DLC Switch U-Reservation (`2U–4U`) & Automatic 3-Tier L3 Super-Spine Escalation (`L1 Leaf Count > L2 Spine Radix`).
-- [ ] **Shared `PhysicalFacilityModel` (4 Facility Modes + Site Engineering Gates):**
+- [x] **Shared `PhysicalFacilityModel` (4 Facility Modes + Site Engineering Gates):**
   - Support all 4 enclosure modes cleanly:
     1. **BnM — Single Mixed Hall** (Grid / U-Shaped / L-Shaped)
     2. **BnM — Separate DLC Hall + AC Hall** (editable inter-hall corridor distance in meters)
@@ -46,17 +46,17 @@ Last Updated: 2026-12-24 (Rev 17.0 — Comprehensive Pending Queue Locked Ahead 
     - Overhead segregated trays vs. Under-floor plenum cable routing toggle (adjusting vertical `z` leg in 3D Manhattan distance).
     - Indoor CDU / VESDA / Clean-Agent gas keep-outs and max CDU-to-rack hydronic header run.
     - **Phase 1 (Day-1 Active) vs. Phase 2 (Reserved Future Growth Shell)** rack & container bay tags.
-- [ ] **MDC Campus Land Master-Planner & Automatic Container-Size Optimizer:**
+- [x] **MDC Campus Land Master-Planner & Automatic Container-Size Optimizer:**
   - Upload customer **land survey map / plot plan (PNG/JPG/PDF)** with 2-point scale calibration OR start from provisional plot `L × W` / acres.
   - Carve out boundary setbacks, slopes/drainage, `6.0 m` fire/truck loop road, `12.5 m` trailer turning arcs, `4.5 m` crane pads, **Out-of-Hall MEP Utility Yard** (dry/adiabatic coolers/chillers, water buffer tanks, HT substation/transformers, DG/fuel yard, fire pump house), and **Admin / NOC / Truck Unloading / Unpacking / Rack-Dressing Staging Block**.
   - Calculate exact **Net Leftover Buildable Compute Area** and automatically evaluate/recommend optimal container size (`0.5 MW AC`, `1 MW DLC`, `2 MW DLC`, Isolated vs. Mated) for Day-1 MW + Phase-2 expansion bays.
-- [ ] **2D Hall Blueprint Upload & Interactive Drag-and-Drop Rack Layout Tool (Provisional → Exact Waterfall):**
+- [x] **2D Hall Blueprint Upload & Interactive Drag-and-Drop Rack Layout Tool (Provisional → Exact Waterfall):**
   - **Mode 1 — Provisional Envelope:** Start from `L × W × H` hall size (`PROVISIONAL LAYOUT`) until customer drawing arrives.
   - **Mode 2 — Customer Blueprint Underlay:** Upload PNG/JPG/PDF floor plan, 2-point pixel-to-meter calibration, mark structural **pillars/columns**, freight doors, riser shafts, and MEP panels (with optional Gemini Vision pillar pre-detection), and carve **DLC Zone** & **AC Zone** polygons directly over the blueprint.
   - **Drag, Drop & Rotate (`0°/90°/180°/270°`, touch-friendly for iPad/Pixel Fold):** Shaded per-rack-type `1.0 m` front/rear clearance zones, 1-click auto-layout presets (Parallel / U-Shaped / L-Shaped / MoR / EoR), live rack-fit & overflow count, collision / clearance / `NET-02` AC-in-DLC rule validation, and mid-pursuit **`Auto-Refit Around Pillars`** $\rightarrow$ System RAG waterfall to cabling, PUE, 3D & BOM.
-- [ ] **`WBS-2.1` Compute In-Rack Switch Mounting:**
+- [x] **`WBS-2.1` Compute In-Rack Switch Mounting:**
   - Selectable per-compute architecture: `Pure Compute Rack` vs. `In-Rack OOB + NS ToR` vs. `In-Rack Liquid-Cooled L1 Leaf (DLC ToR)` — cascading live into `42U` U-reservation (`2–4U`), rack kW/kg, `1–2 m` intra-rack copper jumpers, elimination of dedicated L1 floor racks, and DLC vs. AC PUE split.
-- [ ] **Bandwidth-Driven `WBS-2.3` Network & Cabling Engine (EW, Storage RDMA, NS, OOB):**
+- [x] **Bandwidth-Driven `WBS-2.3` Network & Cabling Engine (EW, Storage RDMA, NS, OOB):**
   - Derive usable ports deterministically from switch silicon capacity (`Tbps`), physical cage count/speed, and breakout factor (`1:1`, `1×800G → 2×400G`, `1×800G → 4×200G`) dynamically updating L1/L2 switch counts and straight vs. Y-/quad-breakout cables.
   - Oversubscription-driven downlink/uplink cage split, A/B active-active dual-porting (NS & Storage), rail-aligned EW quantization, and automatic 3-Tier **L3 Super-Spine** escalation (`L1 > L2 radix`).
   - Exact pricing-grade **`[1, 2, 3, 5, 7, 10, 15, 20, 30, 50]` m Copper (DAC / AEC / Cat6A) vs. SMF Optical Fiber SKU table**, split **Switch-Side Finned-Top** vs. **Host-Side Flat-Top** optical transceivers + spares % (`NET-04`).

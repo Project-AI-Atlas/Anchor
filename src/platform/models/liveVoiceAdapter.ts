@@ -636,6 +636,14 @@ export class LiveVoiceAdapter {
     const completePromotion = () => {
       if (this.prewarmedBaton !== baton || this.intentionalClose) return;
       this.prewarmedBaton = null;
+      // Flush trailing Socket A audio cursor & mark playback ended for a clean 280ms echo guard (zero handoff stutter)
+      this.stopAllScheduledPlayback();
+      if (this.playbackCtx) {
+        this.nextPlaybackTime = this.playbackCtx.currentTime + 0.04;
+      }
+      this.playbackEndedAtMs = Date.now();
+      this.bargeInGuard.markPlaybackEnded();
+
       const oldSock = this.ws;
       this.socketGeneration += 1;
       const myGen = this.socketGeneration;

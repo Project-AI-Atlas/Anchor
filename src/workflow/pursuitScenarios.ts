@@ -2,6 +2,7 @@ import type { DealAdvisorProfileConfig } from '../platform/locale/geoVoiceLocale
 import { createEmptyIntakeLedger, mergeIntakeLedgerPatch, type AiFactoryIntakeLedger } from './calculationLedger';
 import { createDefaultComputeStorageInput } from './computeStorageEngine';
 import { createDefaultNetworkFabricInput } from './networkFabricEngine';
+import { createDefaultPhysicalFacilityModel } from './physicalFacilityModel';
 import { createDefaultSiteMdcInput } from './siteGeographyAshraeEngine';
 import {
   createCheckpointSnapshot,
@@ -98,6 +99,7 @@ function makeWorkspaceFromBranch(
     networkFabricDesign:
       branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics),
     siteMdcDesign: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+    physicalFacility: branch.physicalFacility ?? createDefaultPhysicalFacilityModel(),
     syncMode: branch.syncMode ?? 'manual_queue',
     pendingSyncQueue: branch.pendingSyncQueue ?? [],
   };

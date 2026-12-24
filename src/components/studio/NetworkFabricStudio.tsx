@@ -5,13 +5,18 @@ import {
   createDefaultNetworkFabricInput,
   evaluateNetworkFabricDesign,
   SCALE_OUT_TECH_CATALOG,
+  STANDARD_OEM_CABLE_LENGTHS_M,
+  type BreakoutPolicyMode,
   type CablePlaneTag,
   type FabricOversubscriptionRatio,
   type InterconnectMediaType,
   type NetworkFabricDesignInput,
   type ScaleOutFabricTechId,
   type SpinePlacementMode,
+  type SwitchCoolingClass,
 } from '../../workflow/networkFabricEngine';
+import type { PhysicalFacilityModel } from '../../workflow/physicalFacilityModel';
+import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 
 export interface NetworkFabricStudioProps {
@@ -19,6 +24,8 @@ export interface NetworkFabricStudioProps {
   computeDesign: ComputeStorageDesignInput;
   networkDesign?: NetworkFabricDesignInput;
   intakeLedger?: AiFactoryIntakeLedger;
+  physicalFacility?: PhysicalFacilityModel;
+  playbook?: AnchorPlaybookSet;
   onUpdateNetworkDesign: (patch: Partial<NetworkFabricDesignInput>) => void;
   onHandoffToNetworkSpecialist: () => void;
 }
@@ -47,6 +54,8 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
   computeDesign,
   networkDesign,
   intakeLedger,
+  physicalFacility,
+  playbook,
   onUpdateNetworkDesign,
   onHandoffToNetworkSpecialist,
 }) => {
@@ -55,8 +64,16 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
     [networkDesign, strategyPhysics]
   );
   const res = useMemo(
-    () => evaluateNetworkFabricDesign(strategyPhysics, computeDesign, safeInput, intakeLedger),
-    [strategyPhysics, computeDesign, safeInput, intakeLedger]
+    () =>
+      evaluateNetworkFabricDesign(
+        strategyPhysics,
+        computeDesign,
+        safeInput,
+        intakeLedger,
+        physicalFacility,
+        playbook
+      ),
+    [strategyPhysics, computeDesign, safeInput, intakeLedger, physicalFacility, playbook]
   );
 
   const [planeFilter, setPlaneFilter] = useState<PlaneFilterMode>('ALL');
@@ -249,6 +266,69 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
                   <option value="middle_of_row">Middle-of-Row (MoR · Shorter Copper)</option>
                   <option value="end_of_row">End-of-Row (EoR · Longer Runs)</option>
                 </select>
+              </label>
+
+              <label className="intake-field">
+                <span>Host NIC Speed &amp; Usable Port Breakout</span>
+                <select
+                  className="shell-input"
+                  value={String(safeInput.hostPortSpeedGbps ?? 800)}
+                  onChange={(e) =>
+                    onUpdateNetworkDesign({
+                      hostPortSpeedGbps: Number(e.target.value) as 200 | 400 | 800,
+                      ewBreakoutMode: 'auto_by_host_speed' as BreakoutPolicyMode,
+                    })
+                  }
+                >
+                  <option value="800">800G Host (1:1 Native · {res.ewUsableLogicalPortsPerSwitch} ports/sw)</option>
+                  <option value="400">400G Host (2x400G Breakout · 2x usable ports)</option>
+                  <option value="200">200G Host (4x200G Quad Breakout · max ports)</option>
+                </select>
+              </label>
+
+              <label className="intake-field">
+                <span>Switch Cooling &amp; Hall Placement (NET-02)</span>
+                <select
+                  className="shell-input"
+                  value={safeInput.switchCoolingClass ?? 'dlc_liquid'}
+                  onChange={(e) =>
+                    onUpdateNetworkDesign({
+                      switchCoolingClass: e.target.value as SwitchCoolingClass,
+                    })
+                  }
+                >
+                  <option value="dlc_liquid">DLC Liquid-Cooled Switches (Inline DLC Hall)</option>
+                  <option value="ac_air">AC Air-Cooled Switches (Separate AC Hall / CRAH)</option>
+                </select>
+              </label>
+
+              <label className="intake-field">
+                <span>NS Access Redundancy &amp; Spares %</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={safeInput.nsDualPortActiveActive !== false}
+                      onChange={(e) =>
+                        onUpdateNetworkDesign({ nsDualPortActiveActive: e.target.checked })
+                      }
+                    />
+                    2x Dual-Port NS
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    className="shell-input"
+                    style={{ width: 58, padding: '2px 6px' }}
+                    title="Optical Transceiver & Cable Spares Reserve %"
+                    value={safeInput.sparesReservePct ?? 5}
+                    onChange={(e) =>
+                      onUpdateNetworkDesign({ sparesReservePct: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                  <span className="mono-tag" style={{ fontSize: 10 }}>% spares</span>
+                </div>
               </label>
 
               <label className="intake-field">
@@ -582,6 +662,51 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
           >
             {showFullSchedule ? '▾ Hide Per-Rack Cable Runs' : `▸ View All ${res.cableRuns.length} Rack-to-Rack Runs`}
           </button>
+        </div>
+
+        <div
+          style={{
+            padding: '9px 11px',
+            borderRadius: 9,
+            background: '#FAF8F3',
+            border: '1px solid var(--anvaya-border)',
+            display: 'grid',
+            gap: 8,
+            marginBottom: 8,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 12.2 }}>
+              OEM Purchasable Cable Length Matrix (Copper vs. SMF Fiber · Playbook NET-06)
+            </strong>
+            <span className="mono-tag" style={{ fontSize: 10, color: 'var(--anvaya-accent)', fontWeight: 700 }}>
+              Switch-Side Finned Optics: {res.switchSideOpticalTransceivers.toLocaleString()} · Host-Side Flat-Top: {res.hostSideOpticalTransceivers.toLocaleString()} · +{res.sparesOpticalTransceivers.toLocaleString()} Spares ({res.sparesReservePct}%)
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {STANDARD_OEM_CABLE_LENGTHS_M.map((lenM) => {
+              const cu = res.copperByLengthM[lenM] || 0;
+              const fi = res.fiberByLengthM[lenM] || 0;
+              const active = cu > 0 || fi > 0;
+              return (
+                <div
+                  key={lenM}
+                  style={{
+                    padding: '4px 8px',
+                    borderRadius: 7,
+                    border: `1px solid ${active ? 'var(--anvaya-accent)' : 'var(--anvaya-border)'}`,
+                    background: active ? '#FFFFFF' : '#F8FAFC',
+                    opacity: active ? 1 : 0.52,
+                    minWidth: 74,
+                  }}
+                >
+                  <div className="mono-tag" style={{ fontSize: 10, fontWeight: 700 }}>{lenM} m</div>
+                  <div className="mono-tag" style={{ fontSize: 9.4, color: '#9A3412' }}>Cu: {cu.toLocaleString()}</div>
+                  <div className="mono-tag" style={{ fontSize: 9.4, color: '#0369A1' }}>SMF: {fi.toLocaleString()}</div>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         <table className="data-table">

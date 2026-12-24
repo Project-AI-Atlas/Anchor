@@ -1,4 +1,9 @@
-export type PlaybookDomain = 'sizing_governance' | 'network_cabling' | 'mdc_thermal' | 'electrical_civil';
+export type PlaybookDomain =
+  | 'sizing_governance'
+  | 'physical_layout'
+  | 'network_cabling'
+  | 'mdc_thermal'
+  | 'electrical_civil';
 
 export interface AnchorPlaybookRule {
   ruleId: string;
@@ -28,8 +33,8 @@ export interface PlaybookComplianceFinding {
 }
 
 export const STARTER_ANCHOR_PLAYBOOK: AnchorPlaybookSet = {
-  versionTag: 'Playbook-v1.0',
-  updatedAt: '2026-12-22T00:00:00.000Z',
+  versionTag: 'Playbook-v2.0',
+  updatedAt: '2026-12-24T00:00:00.000Z',
   rules: [
     {
       ruleId: 'GOV-01',
@@ -60,11 +65,81 @@ export const STARTER_ANCHOR_PLAYBOOK: AnchorPlaybookSet = {
       sourceTag: 'OEM_DEFAULT',
     },
     {
+      ruleId: 'LAY-01',
+      domain: 'physical_layout',
+      title: 'Per-Rack Front & Rear Service Clearance',
+      description:
+        'Default front (cold aisle) and rear (hot/manifold) clearance reserved around racks on the 2D floor & 3D walkthrough. Individually editable per rack type.',
+      enabled: true,
+      numericValue: 1.0,
+      numericUnit: 'm front/rear',
+      numericMin: 0.75,
+      numericMax: 2.0,
+      numericStep: 0.1,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'LAY-02',
+      domain: 'physical_layout',
+      title: 'Perimeter Egress & Rack-Dolly Turning Corridor',
+      description:
+        'Minimum perimeter corridor and turning aisle required to maneuver dense >1,400 kg liquid-cooled racks safely around columns and doorways.',
+      enabled: true,
+      numericValue: 1.5,
+      numericUnit: 'm egress aisle',
+      numericMin: 1.0,
+      numericMax: 3.0,
+      numericStep: 0.1,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'LAY-03',
+      domain: 'physical_layout',
+      title: 'Floor Structural Slab Load Limit (BnM)',
+      description:
+        'Maximum allowable distributed floor loading (kg/m²) before flagging mandatory slab reinforcement, pedestal stringers, or structural spreaders.',
+      enabled: true,
+      numericValue: 1500,
+      numericUnit: 'kg/m² max',
+      numericMin: 800,
+      numericMax: 3500,
+      numericStep: 100,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'LAY-04',
+      domain: 'physical_layout',
+      title: 'MDC Perimeter Fire-Tender & Heavy Crane Road',
+      description:
+        'NBC India perimeter fire-tender and 40-ft flatbed truck loop road width (with 12.5m turning radius and 4.5m crane outrigger strip) deducted before net compute land sizing.',
+      enabled: true,
+      numericValue: 6.0,
+      numericUnit: 'm loop road',
+      numericMin: 4.5,
+      numericMax: 9.0,
+      numericStep: 0.5,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'LAY-05',
+      domain: 'physical_layout',
+      title: 'MDC Admin, Unloading, Unpacking & Staging Footprint',
+      description:
+        'Minimum campus footprint reserved for security gatehouse, NOC/admin block, covered truck unloading dock, de-crating/unpacking bay, rack-dressing staging, and spares store.',
+      enabled: true,
+      numericValue: 220,
+      numericUnit: 'm² admin/staging',
+      numericMin: 80,
+      numericMax: 1200,
+      numericStep: 20,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
       ruleId: 'NET-01',
       domain: 'network_cabling',
-      title: 'Passive Copper DAC Maximum Reach',
+      title: 'Passive Copper DAC Maximum Reach (400G Baseline)',
       description:
-        'Use low-wattage passive copper DAC for runs at or below this length; escalate to Active Copper AEC (<=5m) or SMF Optical Fiber beyond reach.',
+        'Baseline passive copper DAC reach for 400G links; speed-dependent scaling (NET-05) automatically tightens 800G/1.6T passive copper reach.',
       enabled: true,
       numericValue: 3.0,
       numericUnit: 'm max DAC',
@@ -106,6 +181,48 @@ export const STARTER_ANCHOR_PLAYBOOK: AnchorPlaybookSet = {
       sourceTag: 'OEM_DEFAULT',
     },
     {
+      ruleId: 'NET-05',
+      domain: 'network_cabling',
+      title: '800G / 224G-SerDes Passive DAC Ceiling',
+      description:
+        'At 800G (224G/lane SerDes), passive copper DAC maxes out at this reach; Active Copper AEC covers up to +2m beyond it, and all longer runs force SMF Optical Fiber.',
+      enabled: true,
+      numericValue: 2.0,
+      numericUnit: 'm @ 800G DAC',
+      numericMin: 1.0,
+      numericMax: 3.0,
+      numericStep: 0.5,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'NET-06',
+      domain: 'network_cabling',
+      title: 'Standard Purchasable OEM Cable Length Increments',
+      description:
+        'Every calculated 3D Manhattan cable length snaps upward to standard orderable OEM increments: 1m, 2m, 3m, 5m, 7m, 10m, 15m, 20m, 30m, 50m (plus 10m steps >50m).',
+      enabled: true,
+      numericValue: 50,
+      numericUnit: 'm max patch bucket',
+      numericMin: 30,
+      numericMax: 100,
+      numericStep: 10,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
+      ruleId: 'NET-07',
+      domain: 'network_cabling',
+      title: 'In-Rack DLC Switch U-Reservation & Auto-L3 Escalation',
+      description:
+        'Reserves U-slots inside DLC compute racks when In-Rack L1 switches are enabled, and automatically escalates from 2-Tier Leaf-Spine to 3-Tier L3 Super-Spine whenever L1 Leaf count exceeds L2 Spine radix.',
+      enabled: true,
+      numericValue: 4,
+      numericUnit: 'U reserved (L1 DLC)',
+      numericMin: 2,
+      numericMax: 8,
+      numericStep: 1,
+      sourceTag: 'OEM_DEFAULT',
+    },
+    {
       ruleId: 'MDC-01',
       domain: 'mdc_thermal',
       title: 'W40 Warm-Water Free-Cooling Ambient Ceiling',
@@ -131,14 +248,14 @@ export const STARTER_ANCHOR_PLAYBOOK: AnchorPlaybookSet = {
   ],
 };
 
-const STORAGE_KEY = 'anchor_playbooks_set_v1';
+const STORAGE_KEY = 'anchor_playbooks_set_v2';
 
 export function loadSavedPlaybookSet(): AnchorPlaybookSet {
   if (typeof window === 'undefined') {
     return JSON.parse(JSON.stringify(STARTER_ANCHOR_PLAYBOOK)) as AnchorPlaybookSet;
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem('anchor_playbooks_set_v1');
     if (!raw) return JSON.parse(JSON.stringify(STARTER_ANCHOR_PLAYBOOK)) as AnchorPlaybookSet;
     const parsed = JSON.parse(raw) as AnchorPlaybookSet;
     if (!parsed || !Array.isArray(parsed.rules)) {
@@ -150,7 +267,7 @@ export function loadSavedPlaybookSet(): AnchorPlaybookSet {
       return saved ? { ...base, ...saved } : { ...base };
     });
     return {
-      versionTag: parsed.versionTag || STARTER_ANCHOR_PLAYBOOK.versionTag,
+      versionTag: STARTER_ANCHOR_PLAYBOOK.versionTag,
       updatedAt: parsed.updatedAt || new Date().toISOString(),
       rules: mergedRules,
     };
@@ -177,4 +294,13 @@ export function getPlaybookRuleValue(
   const r = set.rules.find((x) => x.ruleId === ruleId);
   if (!r || !r.enabled || r.numericValue === undefined) return fallback;
   return r.numericValue;
+}
+
+export function isPlaybookRuleEnabled(
+  pb: AnchorPlaybookSet | undefined,
+  ruleId: string
+): boolean {
+  const set = pb ?? STARTER_ANCHOR_PLAYBOOK;
+  const r = set.rules.find((x) => x.ruleId === ruleId);
+  return r ? r.enabled : true;
 }
