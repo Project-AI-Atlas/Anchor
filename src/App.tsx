@@ -2581,7 +2581,7 @@ export default function App() {
         principalVoiceId={principalPersona.voiceId}
         countryCode={activeCountryCode}
         voiceEngine={advisorCfg.voiceEngine}
-        hasSarvamKey={vaultSnap.hasSarvamKey}
+        hasSarvamKey={vaultSnap.configuredProviders.includes('sarvam')}
         overrides={specialistOverrides}
         activeVoiceSpecialistId={activeVoiceSpecialistId}
         onChangeVoiceEngine={(engine) => {

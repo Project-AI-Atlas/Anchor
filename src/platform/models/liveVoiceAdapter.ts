@@ -590,17 +590,6 @@ export class LiveVoiceAdapter {
       sock.send(JSON.stringify(setupPayload));
     };
 
-    this.attachLiveSocketEventHandlers(sock, myGen, apiKey, attempts, current, useSarvamHybrid);
-  }
-
-  private attachLiveSocketEventHandlers(
-    sock: WebSocket,
-    myGen: number,
-    apiKey: string,
-    attempts: Array<{ model: string; includeLanguageCode: boolean; includeTools?: boolean }>,
-    current: { model: string; includeLanguageCode: boolean; includeTools?: boolean },
-    useSarvamHybrid: boolean
-  ): void {
     sock.onmessage = async (event) => {
       if (this.prewarmedBaton !== baton) return;
       let rawText = '';
@@ -639,7 +628,6 @@ export class LiveVoiceAdapter {
   private promotePrewarmedBatonIfMatch(nextSig: string): boolean {
     const baton = this.prewarmedBaton;
     if (!baton || baton.ws.readyState !== WebSocket.OPEN) return false;
-    // Match on persona.id + voiceId (even if React updated systemContext slightly after prewarm!)
     const personaMatches =
       baton.persona.id === this.state.persona.id &&
       baton.persona.voiceId === this.state.persona.voiceId;
@@ -666,7 +654,6 @@ export class LiveVoiceAdapter {
         this.state.listeningEnabled &&
         this.state.interactionMode === 'hands_free';
 
-      // Attach full live message/close handlers onto the promoted Socket B!
       this.attachLiveSocketEventHandlers(
         baton.ws,
         myGen,
@@ -679,7 +666,6 @@ export class LiveVoiceAdapter {
         baton.useSarvamHybrid
       );
 
-      // Quietly release old Socket A in the background after Socket B is already live!
       if (oldSock && oldSock !== baton.ws) {
         try {
           oldSock.onmessage = null;
@@ -691,7 +677,6 @@ export class LiveVoiceAdapter {
         }
       }
 
-      // Immediately fire the specialist's opening greeting on the live Socket B!
       const kickoffText = this.pendingHandoffGreeting || this.pendingRecoveryUtterance;
       this.pendingHandoffGreeting = null;
       this.pendingRecoveryUtterance = null;
@@ -2216,6 +2201,17 @@ export class LiveVoiceAdapter {
       sock.send(JSON.stringify(setupPayload));
     };
 
+    this.attachLiveSocketEventHandlers(sock, myGen, apiKey, attempts, current, useSarvamHybrid);
+  }
+
+  private attachLiveSocketEventHandlers(
+    sock: WebSocket,
+    myGen: number,
+    apiKey: string,
+    attempts: Array<{ model: string; includeLanguageCode: boolean; includeTools?: boolean }>,
+    current: { model: string; includeLanguageCode: boolean; includeTools?: boolean },
+    useSarvamHybrid: boolean
+  ): void {
     sock.onmessage = async (event) => {
       if (this.socketGeneration !== myGen || this.intentionalClose) return;
       let rawText = '';
