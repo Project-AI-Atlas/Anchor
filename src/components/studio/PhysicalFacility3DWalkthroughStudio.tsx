@@ -368,7 +368,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
       });
 
       // 3. Draw 3D Segregated Overhead / Under-Floor Cable Trays & Outdoor IP67 Armoured Fiber Bridges
-      const highlightTrays = activeSpecialistLayer === 'role_6b_network' || activeSpecialistLayer === 'role_6c_storage';
+      const highlightTrays = activeSpecialistLayer === 'role_6b_network' || activeSpecialistLayer === 'role_5_runtime_storage';
       scene.cableTrays.forEach((tr) => {
         drawLine3D(
           ctx,
@@ -396,7 +396,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
               ...eb,
               highlighted:
                 (activeSpecialistLayer === 'role_7_mdc' && pad.id === 'pad-mep-yard') ||
-                (activeSpecialistLayer === 'role_8_cloud' && pad.id === 'pad-admin-staging'),
+                (activeSpecialistLayer === 'role_8_cloud_fleet' && pad.id === 'pad-admin-staging'),
             });
           });
         });
@@ -421,7 +421,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         const isSpecFocus =
           (activeSpecialistLayer === 'role_6a_compute' && item.rack.rackType === 'compute_dlc') ||
           (activeSpecialistLayer === 'role_6b_network' && item.rack.rackType === 'network_switch') ||
-          (activeSpecialistLayer === 'role_6c_storage' && item.rack.rackType === 'storage_ac') ||
+          (activeSpecialistLayer === 'role_5_runtime_storage' && item.rack.rackType === 'storage_ac') ||
           (activeSpecialistLayer === 'role_7_mdc' && (item.rack.rackType === 'pac_crah' || item.rack.rackType === 'cdu_cooling')) ||
           (activeSpecialistLayer === 'role_3_sovereignty' && item.rack.rackType === 'mmr_border');
 

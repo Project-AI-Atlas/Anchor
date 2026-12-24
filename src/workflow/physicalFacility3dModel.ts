@@ -26,16 +26,10 @@ import {
   type PlacedFacilityRack,
 } from './physicalFacilityModel';
 import type { AnchorPlaybookSet } from './playbooksEngine';
+import type { SpecialistAgentId } from './pursuitTypes';
 import type { StrategyWorkloadInput } from './strategyWorkloadEngine';
 
-export type WalkthroughSpecialistLayerId =
-  | 'none'
-  | 'role_7_mdc'
-  | 'role_6a_compute'
-  | 'role_6b_network'
-  | 'role_6c_storage'
-  | 'role_8_cloud'
-  | 'role_3_sovereignty';
+export type WalkthroughSpecialistLayerId = 'none' | SpecialistAgentId;
 
 export interface Physical3DShellBox {
   id: string;
@@ -147,7 +141,7 @@ export interface Rack42UElevationDetail {
 }
 
 export const WALKTHROUGH_SPECIALIST_BAR: Array<{
-  agentId: Exclude<WalkthroughSpecialistLayerId, 'none'>;
+  agentId: SpecialistAgentId;
   shortName: string;
   wbs: string;
   layerLabel: string;
@@ -175,14 +169,14 @@ export const WALKTHROUGH_SPECIALIST_BAR: Array<{
     layerDescription: 'Activates Overhead vs Under-Floor segregated cable trays & Outdoor IP67 Armoured SMF bridges.',
   },
   {
-    agentId: 'role_6c_storage',
+    agentId: 'role_5_runtime_storage',
     shortName: 'Meera',
     wbs: 'WBS-2.2',
     layerLabel: 'Storage RDMA Zone',
     layerDescription: 'Highlights NVMe/Object Storage racks & GPUDirect RDMA trunk paths into AC/Network rows.',
   },
   {
-    agentId: 'role_8_cloud',
+    agentId: 'role_8_cloud_fleet',
     shortName: 'Devika',
     wbs: 'WBS-3.2',
     layerLabel: 'Ops & Maintenance Aisles',
