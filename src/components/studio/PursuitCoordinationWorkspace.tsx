@@ -668,9 +668,29 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           className="shell-btn"
           style={{ padding: '3px 9px', fontSize: 10.8 }}
           onClick={() => setFacilityModalOpen(true)}
-          title="Open 2D Hall Blueprint, Drag-Drop Rack Layout & MDC Campus Land Optimizer"
+          title="Physical Facility (WBS-3.1): 2D Hall Blueprint, Drag-Drop Rack Layout & MDC Land Optimizer"
         >
-          📐 2D Hall / Land Layout
+          📐 2D Hall / Land
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={() => setPhysical3dModalOpen(true)}
+          title="Physical Facility (WBS-3.1): 3D DC Hall & MDC Containers Walkthrough with 6ft Human Engineer"
+        >
+          🏢 3D Hall / MDC
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={() => setNetworkTwinModalOpen(true)}
+          title="Logical Network (WBS-2.3): Independent 3D 4-Plane Clos/Fat-Tree Digital Twin"
+        >
+          🧊 3D Network Clos
         </button>
 
 
@@ -2186,13 +2206,14 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         <div
           style={{
             position: 'fixed',
-            inset: 0,
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
             zIndex: 90,
             background: '#FAF8F3',
             display: 'flex',
             flexDirection: 'column',
-            width: '100vw',
-            height: '100vh',
             overflow: 'hidden',
           }}
         >
@@ -2225,13 +2246,14 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         <div
           style={{
             position: 'fixed',
-            inset: 0,
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
             zIndex: 92,
             background: '#FAF8F3',
             display: 'flex',
             flexDirection: 'column',
-            width: '100vw',
-            height: '100vh',
             overflow: 'hidden',
           }}
         >
@@ -2257,13 +2279,14 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         <div
           style={{
             position: 'fixed',
-            inset: 0,
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
             zIndex: 93,
             background: '#FAF8F3',
             display: 'flex',
             flexDirection: 'column',
-            width: '100vw',
-            height: '100vh',
             overflow: 'hidden',
           }}
         >

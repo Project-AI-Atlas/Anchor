@@ -619,7 +619,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
         ref={containerRef}
         style={{
           flex: 1,
-          minHeight: 380,
+          minHeight: 0,
           position: 'relative',
           overflow: 'hidden',
           background: '#F5F2EA',

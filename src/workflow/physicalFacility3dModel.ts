@@ -549,12 +549,12 @@ export function buildPhysicalFacility3DScene(params: {
     },
   ];
 
-  // Pick a clean cold-aisle spawn point inside DLC Hall/Container AND inside AC Hall/Container!
+  // Pick a clean cold-aisle spawn point centered in the walkway (1.05m in front of Row 1, facing down the aisle)
   const firstDlc = racks.find((r) => r.rack.zoneId === 'dlc_hall' && r.rack.rackType === 'compute_dlc');
   const defaultAvatarSpawn = firstDlc
     ? {
-        x: Number(Math.max(0.8, firstDlc.worldX).toFixed(2)),
-        z: Number(Math.max(0.7, firstDlc.worldZ - firstDlc.depthM * 0.5 - 0.55).toFixed(2)),
+        x: Number(Math.max(0.6, firstDlc.worldX - 1.2).toFixed(2)),
+        z: Number(Math.max(0.55, firstDlc.worldZ - firstDlc.depthM * 0.5 - 0.95).toFixed(2)),
         headingRad: 0,
       }
     : { x: 2.0, z: 1.5, headingRad: 0 };
@@ -562,8 +562,8 @@ export function buildPhysicalFacility3DScene(params: {
   const firstAc = racks.find((r) => r.rack.zoneId === 'ac_hall' && r.rack.rackType !== 'pac_crah');
   const acHallSpawn = firstAc
     ? {
-        x: Number(firstAc.worldX.toFixed(2)),
-        z: Number(Math.max(0.7, firstAc.worldZ - firstAc.depthM * 0.5 - 0.55).toFixed(2)),
+        x: Number(Math.max(0.6, firstAc.worldX - 1.1).toFixed(2)),
+        z: Number(Math.max(0.55, firstAc.worldZ - firstAc.depthM * 0.5 - 0.95).toFixed(2)),
         headingRad: 0,
       }
     : defaultAvatarSpawn;

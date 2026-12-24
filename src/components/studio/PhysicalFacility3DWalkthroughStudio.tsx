@@ -99,11 +99,16 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
   const [guideTab, setGuideTab] = useState<GuideTab>('none');
 
-  // Movable 6-ft (1.83m) Human Engineer Avatar State!
+  // Movable 6-ft (1.83m) Human Engineer Avatar State + Zoomable 3rd-Person Follow Camera!
   const [avatar, setAvatar] = useState<{ x: number; z: number; headingRad: number }>(
     () => scene.defaultAvatarSpawn
   );
   const [walkTarget, setWalkTarget] = useState<{ x: number; z: number } | null>(null);
+  const [followDistM, setFollowDistM] = useState<number>(8.8);
+  const [followHeightM, setFollowHeightM] = useState<number>(4.4);
+  const [fpFovScale, setFpFovScale] = useState<number>(1.02);
+  const stridePhaseRef = useRef<number>(0);
+  const pinchRef = useRef<{ startDist: number; startVal: number } | null>(null);
 
   // Campus orbit camera state (centered cleanly on facility bounds)
   const defaultOrbitCam = useMemo<OrbitCamera3D>(() => {
@@ -173,6 +178,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         scene.worldBounds.minZ,
         Math.min(scene.worldBounds.maxZ, prev.z + fz * forwardDeltaM + rz * strafeDeltaM)
       );
+      if (Math.abs(forwardDeltaM) > 0.01 || Math.abs(strafeDeltaM) > 0.01) stridePhaseRef.current += 0.55;
       return { x: Number(nx.toFixed(2)), z: Number(nz.toFixed(2)), headingRad: nextHeading };
     });
   }, [scene.worldBounds]);
@@ -226,6 +232,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
             return prev;
           }
           const step = Math.min(0.26, dist);
+          stridePhaseRef.current += 0.48;
           return {
             x: Number((prev.x + (dx / dist) * step).toFixed(2)),
             z: Number((prev.z + (dz / dist) * step).toFixed(2)),
@@ -236,6 +243,34 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     }, 45);
     return () => window.clearInterval(timer);
   }, [stepAvatar, walkTarget]);
+
+  const adjustActiveZoom = useCallback(
+    (zoomIn: boolean) => {
+      if (cameraMode === 'campus_orbit') {
+        setOrbitCam((c) => ({
+          ...c,
+          distance: Math.max(10, Math.min(95, Number((c.distance + (zoomIn ? -4.5 : 4.5)).toFixed(1)))),
+        }));
+      } else if (cameraMode === 'third_person_human') {
+        setFollowDistM((d) => Math.max(3.6, Math.min(26, Number((d + (zoomIn ? -1.4 : 1.4)).toFixed(1)))));
+        setFollowHeightM((h) => Math.max(2.3, Math.min(13, Number((h + (zoomIn ? -0.55 : 0.55)).toFixed(1)))));
+      } else {
+        setFpFovScale((f) => Math.max(0.7, Math.min(1.65, Number((f + (zoomIn ? 0.12 : -0.12)).toFixed(2)))));
+      }
+    },
+    [cameraMode]
+  );
+
+  const resetCameraFit = useCallback(() => {
+    if (cameraMode === 'campus_orbit') {
+      setOrbitCam(defaultOrbitCam);
+    } else if (cameraMode === 'third_person_human') {
+      setFollowDistM(8.8);
+      setFollowHeightM(4.4);
+    } else {
+      setFpFovScale(1.02);
+    }
+  }, [cameraMode, defaultOrbitCam]);
 
   // Main 60 FPS Physical 3D Walkthrough Render Loop
   useEffect(() => {
@@ -273,7 +308,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
 
       // Build active camera basis (Campus Orbit vs 3rd-Person Follow 6-ft Human vs 1st-Person Eye-Level 1.70m!)
       let basis: CameraBasis;
-      const fov = 1.05;
+      const fov = cameraMode === 'first_person_eye' ? fpFovScale : 1.04;
       if (cameraMode === 'first_person_eye') {
         basis = buildFirstPersonBasis(
           { x: avatar.x, y: scene.plinthHeightM + 1.7, z: avatar.z },
@@ -281,13 +316,11 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           -0.05
         );
       } else if (cameraMode === 'third_person_human') {
-        // Camera smoothly trails 5.2m behind and 3.4m above the 6-ft engineer so proportion is crystal clear!
-        const camDist = 5.4;
-        const backX = avatar.x - Math.cos(avatar.headingRad) * camDist;
-        const backZ = avatar.z - Math.sin(avatar.headingRad) * camDist;
+        const backX = avatar.x - Math.cos(avatar.headingRad) * followDistM;
+        const backZ = avatar.z - Math.sin(avatar.headingRad) * followDistM;
         const eye: { x: number; y: number; z: number } = {
           x: backX,
-          y: scene.plinthHeightM + 3.5,
+          y: scene.plinthHeightM + followHeightM,
           z: backZ,
         };
         const target = {
@@ -499,7 +532,9 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           avatar.z,
           avatar.headingRad,
           carryingDolly,
-          clearance.pinchSeverity
+          clearance.pinchSeverity,
+          scene.plinthHeightM,
+          stridePhaseRef.current
         );
       }
 
@@ -515,6 +550,9 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     cameraMode,
     carryingDolly,
     clearance.pinchSeverity,
+    followDistM,
+    followHeightM,
+    fpFovScale,
     orbitCam,
     scene,
     selectedRackId,
@@ -553,8 +591,10 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         pitch: Math.max(0.12, Math.min(1.45, down.pitch + dy * 0.006)),
       }));
     } else {
-      // Dragging left/right in 3rd-person or 1st-person smoothly turns the 6-ft engineer's head & walking direction!
       setAvatar((a) => ({ ...a, headingRad: down.heading + dx * 0.008 }));
+      if (cameraMode === 'third_person_human') {
+        setFollowHeightM((h) => Math.max(2.3, Math.min(13, Number((h + dy * 0.015).toFixed(2)))));
+      }
     }
   };
 
@@ -590,14 +630,47 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    if (cameraMode === 'campus_orbit') {
-      setOrbitCam((c) => ({
-        ...c,
-        distance: Math.max(12, Math.min(88, Number((c.distance + (e.deltaY > 0 ? 2.5 : -2.5)).toFixed(1)))),
-      }));
-    } else {
-      stepAvatar(e.deltaY < 0 ? 0.45 : -0.45, 0, 0);
+    adjustActiveZoom(e.deltaY < 0);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length === 2) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const curVal =
+        cameraMode === 'campus_orbit'
+          ? orbitCam.distance
+          : cameraMode === 'third_person_human'
+            ? followDistM
+            : fpFovScale;
+      pinchRef.current = { startDist: Math.max(10, dist), startVal: curVal };
     }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length === 2 && pinchRef.current) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const ratio = pinchRef.current.startDist / Math.max(10, dist);
+      if (cameraMode === 'campus_orbit') {
+        setOrbitCam((c) => ({
+          ...c,
+          distance: Math.max(10, Math.min(95, Number((pinchRef.current!.startVal * ratio).toFixed(1)))),
+        }));
+      } else if (cameraMode === 'third_person_human') {
+        setFollowDistM(Math.max(3.6, Math.min(26, Number((pinchRef.current.startVal * ratio).toFixed(1)))));
+      } else {
+        setFpFovScale(Math.max(0.7, Math.min(1.65, Number((pinchRef.current.startVal / ratio).toFixed(2)))));
+      }
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchRef.current = null;
   };
 
   const activeSpecInfo = WALKTHROUGH_SPECIALIST_BAR.find((s) => s.agentId === activeSpecialistLayer) ?? null;
@@ -742,13 +815,11 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
             >
               {showCampusYard ? 'Yard ON' : 'Yard OFF'}
             </button>
-            {cameraMode === 'campus_orbit' && (
-              <div style={{ display: 'inline-flex', gap: 2, border: '1px solid var(--anvaya-border)', borderRadius: 6, padding: '0 2px' }}>
-                <button type="button" className="shell-btn" style={{ padding: '1px 6px', fontSize: 11.5, border: 'none' }} onClick={() => setOrbitCam((c) => ({ ...c, distance: Math.min(88, c.distance + 4) }))}>−</button>
-                <button type="button" className="shell-btn" style={{ padding: '1px 6px', fontSize: 11.5, border: 'none' }} onClick={() => setOrbitCam((c) => ({ ...c, distance: Math.max(12, c.distance - 4) }))}>+</button>
-                <button type="button" className="shell-btn" style={{ padding: '1px 6px', fontSize: 10, border: 'none' }} onClick={() => setOrbitCam(defaultOrbitCam)}>⊡ Fit</button>
-              </div>
-            )}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, border: '1px solid var(--anvaya-border)', borderRadius: 6, padding: '0 3px', background: '#FAF8F3' }}>
+              <button type="button" className="shell-btn" style={{ padding: '1px 7px', fontSize: 12, fontWeight: 700, border: 'none' }} title="Zoom Out" onClick={() => adjustActiveZoom(false)}>−</button>
+              <button type="button" className="shell-btn" style={{ padding: '1px 7px', fontSize: 12, fontWeight: 700, border: 'none' }} title="Zoom In" onClick={() => adjustActiveZoom(true)}>+</button>
+              <button type="button" className="shell-btn" style={{ padding: '1px 6px', fontSize: 10, border: 'none' }} title="Reset / Fit View" onClick={resetCameraFit}>⊡ Fit</button>
+            </div>
           </div>
         </div>
 
@@ -772,7 +843,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         ref={containerRef}
         style={{
           flex: 1,
-          minHeight: 380,
+          minHeight: 0,
           position: 'relative',
           overflow: 'hidden',
           background: '#F5F2EA',
@@ -784,6 +855,9 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onWheel={handleWheel}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
           style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', cursor: 'grab' }}
         />
 
@@ -826,7 +900,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           style={{
             position: 'absolute',
             left: 12,
-            bottom: 62,
+            bottom: 12,
             display: 'grid',
             gridTemplateColumns: '34px 34px 34px',
             gap: 3,
@@ -846,65 +920,6 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           <button type="button" className="shell-btn" style={{ padding: 0, height: 30, fontSize: 12 }} title="Sidestep Right" onClick={() => stepAvatar(0, 0.6, 0)}>→</button>
         </div>
 
-        {/* SUMMON ANY SPECIALIST ONTO THE 3D FLOOR BAR (BOTTOM FLOATING BAR) */}
-        <div
-          style={{
-            position: 'absolute',
-            left: 12,
-            right: 12,
-            bottom: 10,
-            background: 'rgba(255, 255, 255, 0.96)',
-            border: '1px solid var(--anvaya-border)',
-            borderRadius: 10,
-            padding: '6px 10px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-            boxShadow: '0 4px 16px rgba(0,0,0,0.08)',
-            zIndex: 15,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <span className="mono-tag" style={{ fontSize: 9.8, fontWeight: 700, opacity: 0.72, marginRight: 2 }}>
-              SUMMON TO FLOOR:
-            </span>
-            {WALKTHROUGH_SPECIALIST_BAR.map((sp) => (
-              <button
-                key={sp.agentId}
-                type="button"
-                className={'shell-btn ' + (activeSpecialistLayer === sp.agentId ? 'primary' : '')}
-                style={{ padding: '2px 8px', fontSize: 10.2 }}
-                title={`${sp.shortName} (${sp.wbs}): ${sp.layerDescription}`}
-                onClick={() =>
-                  setActiveSpecialistLayer((cur) => (cur === sp.agentId ? 'none' : sp.agentId))
-                }
-              >
-                {sp.shortName} · {sp.layerLabel.split(' ')[0]}
-              </button>
-            ))}
-          </div>
-
-          {activeSpecInfo && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 10.6, opacity: 0.84 }}>
-                <strong>{activeSpecInfo.shortName}:</strong> {activeSpecInfo.layerDescription}
-              </span>
-              {onSummonSpecialistVoice && (
-                <button
-                  type="button"
-                  className="shell-btn accent"
-                  style={{ padding: '3px 9px', fontSize: 10.4 }}
-                  onClick={() => onSummonSpecialistVoice(activeSpecInfo.agentId)}
-                >
-                  🎙 Speak with {activeSpecInfo.shortName}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
         {/* CLICKABLE 42U INSIDE-RACK EXPLODE SLIDE-OVER DRAWER (RIGHT EDGE) */}
         {rackElevation && (
           <div
@@ -912,7 +927,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
               position: 'absolute',
               top: 10,
               right: 10,
-              bottom: 66,
+              bottom: 12,
               width: 'min(360px, calc(100vw - 24px))',
               background: 'rgba(255, 255, 255, 0.98)',
               border: '1px solid var(--anvaya-accent)',
@@ -972,6 +987,60 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
                 </div>
               ))}
             </div>
+          </div>
+        )}
+      </div>
+      {/* DOCKED BOTTOM SPECIALIST BAR — NEVER CUT OFF ON IPAD / MOBILE! */}
+      <div
+        style={{
+          flexShrink: 0,
+          background: '#FFFFFF',
+          borderTop: '1px solid var(--anvaya-border)',
+          padding: '6px 12px',
+          paddingBottom: 'calc(6px + env(safe-area-inset-bottom, 0px))',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 8,
+          flexWrap: 'wrap',
+          zIndex: 25,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <span className="mono-tag" style={{ fontSize: 9.8, fontWeight: 700, opacity: 0.72, marginRight: 2 }}>
+            SUMMON TO FLOOR:
+          </span>
+          {WALKTHROUGH_SPECIALIST_BAR.map((sp) => (
+            <button
+              key={sp.agentId}
+              type="button"
+              className={'shell-btn ' + (activeSpecialistLayer === sp.agentId ? 'primary' : '')}
+              style={{ padding: '2px 8px', fontSize: 10.2 }}
+              title={`${sp.shortName} (${sp.wbs}): ${sp.layerDescription}`}
+              onClick={() =>
+                setActiveSpecialistLayer((cur) => (cur === sp.agentId ? 'none' : sp.agentId))
+              }
+            >
+              {sp.shortName} · {sp.layerLabel.split(' ')[0]}
+            </button>
+          ))}
+        </div>
+
+        {activeSpecInfo && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 10.4, opacity: 0.84 }}>
+              <strong>{activeSpecInfo.shortName}:</strong> {activeSpecInfo.layerDescription}
+            </span>
+            {onSummonSpecialistVoice && (
+              <button
+                type="button"
+                className="shell-btn accent"
+                style={{ padding: '3px 9px', fontSize: 10.4 }}
+                onClick={() => onSummonSpecialistVoice(activeSpecInfo.agentId)}
+              >
+                🎙 Speak with {activeSpecInfo.shortName}
+              </button>
+            )}
           </div>
         )}
       </div>

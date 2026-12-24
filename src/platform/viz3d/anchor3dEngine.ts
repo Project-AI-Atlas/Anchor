@@ -701,18 +701,20 @@ export function drawHumanAvatar3D(
   posZ: number,
   headingRad: number,
   carryingDolly: boolean,
-  pinchSeverity: 'clear' | 'amber' | 'red'
+  pinchSeverity: 'clear' | 'amber' | 'red',
+  baseY = 0,
+  stridePhase = 0
 ): void {
   const ringColor =
     pinchSeverity === 'red' ? '#DC2626' : pinchSeverity === 'amber' ? '#D97706' : '#16A34A';
 
-  // 1. Floor shoulder-clearance footprint ring (radius 0.55m around engineer)
+  // 1. Floor shoulder-clearance ring (0.45m radius) + heading indicator
   ctx.save();
   const ringPts: ProjectedPoint[] = [];
-  for (let i = 0; i <= 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
+  for (let i = 0; i <= 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
     const p = projectPoint3D(
-      { x: posX + Math.cos(a) * 0.45, y: 0.04, z: posZ + Math.sin(a) * 0.45 },
+      { x: posX + Math.cos(a) * 0.45, y: baseY + 0.02, z: posZ + Math.sin(a) * 0.45 },
       basis,
       w,
       h,
@@ -725,15 +727,14 @@ export function drawHumanAvatar3D(
     ctx.moveTo(ringPts[0].sx, ringPts[0].sy);
     for (let i = 1; i < ringPts.length; i++) ctx.lineTo(ringPts[i].sx, ringPts[i].sy);
     ctx.closePath();
-    ctx.fillStyle = shadeHexColor(ringColor, 1.0, 0.16);
+    ctx.fillStyle = shadeHexColor(ringColor, 1.0, 0.14);
     ctx.fill();
     ctx.strokeStyle = ringColor;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
   }
   ctx.restore();
 
-  // Facing direction chevron on floor
   const fx = Math.cos(headingRad);
   const fz = Math.sin(headingRad);
   drawLine3D(
@@ -742,61 +743,238 @@ export function drawHumanAvatar3D(
     w,
     h,
     fovScale,
-    { x: posX, y: 0.06, z: posZ },
-    { x: posX + fx * 1.15, y: 0.06, z: posZ + fz * 1.15 },
+    { x: posX + fx * 0.35, y: baseY + 0.03, z: posZ + fz * 0.35 },
+    { x: posX + fx * 1.15, y: baseY + 0.03, z: posZ + fz * 1.15 },
     ringColor,
-    2.5,
+    2.4,
     false,
-    0.95
+    0.92
   );
 
-  // 2. Proportional 6-ft (1.83m) Human Engineer Figure:
-  //    Legs (0.00m - 0.88m), High-Vis Torso (0.88m - 1.50m, 0.50m shoulders), Head + Safety Helmet (1.52m - 1.83m)
-  const avatarBoxes: Box3DSpec[] = [
-    {
-      id: 'avatar-legs',
-      center: { x: posX, y: 0.44, z: posZ },
-      size: { x: 0.34, y: 0.88, z: 0.24 },
-      baseColor: '#1E293B',
-      edgeColor: '#0F172A',
-    },
-    {
-      id: 'avatar-torso',
-      center: { x: posX, y: 1.19, z: posZ },
-      size: { x: 0.5, y: 0.62, z: 0.28 },
-      baseColor: '#F59E0B',
-      edgeColor: '#92400E',
-    },
-    {
-      id: 'avatar-head',
-      center: { x: posX, y: 1.67, z: posZ },
-      size: { x: 0.26, y: 0.32, z: 0.26 },
-      baseColor: '#FDE68A',
-      edgeColor: '#92400E',
-      label: '6ft (1.83m) Engineer',
-      labelPriority: 120,
-      selected: pinchSeverity === 'red',
-    },
-  ];
-
-  // Optional 0.9m × 1.2m Server-Lift / Rack-Dolly Cart pushed in front of engineer!
+  // Optional 0.9m x 1.2m Server-Lift / Rack-Dolly Cart pushed in front of engineer
   if (carryingDolly) {
     const dollyX = posX + fx * 1.15;
     const dollyZ = posZ + fz * 1.15;
-    avatarBoxes.push({
-      id: 'avatar-dolly',
-      center: { x: dollyX, y: 0.55, z: dollyZ },
-      size: { x: 0.9, y: 1.1, z: 1.2 },
-      baseColor: '#64748B',
-      edgeColor: '#1E293B',
-      opacity: 0.85,
-      label: 'Rack Dolly (0.9×1.2m)',
-      labelPriority: 115,
-      failed: pinchSeverity === 'red',
-    });
+    drawBoxes3D(ctx, basis, w, h, fovScale, [
+      {
+        id: 'avatar-dolly',
+        center: { x: dollyX, y: baseY + 0.55, z: dollyZ },
+        size: { x: 0.9, y: 1.1, z: 1.2 },
+        baseColor: '#64748B',
+        edgeColor: '#1E293B',
+        opacity: 0.86,
+        label: 'Rack Dolly (0.9×1.2m)',
+        labelPriority: 115,
+        failed: pinchSeverity === 'red',
+      },
+    ]);
   }
 
-  drawBoxes3D(ctx, basis, w, h, fovScale, avatarBoxes);
+  // 2. Project exact 1.83m (6-ft) vertical height from boots (baseY) to top of helmet (baseY + 1.83m)!
+  const pFeet = projectPoint3D({ x: posX, y: baseY, z: posZ }, basis, w, h, fovScale);
+  const pHeadTop = projectPoint3D({ x: posX, y: baseY + 1.83, z: posZ }, basis, w, h, fovScale);
+  if (!pFeet.visible || !pHeadTop.visible) return;
+
+  const figH = Math.max(24, pFeet.sy - pHeadTop.sy);
+  const u = figH / 183; // exact screen pixels per cm of the 183 cm (6-ft) engineer!
+  const cx = pFeet.sx;
+  const footY = pFeet.sy;
+
+  // Determine whether camera sees engineer's Back, Front, or Side Profile
+  const toCamX = basis.eye.x - posX;
+  const toCamZ = basis.eye.z - posZ;
+  const toCamLen = Math.hypot(toCamX, toCamZ) || 1;
+  const facingDot = (fx * toCamX + fz * toCamZ) / toCamLen; // > 0.25 = Front view, < -0.25 = Back view
+  const isFrontView = facingDot > 0.2;
+  const isSideView = Math.abs(facingDot) <= 0.35;
+  const bodyWidthScale = isSideView ? 0.62 : 1.0;
+  const stride = Math.sin(stridePhase) * 3.5 * u;
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Ground contact shadow beneath boots
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(cx, footY + 1 * u, 20 * u * bodyWidthScale, 5.5 * u, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // --- LEGS & SAFETY BOOTS (0 cm -> 86 cm) ---
+  const hipY = footY - 88 * u;
+  const kneeY = footY - 46 * u;
+  const legSpread = 9 * u * bodyWidthScale;
+
+  // Left & Right Navy Work Trousers
+  const drawLeg = (side: -1 | 1, stepOffset: number) => {
+    const hipX = cx + side * legSpread * 0.85;
+    const kneeX = cx + side * legSpread + stepOffset * 0.4;
+    const ankleX = cx + side * legSpread * 1.05 + stepOffset;
+    const ankleY = footY - 7 * u - Math.max(0, -stepOffset * 0.25);
+
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = Math.max(3, 11.5 * u * Math.max(0.75, bodyWidthScale));
+    ctx.beginPath();
+    ctx.moveTo(hipX, hipY);
+    ctx.lineTo(kneeX, kneeY);
+    ctx.lineTo(ankleX, ankleY);
+    ctx.stroke();
+
+    // Subtle trouser crease highlight
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = Math.max(1.2, 3.2 * u);
+    ctx.beginPath();
+    ctx.moveTo(hipX - side * 1.5 * u, hipY + 4 * u);
+    ctx.lineTo(ankleX - side * 1.2 * u, ankleY - 4 * u);
+    ctx.stroke();
+
+    // Safety work boot
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.ellipse(ankleX + (isSideView ? 4 * u : side * 2 * u), footY - 3.5 * u, 7.5 * u, 4.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  drawLeg(-1, -stride);
+  drawLeg(1, stride);
+
+  // --- TORSO: COLLARED SHIRT + HIGH-VISIBILITY ENGINEER SAFETY VEST (86 cm -> 148 cm) ---
+  const shoulderY = footY - 146 * u;
+  const waistY = footY - 90 * u;
+  const halfShoulder = 22 * u * bodyWidthScale;
+  const halfWaist = 16 * u * bodyWidthScale;
+
+  // Base dark navy shirt / sleeves
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.moveTo(cx - halfShoulder, shoulderY + 4 * u);
+  ctx.quadraticCurveTo(cx, shoulderY - 3 * u, cx + halfShoulder, shoulderY + 4 * u);
+  ctx.lineTo(cx + halfWaist, waistY + 4 * u);
+  ctx.lineTo(cx - halfWaist, waistY + 4 * u);
+  ctx.closePath();
+  ctx.fill();
+
+  // High-visibility safety vest body (warm safety amber/orange)
+  ctx.fillStyle = '#F59E0B';
+  ctx.strokeStyle = '#92400E';
+  ctx.lineWidth = Math.max(1, 1.4 * u);
+  ctx.beginPath();
+  ctx.moveTo(cx - halfShoulder * 0.86, shoulderY + 2 * u);
+  ctx.lineTo(cx + halfShoulder * 0.86, shoulderY + 2 * u);
+  ctx.lineTo(cx + halfWaist * 1.02, waistY + 2 * u);
+  ctx.lineTo(cx - halfWaist * 1.02, waistY + 2 * u);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Retro-reflective silver safety vest bands (dual horizontal + dual vertical stripes!)
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillRect(cx - halfWaist * 0.98, waistY - 12 * u, halfWaist * 1.96, 4.5 * u);
+  ctx.fillRect(cx - halfWaist * 0.96, waistY - 24 * u, halfWaist * 1.92, 4.5 * u);
+  ctx.fillRect(cx - halfShoulder * 0.54, shoulderY + 4 * u, 4.2 * u * bodyWidthScale, 36 * u);
+  ctx.fillRect(cx + halfShoulder * 0.54 - 4.2 * u * bodyWidthScale, shoulderY + 4 * u, 4.2 * u * bodyWidthScale, 36 * u);
+
+  // Front zipper / collar detail if facing camera
+  if (isFrontView) {
+    ctx.strokeStyle = '#78350F';
+    ctx.lineWidth = Math.max(1, 1.5 * u);
+    ctx.beginPath();
+    ctx.moveTo(cx, shoulderY + 7 * u);
+    ctx.lineTo(cx, waistY + 2 * u);
+    ctx.stroke();
+  }
+
+  // --- ARTICULATED ARMS & ENGINEERING TABLET ---
+  const drawArm = (side: -1 | 1, holdingTablet: boolean) => {
+    const shX = cx + side * (halfShoulder * 0.95);
+    const shY = shoulderY + 7 * u;
+    const elbX = shX + side * 6 * u * bodyWidthScale;
+    const elbY = shY + 24 * u;
+    const handX = holdingTablet ? cx + side * 9 * u * bodyWidthScale : elbX + side * 2 * u;
+    const handY = holdingTablet ? elbY + 8 * u : elbY + 22 * u;
+
+    // Shirt sleeve
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = Math.max(2.4, 8.2 * u * Math.max(0.75, bodyWidthScale));
+    ctx.beginPath();
+    ctx.moveTo(shX, shY);
+    ctx.lineTo(elbX, elbY);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+
+    // Hand
+    ctx.fillStyle = '#D99B72';
+    ctx.beginPath();
+    ctx.arc(handX, handY, Math.max(2, 4.2 * u), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Site-survey tablet / clipboard in right hand!
+    if (holdingTablet) {
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(handX - 5 * u, handY - 7 * u, 13 * u, 10 * u);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(handX - 3.5 * u, handY - 5.5 * u, 10 * u, 7 * u);
+    }
+  };
+  drawArm(-1, false);
+  drawArm(1, true);
+
+  // --- NECK, SCULPTED HEAD & ENGINEER HARD-HAT (148 cm -> 183 cm) ---
+  const neckY = footY - 151 * u;
+  ctx.fillStyle = '#D99B72';
+  ctx.fillRect(cx - 4.5 * u, neckY - 4 * u, 9 * u, 9 * u);
+
+  const headCy = footY - 165 * u;
+  const headRx = 10.5 * u * Math.max(0.85, bodyWidthScale);
+  const headRy = 12.2 * u;
+  ctx.fillStyle = isFrontView ? '#D99B72' : '#27272A';
+  ctx.beginPath();
+  ctx.ellipse(cx, headCy, headRx, headRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle face details in front view / hair back contour in rear view
+  if (isFrontView) {
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.arc(cx - 3.5 * u, headCy - 1 * u, Math.max(1, 1.4 * u), 0, Math.PI * 2);
+    ctx.arc(cx + 3.5 * u, headCy - 1 * u, Math.max(1, 1.4 * u), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Contoured White/Ivory Safety Hard-Hat (exact top at footY - 183*u = 6 ft!)
+  const hatBaseY = footY - 170 * u;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = Math.max(1, 1.3 * u);
+  ctx.beginPath();
+  ctx.ellipse(cx, hatBaseY, headRx * 1.18, 12.8 * u, 0, Math.PI, Math.PI * 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Hard-hat brim & safety stripe
+  ctx.fillStyle = '#E2E8F0';
+  ctx.beginPath();
+  ctx.ellipse(cx, hatBaseY + 0.5 * u, headRx * 1.42, 2.8 * u, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#D8522B';
+  ctx.fillRect(cx - 2.2 * u, footY - 182.5 * u, 4.4 * u, 11.5 * u);
+
+  // Clean height callout tag floated slightly above hard-hat
+  const lbl = '6ft (1.83m) Engineer';
+  const fSize = Math.max(9, Math.min(11, 10));
+  ctx.font = `700 ${fSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  const tw = ctx.measureText(lbl).width;
+  const tagY = footY - 196 * u;
+  ctx.fillStyle = pinchSeverity === 'red' ? 'rgba(185, 28, 28, 0.94)' : 'rgba(15, 23, 42, 0.9)';
+  ctx.fillRect(cx - tw * 0.5 - 5, tagY - 7, tw + 10, 15);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(lbl, cx, tagY + 0.5);
+
+  ctx.restore();
 }
 
 export function hitTestProjectedBoxes(
