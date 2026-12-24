@@ -166,8 +166,9 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
               style={{ padding: '5px 11px', fontSize: 11.2 }}
               onClick={onHandoffToNetworkSpecialist}
             >
-            🎙 Talk to Network Architect
-          </button>
+              🎙 Talk to Network Architect
+            </button>
+          </div>
         </div>
 
         {/* 4 Headline KPIs */}
