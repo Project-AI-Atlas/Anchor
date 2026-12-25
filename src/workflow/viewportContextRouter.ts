@@ -120,11 +120,31 @@ export function resolveCanonicalViewportTarget(
   }
 }
 
+/** Normalizes dotted/spaced speech-to-text acronyms ("U.P.S.", "U P S", "S.L.D.", "I.B.M.S.") & common Hindi terms */
+function normalizeAcronymsForRouting(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/u[\s.]+p[\s.]+s/g, 'ups')
+    .replace(/s[\s.]+l[\s.]+d/g, 'sld')
+    .replace(/p[\s.]+u[\s.]+e/g, 'pue')
+    .replace(/i[\s.]+b[\s.]+m[\s.]+s/g, 'ibms')
+    .replace(/e[\s.]+p[\s.]+m[\s.]+s/g, 'epms')
+    .replace(/b[\s.]+m[\s.]+s/g, 'bms')
+    .replace(/d[\s.]+g/g, 'dg')
+    .replace(/यूपीएस/g, 'ups')
+    .replace(/डीजल/g, 'diesel')
+    .replace(/पानी|वाटर\s*लूप/g, 'water loop')
+    .replace(/पंप/g, 'water pump')
+    .replace(/टैंक/g, 'water tank')
+    .replace(/फायर|वेस्डा/g, 'vesda')
+    .replace(/फ्लोर/g, 'false floor');
+}
+
 export function resolveViewportIntentFromUtterance(
   utterance: string,
   activeSpecialist?: SpecialistAgentId | null
 ): ResolvedViewportIntent | null {
-  const txt = (utterance || '').trim().toLowerCase();
+  const txt = normalizeAcronymsForRouting(utterance).trim();
   if (txt.length < 3) return null;
 
   const wants3d =
@@ -170,7 +190,7 @@ export function resolveViewportIntentFromUtterance(
     return resolveCanonicalViewportTarget('fire_vesda_ibms');
   }
 
-  if (/\b(?:sld|single[\s-]?line|switchgear|substation|transformer|ups\b|uninterruptible|battery\s+bank|li[\s-]?ion|vrla|drups|diesel\s+(?:stock|tank|storage|autonomy|generator)|\bdg\s+set|busway|rpdu|pcc|ats|uptime\s+tier|tier\s*(?:2|3|4|ii|iii|iv))\b/i.test(txt)) {
+  if (/\b(?:sld|single[\s-]?line|switchgear|substation|transformer|ups|uninterruptible|battery|batteries|li[\s-]?ion|vrla|drups|igbt|rectifier|static\s+bypass|power\s+backup|electrical\s+(?:distribution|chain|design|power)|diesel|generator|\bdg\b|busway|rpdu|pcc|ats|uptime\s+tier|tier\s*(?:2|3|4|ii|iii|iv))\b/i.test(txt)) {
     return resolveCanonicalViewportTarget('electrical_sld');
   }
 
@@ -213,5 +233,47 @@ export function resolveViewportIntentFromUtterance(
     return resolveCanonicalViewportTarget('specialist_math', { fallbackSpecialist: activeSpecialist ?? 'role_7_mdc' });
   }
 
+  return null;
+}
+
+
+/**
+ * High-precision Narrative-to-Screen Follower:
+ * Watches the agent's live spoken output transcription so if Siddharth is narrating
+ * specific subsystem engineering details (e.g. "1200 kVA modular UPS", "VESDA-E", "Novec 1230",
+ * "primary water pumps", "under-floor SS316 headers"), the display flips straight to that exact
+ * drawing automatically even if user speech-to-text mangled the keyword!
+ */
+export function resolveViewportIntentFromAgentNarrative(
+  agentText: string
+): ResolvedViewportIntent | null {
+  const txt = normalizeAcronymsForRouting(agentText).trim();
+  if (txt.length < 18) return null;
+
+  // Score specific engineering drawings so generic mentions don't hijack unrelated screens
+  const hasStrongVesdaIbms =
+    /\b(?:vesda|novec\s*1230|clean\s+agent|ibms|epms|biometric\s+mantrap|capillary\s+points)\b/i.test(txt);
+  const hasStrongUpsSld =
+    /\b(?:modular\s+ups|double[\s-]?conversion|igbt|battery\s+cabinets?|li[\s-]?ion|vrla|ul\s*9540a|main\s+lt\s+pcc|single[\s-]?line|switchgear|peso\s+bund|bulk\s+diesel|day\s+tank|busway|rpdu)\b/i.test(
+      txt
+    );
+  const hasStrongWaterLoop =
+    /\b(?:primary\s+(?:water\s+)?pumps?|buffer\s+tank|makeup\s+water|adiabatic\s+(?:dry\s+)?coolers?|ss316l?|propylene\s+glycol|hydronic\s+loop|heat\s+rejection\s+plant)\b/i.test(
+      txt
+    );
+  const hasStrongContainerFloor =
+    /\b(?:under[\s-]?floor\s+plenum|raised\s+floor|false\s+floor|calcium[\s-]?sulphate|rockwool\s+ei120|corten|monsoon\s+plinth|leak[\s-]?detection\s+rope)\b/i.test(
+      txt
+    );
+
+  // Pick the most specifically discussed technical domain
+  const hits: Array<ResolvedViewportIntent> = [];
+  if (hasStrongVesdaIbms) hits.push(resolveCanonicalViewportTarget('fire_vesda_ibms'));
+  if (hasStrongUpsSld) hits.push(resolveCanonicalViewportTarget('electrical_sld'));
+  if (hasStrongWaterLoop) hits.push(resolveCanonicalViewportTarget('thermal_water_loop'));
+  if (hasStrongContainerFloor) hits.push(resolveCanonicalViewportTarget('container_underfloor'));
+
+  // Only auto-follow from agent narrative when the agent is clearly focused on 1 specific drawing
+  if (hits.length === 1) return hits[0];
   return null;
 }

@@ -106,6 +106,11 @@ export type SpokenTurnCompletedHandler = (params: {
   hadToolCall: boolean;
 }) => void;
 
+export type LiveTranscriptChunkHandler = (params: {
+  speaker: 'user' | 'agent';
+  fullText: string;
+}) => void;
+
 interface SpeechRecognitionLike {
   continuous: boolean;
   interimResults: boolean;
@@ -279,6 +284,7 @@ export class LiveVoiceAdapter {
   private toolHandler?: NonBlockingToolHandler;
   private fallbackHandler?: FallbackUtteranceHandler;
   private spokenTurnCompletedHandler?: SpokenTurnCompletedHandler;
+  private transcriptChunkHandler?: LiveTranscriptChunkHandler;
   private persistentMemoryBlock = '';
   private sessionResumptionHandle: string | null = null;
   private socketGeneration = 0;
@@ -801,6 +807,7 @@ export class LiveVoiceAdapter {
     toolHandler?: NonBlockingToolHandler;
     fallbackHandler?: FallbackUtteranceHandler;
     spokenTurnCompletedHandler?: SpokenTurnCompletedHandler;
+    transcriptChunkHandler?: LiveTranscriptChunkHandler;
     transcriptNormalizer?: TranscriptNormalizerFn;
     toolDeclarations?: LiveToolDeclaration[];
     systemContext?: string;
@@ -809,6 +816,9 @@ export class LiveVoiceAdapter {
   }): void {
     if (opts.spokenTurnCompletedHandler) {
       this.spokenTurnCompletedHandler = opts.spokenTurnCompletedHandler;
+    }
+    if (opts.transcriptChunkHandler) {
+      this.transcriptChunkHandler = opts.transcriptChunkHandler;
     }
     if (opts.persistentMemory !== undefined) {
       this.persistentMemoryBlock = opts.persistentMemory;
@@ -1989,9 +1999,13 @@ export class LiveVoiceAdapter {
   ): Promise<void> {
     const shouldListen = opts.startListening !== false;
     const savedTranscript = [...this.state.recentTranscript];
+    const preservedHandoffGreeting = this.pendingHandoffGreeting;
     this.sessionResumptionHandle = null;
     this.disconnect(true);
     this.state.recentTranscript = savedTranscript;
+    if (preservedHandoffGreeting) {
+      this.pendingHandoffGreeting = preservedHandoffGreeting;
+    }
     this.intentionalClose = false;
     this.state.lastError = null;
     this.state.connecting = true;
@@ -2414,10 +2428,30 @@ export class LiveVoiceAdapter {
 
         if (sc.inputTranscription?.text) {
           this.pendingInputTranscript += sc.inputTranscription.text;
+          if (this.transcriptChunkHandler) {
+            try {
+              this.transcriptChunkHandler({
+                speaker: 'user',
+                fullText: this.pendingInputTranscript.trim(),
+              });
+            } catch {
+              // ignore callback errors
+            }
+          }
         }
         if (sc.outputTranscription?.text) {
           this.clearNoReplyWatchdog();
           this.pendingOutputTranscript += sc.outputTranscription.text;
+          if (this.transcriptChunkHandler) {
+            try {
+              this.transcriptChunkHandler({
+                speaker: 'agent',
+                fullText: this.pendingOutputTranscript.trim(),
+              });
+            } catch {
+              // ignore callback errors
+            }
+          }
         }
 
         const parts = sc.modelTurn?.parts || [];

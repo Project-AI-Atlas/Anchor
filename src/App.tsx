@@ -128,12 +128,14 @@ import {
 } from './workflow/calculationLedger';
 import {
   buildSessionResumePromptFromCheckpoint,
+  buildSpecialistContinuationPrompt,
   loadConversationCheckpoint,
   serializeCheckpointIntoSummary,
   updateConversationCheckpointTurn,
 } from './workflow/conversationCheckpointStore';
 import {
   resolveCanonicalViewportTarget,
+  resolveViewportIntentFromAgentNarrative,
   resolveViewportIntentFromUtterance,
   VIEWPORT_REGISTRY_SUMMARY,
 } from './workflow/viewportContextRouter';
@@ -764,6 +766,7 @@ export default function App() {
   const activeViewportSummaryRef = useRef<string>('Stage 1 Brief & Reqs');
   activeViewportSummaryRef.current = activeViewportSummary;
   const introducedAgentsRef = useRef<Set<string>>(new Set());
+  const lastAutoRoutedKeyRef = useRef<{ key: string; atMs: number }>({ key: '', atMs: 0 });
   const [inspectingAgentId, setInspectingAgentId] = useState<SpecialistAgentId | null>(null);
   const [navStack, setNavStack] = useState<InAppViewPoint[]>([]);
   const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
@@ -892,6 +895,15 @@ export default function App() {
           }
           if (Array.isArray(activeEntry.workspace.savedVoiceTranscript)) {
             voiceRuntime.restoreDealSessionHistory(activeEntry.workspace.savedVoiceTranscript, false);
+          }
+          const initialCp = loadConversationCheckpoint(
+            activeEntry.meta.dealId,
+            activeEntry.workspace.cumulativeMemorySummary,
+            activeEntry.workspace.savedVoiceTranscript,
+            activeEntry.workspace.branches[0]?.commentary
+          );
+          if (initialCp) {
+            introducedAgentsRef.current = new Set(initialCp.alreadyIntroducedAgents);
           }
         } else if (legacyRec?.data && Array.isArray(legacyRec.data.branches) && legacyRec.data.branches.length > 0) {
           const hydrated = hydrateWorkspaceBackwardCompat(legacyRec.data);
@@ -1627,15 +1639,36 @@ export default function App() {
       )} When the user asks to return to ${principalPersona.name}, call return_to_principal_advisor. ${baseGeo}`;
 
       const executeSwap = () => {
-        const latestDigest = buildLiveTelemetryDigest(getLatestActiveBranch(), targetStage);
+        const curB = getLatestActiveBranch();
+        const latestDigest = buildLiveTelemetryDigest(curB, targetStage);
+        const cp = loadConversationCheckpoint(
+          activeDealIdRef.current,
+          workspaceRef.current.cumulativeMemorySummary,
+          workspaceRef.current.savedVoiceTranscript,
+          curB.commentary
+        );
+        if (cp) {
+          cp.alreadyIntroducedAgents.forEach((id) => introducedAgentsRef.current.add(id));
+        }
         const alreadyMet = introducedAgentsRef.current.has(agentId);
         introducedAgentsRef.current.add(agentId);
-        const promptText = alreadyMet
-          ? `[SYSTEM REJOIN — SPEAK IMMEDIATELY AS ${humanName.toUpperCase()}]: You already introduced yourself earlier in this exact session. Do NOT greet or re-introduce yourself and do NOT repeat your opening preamble. Pick up seamlessly in 1-2 crisp sentences from the ongoing thread${briefNote?.trim() ? ` (focus: "${briefNote.trim()}")` : ''}, calling focus_engineering_view whenever pulling up a diagram, SLD, cutaway, or calculation. Telemetry: ${latestDigest}`
-          : `[SYSTEM HANDOFF — SPEAK IMMEDIATELY AS ${humanName.toUpperCase()}]: ${principalPersona.name} has just introduced you to the architect and passed you the live floor. You are ${humanName}, the ${sp.title} (${sp.wbsCode}). ${briefNote?.trim() ? `Handoff context from ${principalPersona.name}: "${briefNote.trim()}". ` : ''}Greet the architect briefly in 1-2 crisp sentences by first name (${humanName}), quote 1-2 verified numbers from your domain, and offer to walk through the relevant diagram/SLD/3D view via focus_engineering_view. Telemetry: ${latestDigest}`;
+        const promptText = buildSpecialistContinuationPrompt({
+          humanName,
+          roleTitle: sp.title,
+          wbsCode: sp.wbsCode,
+          alreadyMet,
+          checkpoint: cp,
+          briefNote,
+          principalName: principalPersona.name,
+          telemetryDigest: latestDigest,
+        });
         voiceRuntime.queueHandoffGreeting(promptText);
         setActiveVoiceSpecialistId(agentId);
-        flashScreenSyncBadge(`🎙 Live with ${humanName} · ${sp.shortName} (${sp.wbsCode})`);
+        flashScreenSyncBadge(
+          alreadyMet || cp
+            ? `↩ Continuing with ${humanName} · ${sp.shortName}`
+            : `🎙 Live with ${humanName} · ${sp.shortName} (${sp.wbsCode})`
+        );
       };
 
       mutateActiveBranch((b) => ({
@@ -2274,22 +2307,46 @@ export default function App() {
         const latestB = getLatestActiveBranch();
         return `${persona.name}: ${buildLiveTelemetryDigest(latestB, activeStageId)}`;
       },
+      transcriptChunkHandler: ({ speaker, fullText }) => {
+        if (!fullText || fullText.length < 3) return;
+        const intent =
+          speaker === 'user'
+            ? resolveViewportIntentFromUtterance(fullText, activeVoiceSpecialistId)
+            : resolveViewportIntentFromAgentNarrative(fullText);
+        if (intent) {
+          const now = Date.now();
+          const last = lastAutoRoutedKeyRef.current;
+          const sig = `${intent.viewKey}:${intent.containerIndex ?? ''}`;
+          if (last.key !== sig || now - last.atMs > 3200) {
+            lastAutoRoutedKeyRef.current = { key: sig, atMs: now };
+            applyViewportIntentToScreen(intent);
+          }
+        }
+      },
       spokenTurnCompletedHandler: ({ userText, agentText, hadToolCall }) => {
         persistVoiceTranscriptForActiveDeal();
         if (userText || agentText) {
           recordLastTouchCheckpoint({ userTopic: userText, agentTakeaway: agentText });
         }
-        if (userText && userText.trim().length >= 3) {
-          const matchedView = resolveViewportIntentFromUtterance(
-            userText.trim(),
-            activeVoiceSpecialistId
-          );
-          if (matchedView) {
-            applyViewportIntentToScreen(matchedView);
+        const matchedFromUser =
+          userText && userText.trim().length >= 3
+            ? resolveViewportIntentFromUtterance(userText.trim(), activeVoiceSpecialistId)
+            : null;
+        const matchedFromAgent =
+          !matchedFromUser && agentText && agentText.trim().length >= 18
+            ? resolveViewportIntentFromAgentNarrative(agentText.trim())
+            : null;
+        const finalMatched = matchedFromUser ?? matchedFromAgent;
+        if (finalMatched) {
+          const sig = `${finalMatched.viewKey}:${finalMatched.containerIndex ?? ''}`;
+          const now = Date.now();
+          if (lastAutoRoutedKeyRef.current.key !== sig || now - lastAutoRoutedKeyRef.current.atMs > 1800) {
+            lastAutoRoutedKeyRef.current = { key: sig, atMs: now };
+            applyViewportIntentToScreen(finalMatched);
           }
-          if (!hadToolCall && userText.trim().length >= 5) {
-            void syncScreenFromConversation(userText.trim());
-          }
+        }
+        if (!hadToolCall && userText && userText.trim().length >= 5) {
+          void syncScreenFromConversation(userText.trim());
         }
       },
       transcriptNormalizer: (raw, spk) => vault.normalizeTranscriptTurnToEnglish(raw, spk),
@@ -2425,9 +2482,12 @@ export default function App() {
       return;
     }
     setVaultKeyPromptVisible(false);
+    const curBranchForCp = getLatestActiveBranch();
     const existingCp = loadConversationCheckpoint(
       activeDealIdRef.current,
-      workspaceRef.current.cumulativeMemorySummary
+      workspaceRef.current.cumulativeMemorySummary,
+      workspaceRef.current.savedVoiceTranscript,
+      curBranchForCp.commentary
     );
     if (existingCp) {
       existingCp.alreadyIntroducedAgents.forEach((id) => introducedAgentsRef.current.add(id));

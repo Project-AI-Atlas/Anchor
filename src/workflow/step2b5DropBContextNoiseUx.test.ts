@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildSessionResumePromptFromCheckpoint,
+  buildSpecialistContinuationPrompt,
   loadConversationCheckpoint,
   serializeCheckpointIntoSummary,
   updateConversationCheckpointTurn,
@@ -13,12 +14,17 @@ import { createDefaultNetworkFabricInput } from './networkFabricEngine';
 import { STARTER_ANCHOR_PLAYBOOK } from './playbooksEngine';
 import { updateIntakeLedgerAndSync } from './pursuitEngine';
 import { createBlankDealWorkspace } from './pursuitScenarios';
-import { resolveViewportIntentFromUtterance } from './viewportContextRouter';
+import { resolveViewportIntentFromAgentNarrative, resolveViewportIntentFromUtterance } from './viewportContextRouter';
 import { formatMdcDeepSpecsForTool } from './voiceTelemetryDigest';
 
 describe('Phase B4 Drop B — Universal Screen Router, Deep UPS/VESDA/IBMS & Last-Touch Conversation Checkpoint', () => {
   it('routes every spoken MDC, Network, Compute & 3D Camera query deterministically to the exact screen', () => {
     expect(resolveViewportIntentFromUtterance('Show me the UPS and battery bank SLD')?.viewKey).toBe('electrical_sld');
+    expect(resolveViewportIntentFromUtterance('Tell me about U.P.S. details')?.viewKey).toBe('electrical_sld');
+    expect(resolveViewportIntentFromUtterance('Show U P S battery backup')?.viewKey).toBe('electrical_sld');
+    expect(resolveViewportIntentFromAgentNarrative('We are deploying 10x 1200 kVA modular UPS frames with UL 9540A Li-Ion battery cabinets')?.viewKey).toBe('electrical_sld');
+    expect(resolveViewportIntentFromAgentNarrative('For fire safety we have VESDA-E aspirating detectors and Novec 1230 cylinders')?.viewKey).toBe('fire_vesda_ibms');
+    expect(resolveViewportIntentFromAgentNarrative('The primary water pumps circulate 420 m3/hr through the buffer tank and adiabatic coolers')?.viewKey).toBe('thermal_water_loop');
     expect(resolveViewportIntentFromUtterance('Walk me through the water loop pumps and makeup tanks')?.viewKey).toBe('thermal_water_loop');
     expect(resolveViewportIntentFromUtterance('What is our VESDA fire suppression and IBMS design?')?.viewKey).toBe('fire_vesda_ibms');
     expect(resolveViewportIntentFromUtterance('Show me underneath the false floor of container 2')?.viewKey).toBe('container_underfloor');
@@ -54,6 +60,18 @@ describe('Phase B4 Drop B — Universal Screen Router, Deep UPS/VESDA/IBMS & Las
     expect(prompt).toContain('do NOT re-introduce yourself');
     expect(prompt).toContain('would you like to continue from this point');
     expect(prompt).toContain('1200 kVA modular UPS');
+
+    const spPrompt = buildSpecialistContinuationPrompt({
+      humanName: 'Siddharth',
+      roleTitle: 'MDC & Site Architect',
+      wbsCode: 'WBS-3.1',
+      alreadyMet: true,
+      checkpoint: reloaded,
+      principalName: 'Maitreyi',
+      telemetryDigest: '10 MW Dharamshala',
+    });
+    expect(spPrompt).toContain('STRICT ANTI-PREAMBLE RULE');
+    expect(spPrompt).toContain('1200 kVA modular UPS');
   });
 
   it('computes deep UPS internals (IGBT frames, UL 9540A Li-Ion, UPS CRACs) and full VESDA-E / Novec 1230 / IBMS / CCTV specs', () => {
