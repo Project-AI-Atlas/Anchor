@@ -678,7 +678,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
         ? 'Plot Setbacks, 6m Fire Loop, MEP Cooling/Power Yard & Admin/Staging Block'
         : '0.6m Tile Grid · Proportional Cabinets · Perimeter PACs & 1.0m Service Aisles',
       wbsCode: 'WBS-3.1',
-      clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+      clientName: dealBranding?.clientDisplayName || 'AI Factory Deal',
       siteLabel: intakeLedger?.locationCity || 'Site TBD',
       modeLabel: fac.enclosureMode.replace(/_/g, ' ').toUpperCase(),
       scaleLabel: isLand ? 'NTS (Plot Envelope)' : `1:50 (${effectiveZoomPct}% View)`,

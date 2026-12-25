@@ -540,7 +540,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
             : '3D Logical Network Digital Twin — Multi-Tier Clos / Pod Fabric',
           drawingSubtitle: `${effectiveTopologyPlan.effectiveModeLabel} · Active Plane: ${planeFilter}`,
           wbsCode: 'WBS-2.3',
-          clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+          clientName: dealBranding?.clientDisplayName || 'AI Factory Deal',
           siteLabel: intakeLedger?.locationCity || 'Site TBD',
           modeLabel: `${graph.ewBreakoutFactor}x Breakout · ${netRes.oversubscriptionLabel}`,
           scaleLabel: '3D Isometric Logical Twin',

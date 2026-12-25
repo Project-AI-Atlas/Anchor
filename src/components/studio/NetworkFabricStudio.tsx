@@ -197,7 +197,7 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
         drawingTitle: '4-Plane AI Network Fabric & Rack-to-Rack Cable Topology',
         drawingSubtitle: `${effectiveTopoPlan.effectiveModeLabel} · ${res.scaleOutTechLabel}`,
         wbsCode: 'WBS-2.3',
-        clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+        clientName: dealBranding?.clientDisplayName || 'AI Factory Deal',
         siteLabel: intakeLedger?.locationCity || 'Site TBD',
         modeLabel: `${res.ewBreakoutFactor}x Breakout · ${res.oversubscriptionLabel}`,
         scaleLabel: 'Logical-Physical Rack Schematic',

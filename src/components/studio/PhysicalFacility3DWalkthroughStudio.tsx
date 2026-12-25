@@ -832,7 +832,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           drawingTitle: '3D Physical Data Center Hall & MDC Cutaway Perspective',
           drawingSubtitle: `${scene.enclosureLabel} · 1:1 Scale Physical Model${showHuman ? ' with 6ft (1.83m) Scale Engineer' : ''}`,
           wbsCode: 'WBS-3.1',
-          clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+          clientName: dealBranding?.clientDisplayName || 'AI Factory Deal',
           siteLabel: intakeLedger?.locationCity || 'Site TBD',
           modeLabel: topologyPlan ? topologyPlan.effectiveModeLabel : scene.enclosureLabel,
           scaleLabel: '3D Architectural Perspective (1:1)',

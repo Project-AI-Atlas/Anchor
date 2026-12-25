@@ -874,7 +874,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               {inspectingSpec ? `${inspectingSpec.wbsCode} · ${inspectingSpec.roleLabel}` : activeStageEntry.fullTitle}
             </strong>
             <span className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
-              {systemRag.headline} · {dealBranding.principalAdvisorNameOverride} / CoS: {dealBranding.cosAgentNameOverride}
+              {systemRag.label} · {dealBranding.principalAdvisorNameOverride} / CoS: {dealBranding.cosAgentNameOverride}
             </span>
           </div>
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
