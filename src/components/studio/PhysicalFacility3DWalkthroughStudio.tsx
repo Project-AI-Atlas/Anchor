@@ -30,6 +30,8 @@ import {
   type PhysicalFacilityModel,
 } from '../../workflow/physicalFacilityModel';
 import type { ClusterTopologyPlan } from '../../workflow/clusterTopologyEngine';
+import { downloadCadBlueprintPng4K } from '../../platform/export/cadBlueprintExporter';
+import type { DealBrandingAndIdentity } from '../../workflow/dealBrandingAndRosterStore';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { SpecialistAgentId } from '../../workflow/pursuitTypes';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
@@ -42,6 +44,7 @@ export interface PhysicalFacility3DWalkthroughStudioProps {
   physicalFacility?: PhysicalFacilityModel;
   playbook?: AnchorPlaybookSet;
   topologyPlan?: ClusterTopologyPlan;
+  dealBranding?: DealBrandingAndIdentity;
   isFullScreen?: boolean;
   onCloseFullScreen?: () => void;
   onSwitchTo2dLayout?: () => void;
@@ -72,6 +75,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   physicalFacility,
   playbook,
   topologyPlan,
+  dealBranding,
   isFullScreen = true,
   onCloseFullScreen,
   onSwitchTo2dLayout,
@@ -105,6 +109,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   const [activeSpecialistLayer, setActiveSpecialistLayer] = useState<WalkthroughSpecialistLayerId>('role_7_mdc');
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
   const [guideTab, setGuideTab] = useState<GuideTab>('none');
+  const [exportingCad, setExportingCad] = useState<boolean>(false);
 
   // Independent 6-ft (1.83m) Human Engineer Avatar (walks freely without hijacking camera!)
   const [avatar, setAvatar] = useState<{ x: number; z: number; headingRad: number }>(
@@ -815,6 +820,45 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
 
   const activeSpecInfo = WALKTHROUGH_SPECIALIST_BAR.find((s) => s.agentId === activeSpecialistLayer) ?? null;
 
+  const handleExport3dPhysicalCad = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setExportingCad(true);
+    try {
+      await downloadCadBlueprintPng4K({
+        sourceCanvas: canvas,
+        meta: {
+          drawingNumber: 'DWG-04',
+          drawingTitle: '3D Physical Data Center Hall & MDC Cutaway Perspective',
+          drawingSubtitle: `${scene.enclosureLabel} · 1:1 Scale Physical Model${showHuman ? ' with 6ft (1.83m) Scale Engineer' : ''}`,
+          wbsCode: 'WBS-3.1',
+          clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+          siteLabel: intakeLedger?.locationCity || 'Site TBD',
+          modeLabel: topologyPlan ? topologyPlan.effectiveModeLabel : scene.enclosureLabel,
+          scaleLabel: '3D Architectural Perspective (1:1)',
+          statusStamp: 'PROVISIONAL',
+          keyMetricsLine1: `${scene.racks.length} Physical Cabinets & PACs · ${scene.shells.length} Shell/Container Bays`,
+          keyMetricsLine2: `${showCampusYard ? 'Outdoor MEP Yard & Staging Active' : 'Interior Hall Cutaway'} · Plinth +${scene.plinthHeightM}m`,
+          annotations: [
+            topologyPlan ? `Cluster Mapping: ${topologyPlan.agentNegotiationNotes.siddharth}` : 'Synced 1:1 with 2D Hall Blueprint',
+          ],
+          legendItems: [
+            { label: 'DLC Compute Rack (0.9×1.2×2.5m)', color: '#EA580C', shape: 'box' },
+            { label: 'Network Switch Rack (0.8×1.2×2.2m)', color: '#0284C7', shape: 'box' },
+            { label: 'Storage Rack (0.8×1.2×2.2m)', color: '#7C3AED', shape: 'box' },
+            { label: 'Perimeter PAC / CRAH (2.2×1.0×2.3m)', color: '#0891B2', shape: 'box' },
+            { label: 'Outer Framed Shell = MDC Container / Hall', color: '#0F172A', shape: 'frame' },
+            { label: '3D Overhead / IP67 Cable Trays', color: '#D8522B', shape: 'line' },
+          ],
+          branding: dealBranding,
+          filenameSlug: `${dealBranding?.clientDisplayName || 'anchor'}_3d_dc_hall_mdc_view`,
+        },
+      });
+    } finally {
+      setExportingCad(false);
+    }
+  };
+
   return (
     <div
       style={{
@@ -867,6 +911,16 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
                 {t}
               </button>
             ))}
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '3px 8px', fontSize: 10.4 }}
+              disabled={exportingCad}
+              title="Download 4K (3840×2160) CAD PNG of this 3D Physical Hall / MDC view with Legend & Title Block"
+              onClick={() => void handleExport3dPhysicalCad()}
+            >
+              {exportingCad ? '⏳ 4K…' : '⬇ 4K PNG'}
+            </button>
             {onSwitchTo2dLayout && (
               <button type="button" className="shell-btn" style={{ padding: '3px 9px', fontSize: 10.6 }} onClick={onSwitchTo2dLayout}>
                 📐 Edit 2D Floor Plan

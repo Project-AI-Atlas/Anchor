@@ -53,7 +53,13 @@ import {
 } from '../../workflow/siteGeographyAshraeEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 import { ViewportPopover } from '../shell/ViewportPopover';
+import {
+  loadDealBrandingAndIdentity,
+  saveDealBrandingAndIdentity,
+  type DealBrandingAndIdentity,
+} from '../../workflow/dealBrandingAndRosterStore';
 import { CalculationLedgerStudio } from './CalculationLedgerStudio';
+import { DealBrandingAndIdentityModal } from './DealBrandingAndIdentityModal';
 import { ComputeStorageStudio } from './ComputeStorageStudio';
 import { FacilityLayoutStudio } from './FacilityLayoutStudio';
 import { NetworkFabricStudio } from './NetworkFabricStudio';
@@ -279,6 +285,28 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [facilityModalOpen, setFacilityModalOpen] = useState<boolean>(false);
   const [networkTwinModalOpen, setNetworkTwinModalOpen] = useState<boolean>(false);
   const [physical3dModalOpen, setPhysical3dModalOpen] = useState<boolean>(false);
+  const [headerCollapsed, setHeaderCollapsed] = useState<boolean>(false);
+  const [brandingModalOpen, setBrandingModalOpen] = useState<boolean>(false);
+  const [dealBranding, setDealBranding] = useState<DealBrandingAndIdentity>(() =>
+    loadDealBrandingAndIdentity(branch.branchId, {
+      clientName: branch.strategy.clientName,
+      principalAdvisorName,
+    })
+  );
+
+  useEffect(() => {
+    setDealBranding(
+      loadDealBrandingAndIdentity(branch.branchId, {
+        clientName: branch.strategy.clientName,
+        principalAdvisorName,
+      })
+    );
+  }, [branch.branchId, branch.strategy.clientName, principalAdvisorName]);
+
+  const handleSaveDealBranding = (next: DealBrandingAndIdentity) => {
+    setDealBranding(next);
+    saveDealBrandingAndIdentity(branch.branchId, next);
+  };
 
   const initialSiliconProfile = useMemo(
     () =>
@@ -823,8 +851,54 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         </div>
       </ViewportPopover>
 
-      <div className="pursuit-scroll-pane">
-      {/* SYSTEM RAG SYNC BAR + SITE ASHRAE CHIP + PLAYBOOKS STUDIO */}
+      <div className="pursuit-scroll-pane" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      {/* COMPACT EXPAND / COLLAPSE CONTROL BAR FOR RIGHT-SIDE WAVE REAL ESTATE */}
+      {headerCollapsed ? (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '5px 10px',
+            marginBottom: 8,
+            borderRadius: 9,
+            background: '#FFFFFF',
+            border: '1px solid var(--anvaya-border)',
+            fontSize: 11.2,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 12.2 }}>
+              {inspectingSpec ? `${inspectingSpec.wbsCode} · ${inspectingSpec.roleLabel}` : activeStageEntry.fullTitle}
+            </strong>
+            <span className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
+              {systemRag.headline} · {dealBranding.principalAdvisorNameOverride} / CoS: {dealBranding.cosAgentNameOverride}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '2px 8px', fontSize: 10.4 }}
+              onClick={() => setBrandingModalOpen(true)}
+            >
+              🏷 Logos &amp; Identity
+            </button>
+            <button
+              type="button"
+              className="shell-btn primary"
+              style={{ padding: '2px 9px', fontSize: 10.4 }}
+              onClick={() => setHeaderCollapsed(false)}
+            >
+              ▾ Show Controls &amp; Sync
+            </button>
+          </div>
+        </div>
+      ) : (
+      <>
+      {/* SYSTEM RAG SYNC BAR + SITE ASHRAE CHIP + PLAYBOOKS + BRANDING */}
       <div className="system-governance-strip">
         <div style={{ position: 'relative' }}>
           <button
@@ -952,6 +1026,26 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
         >
           👥 Team Roster
         </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 9px', fontSize: 10.8 }}
+          onClick={() => setBrandingModalOpen(true)}
+          title="Upload Our Logo & Per-Deal Client Logo, Title Block Metadata & Editable Principal / CoS Names"
+        >
+          🏷 {dealBranding.clientLogoDataUrl ? 'Logos ✓' : 'Logos & Identity'}
+        </button>
+
+        <button
+          type="button"
+          className="shell-btn"
+          style={{ padding: '3px 8px', fontSize: 10.4, marginLeft: 'auto' }}
+          title="Collapse top governance & stage action bars to maximize workspace height"
+          onClick={() => setHeaderCollapsed(true)}
+        >
+          ▴ Hide Header
+        </button>
       </div>
 
       <div className="stage-context-header">
@@ -1044,7 +1138,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           </label>
         </div>
       </div>
-
+      </>
+      )}
 
         {activeStoryPlan && (
           <div className="storyline-strip-banner">
@@ -1808,6 +1903,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 playbook={playbook}
                 topologyConfig={topologyConfig}
                 topologyPlan={liveTopologyPlan}
+                dealBranding={dealBranding}
                 onUpdateTopologyConfig={handleUpdateTopologyConfig}
                 onUpdateNetworkDesign={onUpdateNetworkFabric}
                 onHandoffToNetworkSpecialist={() => onHandoffToSpecialistVoice('role_6b_network')}
@@ -1853,6 +1949,8 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     physicalFacility={branch.physicalFacility}
                     playbook={playbook}
                     topologyPlan={liveTopologyPlan}
+                    dealBranding={dealBranding}
+                    onOpenFullScreen2d={() => setFacilityModalOpen(true)}
                     onLaunch3dWalkthrough={() => setPhysical3dModalOpen(true)}
                     onUpdateFacility={onUpdatePhysicalFacility}
                     onSyncNetworkSwitchCooling={(cooling) =>
@@ -2307,6 +2405,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             physicalFacility={branch.physicalFacility}
             playbook={playbook}
             topologyPlan={liveTopologyPlan}
+            dealBranding={dealBranding}
             isFullScreen={true}
             onCloseFullScreen={() => setFacilityModalOpen(false)}
             onLaunch3dWalkthrough={() => {
@@ -2349,6 +2448,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             playbook={playbook}
             topologyConfig={topologyConfig}
             topologyPlan={liveTopologyPlan}
+            dealBranding={dealBranding}
             onUpdateTopologyConfig={handleUpdateTopologyConfig}
             isFullScreen={true}
             onCloseFullScreen={() => setNetworkTwinModalOpen(false)}
@@ -2384,6 +2484,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             physicalFacility={branch.physicalFacility}
             playbook={playbook}
             topologyPlan={liveTopologyPlan}
+            dealBranding={dealBranding}
             isFullScreen={true}
             onCloseFullScreen={() => setPhysical3dModalOpen(false)}
             onSwitchTo2dLayout={() => {
@@ -2397,6 +2498,13 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           />
         </div>
       )}
+      <DealBrandingAndIdentityModal
+        isOpen={brandingModalOpen}
+        branding={dealBranding}
+        onSaveBranding={handleSaveDealBranding}
+        onOpenSpecialistRoster={onOpenTeamRosterModal}
+        onClose={() => setBrandingModalOpen(false)}
+      />
     </section>
   );
 };

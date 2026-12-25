@@ -36,6 +36,8 @@ import {
   type ClusterTopologyMode,
   type ClusterTopologyPlan,
 } from '../../workflow/clusterTopologyEngine';
+import { downloadCadBlueprintPng4K } from '../../platform/export/cadBlueprintExporter';
+import type { DealBrandingAndIdentity } from '../../workflow/dealBrandingAndRosterStore';
 import type { PhysicalFacilityModel } from '../../workflow/physicalFacilityModel';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
@@ -51,6 +53,7 @@ export interface NetworkLogical3DTwinStudioProps {
   onCloseFullScreen?: () => void;
   topologyConfig?: ClusterTopologyConfig;
   topologyPlan?: ClusterTopologyPlan;
+  dealBranding?: DealBrandingAndIdentity;
   onUpdateTopologyConfig?: (patch: Partial<ClusterTopologyConfig>, changeReason?: string) => void;
   onUpdateNetworkDesign: (patch: Partial<NetworkFabricDesignInput>) => void;
   onHandoffToNetworkSpecialist?: () => void;
@@ -107,6 +110,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   onCloseFullScreen,
   topologyConfig,
   topologyPlan,
+  dealBranding,
   onUpdateTopologyConfig,
   onUpdateNetworkDesign,
   onHandoffToNetworkSpecialist,
@@ -170,6 +174,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   const [planeFilter, setPlaneFilter] = useState<PlaneFilter>('EW');
   const [colorMode, setColorMode] = useState<ColorMode>('plane_isolation');
   const [guideTab, setGuideTab] = useState<GuideTab>('none');
+  const [exportingCad, setExportingCad] = useState<boolean>(false);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('ew-pod-1');
   const [failureSimActive, setFailureSimActive] = useState<boolean>(false);
@@ -521,6 +526,48 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
     }
   };
 
+  const handleExport3dNetworkCad = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setExportingCad(true);
+    try {
+      await downloadCadBlueprintPng4K({
+        sourceCanvas: canvas,
+        meta: {
+          drawingNumber: 'DWG-03',
+          drawingTitle: graph.isDragonflyPlus
+            ? '3D Logical Network Digital Twin — HPC Dragonfly+ All-to-All Cells'
+            : '3D Logical Network Digital Twin — Multi-Tier Clos / Pod Fabric',
+          drawingSubtitle: `${effectiveTopologyPlan.effectiveModeLabel} · Active Plane: ${planeFilter}`,
+          wbsCode: 'WBS-2.3',
+          clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+          siteLabel: intakeLedger?.locationCity || 'Site TBD',
+          modeLabel: `${graph.ewBreakoutFactor}x Breakout · ${netRes.oversubscriptionLabel}`,
+          scaleLabel: '3D Isometric Logical Twin',
+          statusStamp: effectiveTopologyPlan.config.locked ? 'LOCKED' : 'PROVISIONAL',
+          keyMetricsLine1: `${effectiveTopologyPlan.totalEwSwitches} EW Sw (${effectiveTopologyPlan.ewLeafTotal} L1 · ${effectiveTopologyPlan.ewSpineTotal} L2${graph.isDragonflyPlus ? ` · 0 L3 · ${effectiveTopologyPlan.dfGlobalOpticalTrunksTotal.toLocaleString()} Global Trunks` : effectiveTopologyPlan.ewSuperSpineTotal > 0 ? ` · ${effectiveTopologyPlan.ewSuperSpineTotal} L3` : ' · 0 L3'})`,
+          keyMetricsLine2: `${effectiveTopologyPlan.totalGpus.toLocaleString()} GPUs across ${effectiveTopologyPlan.units.length} Units · ~${effectiveTopologyPlan.estimatedAllReduceOrGlobalUs} µs`,
+          annotations: [
+            `Scale-Up: ${effectiveTopologyPlan.scaleUpSummary}`,
+            `Color Mode: ${colorMode === 'medium_xray' ? 'Medium X-Ray (Cu/SMF)' : '4-Plane Isolation'}`,
+          ],
+          legendItems: [
+            { label: 'Tier 0: GPU Compute Pod / Cell', color: '#EA580C', shape: 'box' },
+            { label: 'Tier 1: L1 Rail / Local Leaf', color: '#D8522B', shape: 'box' },
+            { label: 'Tier 2: L2 Spine / Cell Spine', color: '#0F766E', shape: 'box' },
+            { label: graph.isDragonflyPlus ? 'All-to-All Global SMF Optical Trunk' : 'Tier 3: L3 Super-Spine Trunk', color: graph.isDragonflyPlus ? '#0D9488' : '#7C2D12', shape: 'line' },
+            { label: 'Pod / Rail Block / Cell Envelope', color: '#EA580C', shape: 'frame' },
+            { label: 'Storage RDMA / NS / OOB Planes', color: '#0284C7', shape: 'line', dashed: true },
+          ],
+          branding: dealBranding,
+          filenameSlug: `${dealBranding?.clientDisplayName || 'anchor'}_3d_network_logical_twin`,
+        },
+      });
+    } finally {
+      setExportingCad(false);
+    }
+  };
+
   return (
     <div
       style={{
@@ -599,6 +646,16 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
                 {t}
               </button>
             ))}
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '3px 8px', fontSize: 10.4 }}
+              disabled={exportingCad}
+              title="Download 4K (3840×2160) CAD PNG of this 3D Logical Network Twin with Legend & Title Block"
+              onClick={() => void handleExport3dNetworkCad()}
+            >
+              {exportingCad ? '⏳ 4K…' : '⬇ 4K PNG'}
+            </button>
             <button
               type="button"
               className={'shell-btn ' + (inspectorOpen ? 'primary' : '')}

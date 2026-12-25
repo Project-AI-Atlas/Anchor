@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { AiFactoryIntakeLedger } from '../../workflow/calculationLedger';
 import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEngine';
 import {
@@ -23,6 +23,12 @@ import {
   type ClusterTopologyPlan,
 } from '../../workflow/clusterTopologyEngine';
 import type { SpecialistAgentId } from '../../workflow/pursuitTypes';
+import {
+  downloadCadBlueprintPng4K,
+  downloadCadBlueprintVectorSvg,
+  type CadBlueprintMetadata,
+} from '../../platform/export/cadBlueprintExporter';
+import type { DealBrandingAndIdentity } from '../../workflow/dealBrandingAndRosterStore';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 import { ClusterTopologyLockInPanel } from './ClusterTopologyLockInPanel';
 
@@ -35,6 +41,7 @@ export interface NetworkFabricStudioProps {
   playbook?: AnchorPlaybookSet;
   topologyConfig?: ClusterTopologyConfig;
   topologyPlan?: ClusterTopologyPlan;
+  dealBranding?: DealBrandingAndIdentity;
   onUpdateTopologyConfig?: (patch: Partial<ClusterTopologyConfig>, changeReason?: string) => void;
   onUpdateNetworkDesign: (patch: Partial<NetworkFabricDesignInput>) => void;
   onHandoffToNetworkSpecialist: () => void;
@@ -70,6 +77,7 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
   playbook,
   topologyConfig,
   topologyPlan,
+  dealBranding,
   onUpdateTopologyConfig,
   onUpdateNetworkDesign,
   onHandoffToNetworkSpecialist,
@@ -120,6 +128,9 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
   );
 
   const [planeFilter, setPlaneFilter] = useState<PlaneFilterMode>('ALL');
+  const [showFabricParams, setShowFabricParams] = useState<boolean>(false);
+  const [exportingCad, setExportingCad] = useState<boolean>(false);
+  const svgDiagramRef = useRef<SVGSVGElement>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
   const [showFullSchedule, setShowFullSchedule] = useState<boolean>(false);
 
@@ -176,6 +187,48 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
     [res.cableRuns, selectedRackId]
   );
 
+  const handleExportNetworkCad = async (fmt: 'png' | 'svg') => {
+    const svg = svgDiagramRef.current;
+    if (!svg) return;
+    setExportingCad(true);
+    try {
+      const meta: CadBlueprintMetadata = {
+        drawingNumber: 'DWG-02',
+        drawingTitle: '4-Plane AI Network Fabric & Rack-to-Rack Cable Topology',
+        drawingSubtitle: `${effectiveTopoPlan.effectiveModeLabel} · ${res.scaleOutTechLabel}`,
+        wbsCode: 'WBS-2.3',
+        clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+        siteLabel: intakeLedger?.locationCity || 'Site TBD',
+        modeLabel: `${res.ewBreakoutFactor}x Breakout · ${res.oversubscriptionLabel}`,
+        scaleLabel: 'Logical-Physical Rack Schematic',
+        statusStamp: effectiveTopoPlan.config.locked ? 'LOCKED' : 'PROVISIONAL',
+        keyMetricsLine1: `${effectiveTopoPlan.totalEwSwitches} EW Sw (${effectiveTopoPlan.ewLeafTotal} L1 / ${effectiveTopoPlan.ewSpineTotal} L2${effectiveTopoPlan.isDragonflyPlus ? ' / 0 L3 DF+' : effectiveTopoPlan.ewSuperSpineTotal > 0 ? ` / ${effectiveTopoPlan.ewSuperSpineTotal} L3` : ' / 0 L3'})`,
+        keyMetricsLine2: `${res.totalCableLinearMeters.toLocaleString()} m Cable · ${res.copperSharePct}% Cu / ${res.fiberSharePct}% Fiber · ${res.totalOpticalTransceivers.toLocaleString()} Optics`,
+        annotations: [
+          `Scale-Up: ${effectiveTopoPlan.scaleUpSummary}`,
+          `Switch Cooling: ${res.switchesInSeparateAcZone ? `Separate AC Hall (${res.effectiveInterZoneCorridorM}m corridor)` : 'Inline DLC / In-Rack'}`,
+        ],
+        legendItems: [
+          { label: 'Plane 1: EW Scale-Out (Cu/SMF)', color: '#D8522B', shape: 'line' },
+          { label: 'Plane 2: Storage RDMA (A/B)', color: '#0284C7', shape: 'line', dashed: true },
+          { label: 'Plane 3: NS Border / MMR (Eth)', color: '#7C3AED', shape: 'line', dashed: true },
+          { label: 'Plane 4: OOB BMC Cat6A Copper', color: '#15803D', shape: 'line' },
+          { label: 'DLC GPU Compute Rack (Unit Tag)', color: '#D8522B', shape: 'box' },
+          { label: 'Network Spine / MMR Rack', color: '#1C1E21', shape: 'box' },
+        ],
+        branding: dealBranding,
+        filenameSlug: `${dealBranding?.clientDisplayName || 'anchor'}_2d_wired_network_topology`,
+      };
+      if (fmt === 'svg') {
+        downloadCadBlueprintVectorSvg({ sourceSvg: svg, meta });
+      } else {
+        await downloadCadBlueprintPng4K({ sourceSvg: svg, meta });
+      }
+    } finally {
+      setExportingCad(false);
+    }
+  };
+
   return (
     <div className="strategy-studio-canvas">
       {/* 0. INTERACTIVE CLUSTER BUILDING BLOCKS & LOCK-IN Q&A (ARJUN <-> VIKRAM <-> MEERA <-> SIDDHARTH) */}
@@ -210,6 +263,16 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
                 onClick={onLaunch3dLogicalTwin}
               >
                 🧊 Launch 3D Logical Network Twin
+              </button>
+            )}
+            {!res.isEdgeFleet && showFabricParams && (
+              <button
+                type="button"
+                className={'shell-btn ' + (showFabricParams ? 'primary' : '')}
+                style={{ padding: '5px 10px', fontSize: 10.8 }}
+                onClick={() => setShowFabricParams((p) => !p)}
+              >
+                {showFabricParams ? '▴ Hide Parameters' : '▾ Edit Fabric Parameters'}
               </button>
             )}
             <button
@@ -522,6 +585,25 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
                 {btn.label}
               </button>
             ))}
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '3px 8px', fontSize: 10.4 }}
+              disabled={exportingCad}
+              title="Download 4K (3840×2160) CAD PNG of fully wired rack-to-rack network diagram"
+              onClick={() => void handleExportNetworkCad('png')}
+            >
+              {exportingCad ? '⏳ 4K…' : '⬇ 4K PNG'}
+            </button>
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '3px 8px', fontSize: 10.4 }}
+              title="Download infinite-zoom Vector SVG CAD sheet of fully wired network diagram"
+              onClick={() => void handleExportNetworkCad('svg')}
+            >
+              ⬇ SVG
+            </button>
             {selectedRackId && (
               <button
                 type="button"
@@ -538,6 +620,7 @@ export const NetworkFabricStudio: React.FC<NetworkFabricStudioProps> = ({
         {/* Interactive SVG Topology Canvas */}
         <div className="network-diagram-scroll">
           <svg
+            ref={svgDiagramRef}
             width={svgLayout.width}
             height={svgLayout.height}
             viewBox={`0 0 ${svgLayout.width} ${svgLayout.height}`}

@@ -38,7 +38,13 @@ import {
   type PlacedFacilityRack,
   type TrailerClassId,
 } from '../../workflow/physicalFacilityModel';
+import {
+  downloadCadBlueprintPng4K,
+  downloadCadBlueprintVectorSvg,
+  type CadBlueprintMetadata,
+} from '../../platform/export/cadBlueprintExporter';
 import type { ClusterTopologyPlan } from '../../workflow/clusterTopologyEngine';
+import type { DealBrandingAndIdentity } from '../../workflow/dealBrandingAndRosterStore';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 
@@ -50,7 +56,9 @@ export interface FacilityLayoutStudioProps {
   physicalFacility?: PhysicalFacilityModel;
   playbook?: AnchorPlaybookSet;
   topologyPlan?: ClusterTopologyPlan;
+  dealBranding?: DealBrandingAndIdentity;
   isFullScreen?: boolean;
+  onOpenFullScreen2d?: () => void;
   onCloseFullScreen?: () => void;
   onLaunch3dWalkthrough?: () => void;
   onUpdateFacility: (
@@ -103,7 +111,9 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
   physicalFacility,
   playbook,
   topologyPlan,
+  dealBranding,
   isFullScreen = false,
+  onOpenFullScreen2d,
   onCloseFullScreen,
   onLaunch3dWalkthrough,
   onUpdateFacility,
@@ -223,6 +233,8 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
   const [showClearanceZones, setShowClearanceZones] = useState<boolean>(true);
   const [showSettingsDrawer, setShowSettingsDrawer] = useState<boolean>(false);
+  const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(!isFullScreen);
+  const [exportingCad, setExportingCad] = useState<boolean>(false);
   const [showSiteGates, setShowSiteGates] = useState<boolean>(false);
   const [showRackSpecsEditor, setShowRackSpecsEditor] = useState<boolean>(false);
   const [interactionMode, setInteractionMode] = useState<'pan' | 'move_racks'>('pan');
@@ -309,6 +321,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
   const [newObsZone, setNewObsZone] = useState<FacilityZoneId>('dlc_hall');
 
   const svgRef = useRef<SVGSVGElement>(null);
+  const landSvgRef = useRef<SVGSVGElement>(null);
   const [draggingRackId, setDraggingRackId] = useState<string | null>(null);
   const dragPreSnapshotRef = useRef<PhysicalFacilityModel | null>(null);
   const dragOffsetRef = useRef<{ dxM: number; dyM: number }>({ dxM: 0, dyM: 0 });
@@ -652,6 +665,59 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
     );
   };
 
+  const build2dCadMetadata = (): CadBlueprintMetadata => {
+    const isLand = subView === 'mdc_land';
+    return {
+      drawingNumber: isLand ? 'DWG-01B' : 'DWG-01A',
+      drawingTitle: isLand
+        ? 'MDC Campus Land Master Plan & MEP Utility Yard'
+        : isMdc
+          ? 'Modular Data Center (MDC) Container & Rack Floor Plan'
+          : 'Brick & Mortar Data Hall & Rack Layout Blueprint',
+      drawingSubtitle: isLand
+        ? 'Plot Setbacks, 6m Fire Loop, MEP Cooling/Power Yard & Admin/Staging Block'
+        : '0.6m Tile Grid · Proportional Cabinets · Perimeter PACs & 1.0m Service Aisles',
+      wbsCode: 'WBS-3.1',
+      clientName: dealBranding?.clientDisplayName || strategyPhysics.clientName || 'AI Factory Deal',
+      siteLabel: intakeLedger?.locationCity || 'Site TBD',
+      modeLabel: fac.enclosureMode.replace(/_/g, ' ').toUpperCase(),
+      scaleLabel: isLand ? 'NTS (Plot Envelope)' : `1:50 (${effectiveZoomPct}% View)`,
+      statusStamp: evalRes.overflowRackCount === 0 && evalRes.collisionCount === 0 ? 'LOCKED' : 'PROVISIONAL',
+      keyMetricsLine1: `${evalRes.fittedDay1Racks}/${evalRes.totalRequiredDay1Racks} IT Racks Fit · ${evalRes.perimeterPacCount} PACs · ${evalRes.floorCduCount} Floor CDUs`,
+      keyMetricsLine2: `${evalRes.effectiveSlabLoadKgPerM2.toLocaleString()} kg/m² · ${evalRes.verticalStackAvailableM}m H · ${net.copperSharePct}% Cu / ${net.fiberSharePct}% Fiber`,
+      annotations: [
+        topologyPlan ? `Cluster Topology: ${topologyPlan.effectiveModeLabel}` : 'Facility Plan',
+        `Aisle Clearances: 1.0m Front/Rear · Slab: ${evalRes.effectiveSlabLoadKgPerM2.toLocaleString()} kg/m²`,
+      ],
+      legendItems: [
+        { label: 'DLC Compute Rack (0.9×1.2m)', color: '#D8522B', shape: 'box' },
+        { label: 'Network Switch Rack (0.8×1.2m)', color: '#0284C7', shape: 'box' },
+        { label: 'Storage Rack (0.8×1.2m)', color: '#7C3AED', shape: 'box' },
+        { label: 'Perimeter PAC / CRAH (2.2×1.0m)', color: '#0891B2', shape: 'box' },
+        { label: 'MMR Border Rack (0.6×1.0m)', color: '#D97706', shape: 'box' },
+        { label: 'Cold/Hot Service Aisle (1.0m)', color: '#38BDF8', shape: 'frame' },
+      ],
+      branding: dealBranding,
+      filenameSlug: `${dealBranding?.clientDisplayName || 'anchor'}_${isLand ? 'mdc_land_plan' : '2d_hall_blueprint'}`,
+    };
+  };
+
+  const handleExport2dCad = async (fmt: 'png' | 'svg') => {
+    const targetSvg = subView === 'mdc_land' ? landSvgRef.current : svgRef.current;
+    if (!targetSvg) return;
+    setExportingCad(true);
+    try {
+      const meta = build2dCadMetadata();
+      if (fmt === 'svg') {
+        downloadCadBlueprintVectorSvg({ sourceSvg: targetSvg, meta });
+      } else {
+        await downloadCadBlueprintPng4K({ sourceSvg: targetSvg, meta });
+      }
+    } finally {
+      setExportingCad(false);
+    }
+  };
+
   return (
     <div
       style={{
@@ -666,7 +732,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
       {/* PINNED STICKY TOP TOOLBAR — ALWAYS VISIBLE (NEVER SCROLLS AWAY!) */}
       <div
         style={{
-          position: 'sticky',
+          position: isFullScreen ? 'sticky' : 'static',
           top: 0,
           zIndex: 25,
           background: '#FFFFFF',
@@ -742,29 +808,66 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-            {onLaunch3dWalkthrough && (
+            {!isFullScreen && onOpenFullScreen2d && (
               <button
                 type="button"
                 className="shell-btn primary"
-                style={{ padding: '4px 9px', fontSize: 10.8 }}
+                style={{ padding: '4px 9px', fontSize: 10.6 }}
+                onClick={onOpenFullScreen2d}
+              >
+                ⛶ Full-Screen 2D
+              </button>
+            )}
+            {isFullScreen && onLaunch3dWalkthrough && (
+              <button
+                type="button"
+                className="shell-btn primary"
+                style={{ padding: '4px 9px', fontSize: 10.6 }}
                 onClick={onLaunch3dWalkthrough}
               >
-                🏢 3D Walkthrough (6ft Human)
+                🏢 3D Walkthrough
               </button>
             )}
             <button
               type="button"
+              className="shell-btn"
+              style={{ padding: '4px 8px', fontSize: 10.4 }}
+              disabled={exportingCad}
+              title="Download 4K (3840×2160) print-ready CAD Blueprint PNG with border, legend & dual-logo title block"
+              onClick={() => void handleExport2dCad('png')}
+            >
+              {exportingCad ? '⏳ 4K…' : '⬇ 4K PNG'}
+            </button>
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '4px 8px', fontSize: 10.4 }}
+              title="Download infinite-zoom Vector SVG CAD Sheet with border, legend & title block"
+              onClick={() => void handleExport2dCad('svg')}
+            >
+              ⬇ SVG
+            </button>
+            <button
+              type="button"
               className={'shell-btn ' + (showSettingsDrawer ? 'accent' : '')}
-              style={{ padding: '4px 9px', fontSize: 10.8 }}
+              style={{ padding: '4px 8px', fontSize: 10.4 }}
               onClick={() => setShowSettingsDrawer((s) => !s)}
             >
-              ⚙ {showSettingsDrawer ? 'Hide Settings' : 'Hall / CDU / Trailer Settings'}
+              ⚙ {showSettingsDrawer ? 'Hide' : 'Settings'}
+            </button>
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '4px 8px', fontSize: 10.4 }}
+              onClick={() => setControlsCollapsed((c) => !c)}
+            >
+              {controlsCollapsed ? '▾ Tools & KPIs' : '▴ Hide Tools'}
             </button>
             {onHandoffToMdcSpecialist && (
               <button
                 type="button"
                 className="shell-btn accent"
-                style={{ padding: '4px 9px', fontSize: 10.8 }}
+                style={{ padding: '4px 8px', fontSize: 10.4 }}
                 onClick={onHandoffToMdcSpecialist}
               >
                 🎙 Siddharth
@@ -774,7 +877,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
         </div>
 
         {/* Row 2 (Only in 2D Canvas View): Always-Visible Zoom (- / % / + / Fit), Pan vs Move, Undo/Redo, Auto-Refit */}
-        {subView === 'rack_floor' && (
+        {subView === 'rack_floor' && !controlsCollapsed && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', paddingTop: 5, borderTop: '1px solid #F1EFE9' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
               {/* Zoom In / Zoom Out / Fit to Screen */}
@@ -907,8 +1010,9 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
       </div>
 
       {/* SCROLLABLE WORKSPACE BODY */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'grid', gap: 10, padding: isFullScreen ? '0 12px 16px' : 0 }}>
-        {/* Compact Status KPI Strip */}
+      <div style={{ flex: isFullScreen ? 1 : undefined, minHeight: 0, overflowY: isFullScreen ? 'auto' : 'visible', display: 'grid', gap: 10, padding: isFullScreen ? '0 12px 16px' : 0 }}>
+        {/* Compact Status KPI Strip (collapsible to maximize blueprint real estate!) */}
+        {!controlsCollapsed && (
         <div className="studio-kpi-strip">
           <div className="studio-kpi-box">
             <span className="mono-tag">FLOOR FIT &amp; PERIMETER PACs</span>
@@ -960,6 +1064,8 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
             </span>
           </div>
         </div>
+
+        )}
 
         {/* Collapsible Hall / CDU / Trailer / Obstructions Settings Drawer */}
         {showSettingsDrawer && (
@@ -1237,7 +1343,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
                 width: '100%',
                 overflow: 'auto',
                 WebkitOverflowScrolling: 'touch',
-                maxHeight: isFullScreen ? 'calc(100vh - 280px)' : 520,
+                maxHeight: isFullScreen ? 'calc(100vh - 210px)' : '68vh',
                 background: '#FAF8F3',
                 borderRadius: 10,
                 border: '1px solid var(--anvaya-border)',
@@ -1733,7 +1839,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
             </div>
 
             <div style={{ overflowX: 'auto' }}>
-              <svg width="100%" viewBox="0 0 640 220" style={{ display: 'block', maxWidth: 820, margin: '0 auto', background: '#FAF8F3', borderRadius: 10, border: '1px solid var(--anvaya-border)' }}>
+              <svg ref={landSvgRef} width="100%" viewBox="0 0 640 220" style={{ display: 'block', maxWidth: 820, margin: '0 auto', background: '#FAF8F3', borderRadius: 10, border: '1px solid var(--anvaya-border)' }}>
                 <rect x={14} y={14} width={612} height={192} rx={8} fill="#E2E8F0" stroke="#475569" strokeWidth={2} />
                 <text x={24} y={28} fontSize={9.5} fontWeight={700} fill="#334155" fontFamily="monospace">
                   GROSS PLOT: {fac.mdcLand.landLengthM}m × {fac.mdcLand.landWidthM}m ({mdcLandEval.grossLandAreaM2.toLocaleString()} m² / {mdcLandEval.grossLandAcres} ac) · {fac.mdcLand.perimeterFireRoadM}m Fire/Truck Road

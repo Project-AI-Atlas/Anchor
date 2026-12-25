@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 20.1)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 20.2)
 
 Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alignment before Wave D Commercials: Step 2B-3 split cleanly into Step 2B-3A [3-Mode Interactive Pod/SU/Dragonfly+ Cells, Mid-Pursuit Reiteration, Agent Choreography, 2D/3D Pod-Cell Sync & International Accent Mirroring] + Step 2B-3B [4K CAD Diagram Exporter, Per-Deal Client Logo, Editable Names for ALL Agents & Collapsible Right-Side Wave Controls]; Added Step 2C [Deep Storage WBS-2.2, Standard Software/Platform WBS-3.2, Performance & Benchmarking WBS-3.3, Implementation/Managed Services WBS-3.4, Full Specialist Deep-Dives & Unified Pursuit Notes/Sketch/Pending/Feedback Hub]; Phase B5 covers Wave D Commercials WBS-4.1 + Always-Available CoS Living Solution Document [.docx + Print-PDF] + .pptx & .xlsx Export Factory)
 
@@ -54,14 +54,14 @@ Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alig
   - **3D Network Logical Twin:** Morph cleanly between framed **Clos Pod / SU Enclosures** (printing exact `GPUs · Racks · L1 · L2` per Pod/SU) and a **3D All-to-All Dragonfly+ Cell Ring** (showing local bipartite Leaf+Spine cells + sweeping global optical trunks, zero L3 tier).
   - **2D Wired Network & 2D/3D Physical Hall/MDC:** Group racks visually by Pod/SU/Cell badges (`POD-1`, `CELL-1`) and align contiguous rows or MDC container bays per Pod/Cell to minimize cross-container cabling.
 
-### Step 2B-3B — High-Res 4K CAD Diagram Downloads, Client Logo, Editable Names for ALL Agents & Wave Panel UX Declutter
-- [ ] **On-Demand 4K Engineering Diagram Exporter (`4K PNG 3840×2160` + `Vector SVG`):**
+### Completed — Step 2B-3B: High-Res 4K CAD Diagram Downloads, Dual Logos, All-Agent Names & Wave Panel UX Declutter
+- [x] **On-Demand 4K Engineering Diagram Exporter (`4K PNG 3840×2160` + `Vector SVG`):** (`cadBlueprintExporter.ts` wired to all 4 visual studios: `DWG-01A/B` 2D Hall & MDC Land, `DWG-02` 2D Wired Network, `DWG-03` 3D Network Twin, `DWG-04` 3D Hall/MDC)
   - Instant **`⬇ Export Drawing`** button on all 4 visual studios (`2D Hall/Land`, `2D Fully Wired Network`, `3D Network Twin`, `3D Hall/MDC Walkthrough`).
   - Offscreen CAD Sheet Composer producing pure-white (`#FFFFFF`) high-detail engineering drawings with double-line zone border (`A–D` / `1–6`), expanded annotations & dimensions, bottom-left **Legend Box**, and bottom-right **Engineering Title Block** (Our Logo, Client Logo, Deal/Site, Drawing #, Key Metrics, Scale, Version, Date, `PROVISIONAL / LOCKED` stamp) — directly reusable inside Phase B5 `.docx` & `.pptx` exports.
-- [ ] **Per-Deal Client Logo Capture & Editable Names for ALL Agents:**
+- [x] **Per-Deal Client Logo Capture & Editable Names for ALL Agents:** (`dealBrandingAndRosterStore.ts` + `DealBrandingAndIdentityModal.tsx`: Our Corporate Logo + Per-Deal Client Logo + Title Block Metadata + editable Principal Advisor & CoS names linked directly to 11-Specialist Team Roster)
   - Add per-deal **Client Logo** uploader (PNG/JPG/SVG stored per deal in IndexedDB) alongside existing corporate logo (`BrandLogoVault`).
   - Extend **`👥 Team Roster`** so **every agent** — including **Principal Advisor** (default Maitreyi) and **Chief of Staff (`CoS`)** in addition to all 11 specialists — has an editable name propagating across UI, voice prompts, and document chapter ownership.
-- [ ] **Right-Side Wave Panel UX Declutter (`▴ Collapse / ▾ Expand Controls`):**
+- [x] **Right-Side Wave Panel UX Declutter (`▴ Collapse / ▾ Expand Controls`):** (collapsible Governance/Stage Header bar, non-sticky scrollable inline `FacilityLayoutStudio` with compact `▾ Tools & KPIs` default & duplicate 3D button removed, collapsible 12-field Network Parameters grid; *Pending 2-file voice micro-patch on `liveVoiceAdapter.ts` [Vikram intermittent stutter] & `geoVoiceLocale.ts` [French native-accent mirroring] once uploaded*)
   - Add clean expand/collapse toggles on the Stage Action Bar and studio parameter panels across Wave A, B1, B2, and C so locked parameter grids fold out of the way, giving generous breathing room to KPIs, diagrams, and specialist deep dives.
 
 ---
