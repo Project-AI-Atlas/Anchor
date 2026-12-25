@@ -32,6 +32,7 @@ import {
   type TrailerClassId,
 } from './physicalFacilityModel';
 import { evaluateMdcDeepEngineering, loadMdcDeepConfig } from './mdcDeepEngineeringEngine';
+import { evaluateStorageDeepEngineering, loadStorageDeepConfig } from './storageDeepEngineeringEngine';
 import {
   createDefaultSiteMdcInput,
   evaluateSiteThermalAndPue,
@@ -210,6 +211,18 @@ export function buildLiveTelemetryDigest(
       });
       return `${siteEval.siteProfile.displayName} (Elev ${siteEval.effectiveElevationMeters}m, ASHRAE 0.4% ${siteEval.effectiveDesignDryBulbC}C DB / ${siteEval.effectiveDesignWetBulbC}C WB, ${siteEval.siteProfile.seismicZone}, ${siteEval.freeCoolingHoursPct}% Free Cooling) | Expected PUE=${c.effectivePueRatio} vs Site-Engineered Annual PUE=${siteEval.engineeredAnnualPue} (Peak ${siteEval.engineeredPeakSummerPue})${siteEval.pueDriftExceedsThreshold ? ` [PUE DRIFT ALERT: ${siteEval.recommendationHeadline} — Ask user whether to keep Expected PUE or adopt Site-Engineered PUE!]` : ''}`;
     })()}.`,
+    `DEEP STORAGE & PARALLEL FILESYSTEM (WBS-2.2 · MEERA): ${(() => {
+      const stoDeep = evaluateStorageDeepEngineering({
+        strategyPhysics: branch.strategyPhysics,
+        computeDesign: csInput,
+        intakeLedger: ledger,
+        config: loadStorageDeepConfig(branch.branchId),
+      });
+      const stoInc = stoDeep.inconsistencies
+        .map((x) => `[${x.severity.toUpperCase()}: ${x.title}]`)
+        .join(' ; ');
+      return `${stoDeep.headlineSummary} | Protection=${stoDeep.protectionLabel} | Per-Pod=${stoDeep.perPodStripingSummary} | License=${stoDeep.licenseSummary}${stoInc ? ` | STORAGE CHECKS: ${stoInc}` : ''}`;
+    })()}.`,
     `DEEP MDC / DC ELECTRICAL SLD, WATER LOOP, CONTAINER & INCONSISTENCY ENGINE (WBS-3.1): ${(() => {
       const mdcDeep = evaluateMdcDeepEngineering({
         strategyPhysics: branch.strategyPhysics,
@@ -228,7 +241,7 @@ export function buildLiveTelemetryDigest(
       const incTxt = mdcDeep.inconsistencies
         .map((x) => `[${x.severity.toUpperCase()}: ${x.title} -> Ask: ${x.questionForUser}]`)
         .join(' ; ');
-      return `SLD & UPS: ${el.uptimeTierLabel} (${el.redundancyLabel}), ${el.htSwitchgearSummary}, ${el.transformerCountTotal}x${el.transformerRatingKva}kVA Tx, ${el.mainLtPccAmpRating}A PCC (${el.acbIncomerCount} ACBs, ${el.atsSyncPanelCount} ATS/Sync), ${el.dgCountTotal}x${el.dgUnitRatingKva}kVA DGs + Bulk Diesel ${el.dieselBulkStockLiters.toLocaleString()}L (${el.dieselBulkTankCount}x${el.dieselTankUnitLiters}L PESO bunded tanks, ${mdcDeep.config.dieselAutonomyHours}h @ ${el.dieselBurnLitersPerHour}L/h), UPS=${el.upsCountTotal}x${el.upsUnitRatingKva}kVA (${el.upsInternalModulesPerFrame}, ${el.upsEfficiencyPct}% eff, ${el.upsInputPfAndThdi}, ${el.upsBypassTopology}, Battery ${el.batteryEnergyKwh}kWh ${mdcDeep.config.batteryChemistry} @ ${el.batteryDcBusVoltageV}VDC / ${el.batteryCabinetCount} cabs, ${el.batterySafetyAndVentilation}, UPS Room Heat ${el.upsRoomHeatRejectionKw}kW -> ${el.upsRoomDedicatedCracCount} CRACs), ${el.distributionSummary}, ${el.dualRpduCount} Dual A+B rPDUs | WATER LOOP & PUMPS: ${th.plantLabel}, ${th.coolingPlantUnitCount}x${(th.coolingPlantUnitKw / 1000).toFixed(1)}MW coolers, Primary Pumps=${th.primaryPumpDutyCount}+${th.primaryPumpStandbyCount} (${th.totalPrimaryFlowM3PerHr} m3/h @ ${th.primaryPumpHeadBar} bar, ${th.primaryPumpMotorKwTotal}kW VFD), Buffer Tank=${th.bufferTankLiters}L (${th.bufferRideThroughMin}min flywheel), Makeup Water Storage=${th.makeupWaterStorageM3}m3 (${th.makeupWaterTankCount}x${th.makeupWaterTankUnitM3}m3 tanks, ${th.dailyWaterMakeupM3} m3/day), Piping=${th.headerPipeDnLabel} SS316L (${th.pipeVelocityMps} m/s, ${th.glycolSolutionLiters}L PG, 25um filter, ${th.leakDetectionRopeMeters}m leak rope) | VESDA FIRE & IBMS: ${fi.vesdaDetectorCount}x VESDA-E (${fi.vesdaCapillaryPoints} pts, ${fi.vesdaZoneCoverage}), ${fi.cleanAgentCylinderCount}x${fi.cleanAgentCylinderUnitKg}kg Novec 1230 (${fi.cleanAgentMassKg}kg @ ${fi.cleanAgentDesignConcPct}% for ${fi.protectedVolumeM3}m3, ${fi.dischargeAndInterlockSpec}), IBMS/EPMS=${fi.ibmsTotalIoPoints} I/O pts (${fi.epmsMeteredPoints} power meters, ${fi.tempHumiditySensorCount} T/RH probes, ${fi.leakRopeZoneCount} leak zones, ${fi.ibmsGatewaySpec}), Security=${fi.cctvCameraCount} 4K CCTV + ${fi.accessControlDoors} 2FA biometric doors | CONTAINER & UNDER-FLOOR: ${ct.scopeLabel}, ${ct.moduleOuterDimensionsM}, ${ct.structuralFrameSpec}, ${ct.wallRoofPanelSpec}, ${ct.fireResistanceRating}, ${ct.plinthFoundationSpec}, ${ct.falseFloorSpec}, ${ct.underFloorPlenumSpec} | CLOSED-LOOP PUE FEEDBACK: Assumed ${pf.assumedContractualPue} vs Bottom-Up ${pf.bottomUpEngineeredPue} (Delta IT=${pf.savedItPowerKw}kW => Option 1: +${pf.potentialExtraRacks} racks/+${pf.potentialExtraGpus} GPUs OR Option 2: downsize plant to ${pf.downsizedFacilityMwIfGpusFixed}MW)${incTxt ? ` | ACTIVE INCONSISTENCIES TO FLAG TO USER: ${incTxt}` : ''}`;
+      return `SLD & UPS: ${el.uptimeTierLabel} (${el.redundancyLabel}), ${el.htSwitchgearSummary}, ${el.transformerCountTotal}x${el.transformerRatingKva}kVA Tx, ${el.mainLtPccAmpRating}A PCC (${el.acbIncomerCount} ACBs, ${el.atsSyncPanelCount} ATS/Sync), ${el.dgCountTotal}x${el.dgUnitRatingKva}kVA DGs + Bulk Diesel ${el.dieselBulkStockLiters.toLocaleString()}L (${el.dieselBulkTankCount}x${el.dieselTankUnitLiters}L PESO bunded tanks, ${mdcDeep.config.dieselAutonomyHours}h @ ${el.dieselBurnLitersPerHour}L/h), UPS=${el.upsCountTotal}x${el.upsUnitRatingKva}kVA (${el.upsInternalModulesPerFrame}, ${el.upsEfficiencyPct}% eff, ${el.upsInputPfAndThdi}, ${el.upsBypassTopology}, Battery ${el.batteryEnergyKwh}kWh ${mdcDeep.config.batteryChemistry} @ ${el.batteryDcBusVoltageV}VDC / ${el.batteryCabinetCount} cabs, ${el.batterySafetyAndVentilation}, UPS Room Heat ${el.upsRoomHeatRejectionKw}kW -> ${el.upsRoomDedicatedCracCount} CRACs), ${el.distributionSummary}, ${el.dualRpduCount} Dual A+B rPDUs | WATER LOOP & PUMPS: ${th.plantLabel}, ${th.coolingPlantUnitCount}x${(th.coolingPlantUnitKw / 1000).toFixed(1)}MW coolers, Primary Pumps=${th.primaryPumpDutyCount}+${th.primaryPumpStandbyCount} (${th.totalPrimaryFlowM3PerHr} m3/h @ ${th.primaryPumpHeadBar} bar, ${th.primaryPumpMotorKwTotal}kW VFD), Buffer Tank=${th.bufferTankLiters}L (${th.bufferRideThroughMin}min flywheel), Makeup Water Storage=${th.makeupWaterStorageM3}m3 (${th.makeupWaterTankCount}x${th.makeupWaterTankUnitM3}m3 tanks, ${th.dailyWaterMakeupM3} m3/day), Piping=${th.headerPipeDnLabel} SS316L (${th.pipeVelocityMps} m/s, ${th.glycolSolutionLiters}L PG, 25um filter, ${th.leakDetectionRopeMeters}m leak rope) | VESDA FIRE & IBMS: ${fi.vesdaDetectorCount}x VESDA-E (${fi.vesdaCapillaryPoints} pts, ${fi.vesdaZoneCoverage}), ${fi.cleanAgentCylinderCount}x${fi.cleanAgentCylinderUnitKg}kg Novec 1230 (${fi.cleanAgentMassKg}kg @ ${fi.cleanAgentDesignConcPct}% for ${fi.protectedVolumeM3}m3, ${fi.dischargeAndInterlockSpec}), IBMS/EPMS=${fi.ibmsTotalIoPoints} I/O pts (${fi.epmsMeteredPoints} power meters, ${fi.tempHumiditySensorCount} T/RH probes, ${fi.leakRopeZoneCount} leak zones, ${fi.ibmsGatewaySpec}), Security=${fi.cctvCameraCount} 4K CCTV + ${fi.accessControlDoors} 2FA biometric doors | ACOUSTIC SHIELD: ${mdcDeep.acoustic.tierLabel} (${mdcDeep.acoustic.boundaryDbaAt10m} dBA @ 10m vs ${mdcDeep.acoustic.boundaryLimitDba} dBA limit, ${mdcDeep.acoustic.compliant ? 'COMPLIANT' : 'EXCEEDS LIMIT'}, +${mdcDeep.acoustic.acousticPuePenalty} PUE, Wall=${mdcDeep.acoustic.hasPerimeterBarrierWall ? '4.5m Perimeter Barrier ON' : 'OFF'}) | CONTAINER & UNDER-FLOOR: ${ct.scopeLabel}, ${ct.moduleOuterDimensionsM}, ${ct.structuralFrameSpec}, ${ct.wallRoofPanelSpec}, ${ct.fireResistanceRating}, ${ct.plinthFoundationSpec}, ${ct.falseFloorSpec}, ${ct.underFloorPlenumSpec} | CLOSED-LOOP PUE FEEDBACK: Assumed ${pf.assumedContractualPue} vs Bottom-Up ${pf.bottomUpEngineeredPue} (Delta IT=${pf.savedItPowerKw}kW => Option 1: +${pf.potentialExtraRacks} racks/+${pf.potentialExtraGpus} GPUs OR Option 2: downsize plant to ${pf.downsizedFacilityMwIfGpusFixed}MW)${incTxt ? ` | ACTIVE INCONSISTENCIES TO FLAG TO USER: ${incTxt}` : ''}`;
     })()}.`,
   ].join(' ');
 }
@@ -1081,4 +1094,66 @@ export function formatMdcDeepSpecsForTool(
     return `[MDC CONTAINER STRUCTURE & UNDER-FALSE-FLOOR — DWG-06]: ${ct.scopeLabel} · ${ct.moduleOuterDimensionsM} · Loaded Weight ~${ct.moduleWeightLoadedTons} T | Frame=${ct.structuralFrameSpec} | Panels=${ct.wallRoofPanelSpec} (${ct.fireResistanceRating}, ${ct.ingressProtection}) | Seismic & Roof=${ct.seismicDesignSpec} · ${ct.windAndRainRoofSpec} | Plinth=${ct.plinthFoundationSpec} | False Floor=${ct.falseFloorSpec} (Active Rack Load ${ct.floorLoadKgPerM2} kg/m²) | Under-Floor Plenum=${ct.underFloorPlenumSpec} | Overhead Trays=${ct.overheadTraySegregationSpec}.`;
   }
   return res.headlineSummary;
+}
+
+
+/**
+ * Universal On-Demand Spec Reader across ALL 4 Infrastructure Pillars (Compute, Storage, Network, MDC/DC)
+ * so Arjun, Meera, Vikram, and Siddharth all share the exact same deterministic read-tool architecture.
+ */
+export function formatInfraSpecsForTool(
+  branch: PursuitBranchPayload,
+  domain: string,
+  topic = 'all'
+): string {
+  const d = (domain || 'mdc').toLowerCase();
+  const t = (topic || 'all').toLowerCase();
+  const ledger =
+    branch.intakeLedger ?? createEmptyIntakeLedger(branch.strategy.clientName, 'ai_factory');
+  const csIn =
+    branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics);
+  const netIn =
+    branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics);
+  const fac = branch.physicalFacility ?? createDefaultPhysicalFacilityModel();
+
+  if (d.includes('stor') || d.includes('2.2') || d.includes('meera')) {
+    const sto = evaluateStorageDeepEngineering({
+      strategyPhysics: branch.strategyPhysics,
+      computeDesign: csIn,
+      intakeLedger: ledger,
+      config: loadStorageDeepConfig(branch.branchId),
+    });
+    const inc = sto.inconsistencies.map((i) => `${i.title} -> Ask: ${i.questionForUser}`).join(' | ');
+    return `[INFRA STORAGE SPECS — WBS-2.2 · DWG-09]: Filesystem=${sto.profile.label} | Protection=${sto.protectionLabel} | Capacity=${sto.hotTierUsablePb} PB Hot Usable (${sto.hotTierRawPb} PB Raw) + ${sto.warmLakeUsablePb} PB Warm Lake (${sto.warmLakeRawPb} PB Raw) = ${sto.totalUsablePb} PB Usable / ${sto.totalRawPb} PB Raw | Throughput=${sto.deliveredHotReadGbPerSec.toLocaleString()} GB/s Read / ${sto.deliveredHotWriteGbPerSec.toLocaleString()} GB/s Write (${sto.bandwidthPerGpuGbPerSec} GB/s/GPU) | Checkpoint=${sto.estimatedCheckpointSizeTb} TB in ${sto.actualCheckpointWriteSec}s (${sto.checkpointOverheadPct}% overhead @ ${sto.config.checkpointIntervalMin}m interval) | Hardware=${sto.hotNvmeNodeCount} Hot NVMe + ${sto.warmObjectNodeCount} Object Nodes across ${sto.totalStorageRackCount}× 42U AC Racks (${sto.totalStorageItKw} kW IT) | Network=${sto.totalStorageRdmaPorts}× ${sto.rdmaPortSpeedGbps}G RDMA Ports (${sto.perPodStripingSummary}) | License=${sto.licenseSummary}${inc ? ` | CHECKS: ${inc}` : ''}.`;
+  }
+
+  if (d.includes('comp') || d.includes('2.1') || d.includes('arjun')) {
+    const cs = evaluateComputeStorageDesign(branch.strategyPhysics, csIn, ledger);
+    const ev = evaluateCalculationLedger(ledger);
+    const wholeRacks = ev.computed?.wholeRacks ?? cs.totalComputeRacks;
+    const totalGpus = ev.computed?.totalGpus ?? (wholeRacks * (ledger.gpusPerRack ?? 80));
+    return `[INFRA COMPUTE SPECS — WBS-2.1]: Accelerator=${ledger.acceleratorLabel || csIn.rackArchitecture} | Compute Racks=${wholeRacks} (${totalGpus.toLocaleString()} GPUs @ ${ledger.gpusPerRack ?? 80} GPUs/rack, ${ledger.kwPerRack ?? 265} kW/rack) | Compute IT Power=${cs.totalComputeItKw.toLocaleString()} kW | Compute NICs=${cs.totalComputeNicPorts.toLocaleString()} | In-Rack Switch Mounting=${fac.inRackSwitchMode} | Cooling=${ev.computed?.coolingClass || 'Direct Liquid Cooling (DLC W40)'}.`;
+  }
+
+  if (d.includes('net') || d.includes('2.3') || d.includes('vikram')) {
+    const net = evaluateNetworkFabricDesign(branch.strategyPhysics, csIn, netIn, ledger, fac);
+    return `[INFRA NETWORK SPECS — WBS-2.3 · DWG-02/03]: ${net.headlineSummary} | Breakout=${net.ewBreakoutFactor}x (${net.ewUsableLogicalPortsPerSwitch} usable ports/sw, ${net.ewTierCount}-tier) | Copper=${net.totalCopperCables} (${net.copperSharePct}%) / Fiber=${net.totalFiberCables} (${net.fiberSharePct}%) | Linear Cable=${net.totalCableLinearMeters.toLocaleString()} m | Length Matrix=[${formatCableLengthMatrixText(net)}] | Transceivers=${net.switchSideOpticalTransceivers} Switch-Finned + ${net.hostSideOpticalTransceivers} Host-Flat-Top + ${net.sparesOpticalTransceivers} Spares | Power=${net.totalNetworkPowerKw} kW (Optics=${net.opticsAndCablePowerKw} kW).`;
+  }
+
+  // Default: MDC/DC (including new Acoustic Shield topic!)
+  if (t.includes('acoust') || t.includes('noise') || t.includes('dba') || t.includes('decibel')) {
+    const res = evaluateMdcDeepEngineering({
+      strategyPhysics: branch.strategyPhysics,
+      computeDesign: csIn,
+      networkDesign: netIn,
+      intakeLedger: ledger,
+      physicalFacility: fac,
+      siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+      config: loadMdcDeepConfig(branch.branchId),
+    });
+    const ac = res.acoustic;
+    return `[MDC ACOUSTIC SHIELD & NOISE SPECS — WBS-3.1]: Tier=${ac.tierLabel} | Unmitigated Yard Source=${ac.unmitigatedSourceDba} dBA -> Attenuation=-${ac.attenuationDb} dB -> Boundary @ 10m=${ac.boundaryDbaAt10m} dBA vs Limit ${ac.boundaryLimitDba} dBA (${ac.compliant ? 'COMPLIANT' : 'EXCEEDS LIMIT'}) | PUE Impact=+${ac.acousticPuePenalty} (Eng. PUE=${res.pueFeedback.bottomUpEngineeredPue}) | Yard Footprint Adder=+${ac.yardFootprintAdderPct}% | Barrier Wall=${ac.barrierWallSpec} | Equipment Mitigation=${ac.equipmentMitigationSpec}.`;
+  }
+
+  return formatMdcDeepSpecsForTool(branch, t);
 }

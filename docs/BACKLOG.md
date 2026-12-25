@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 22.0)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 23.0)
 
 Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alignment before Wave D Commercials: Step 2B-3 split cleanly into Step 2B-3A [3-Mode Interactive Pod/SU/Dragonfly+ Cells, Mid-Pursuit Reiteration, Agent Choreography, 2D/3D Pod-Cell Sync & International Accent Mirroring] + Step 2B-3B [4K CAD Diagram Exporter, Per-Deal Client Logo, Editable Names for ALL Agents & Collapsible Right-Side Wave Controls]; Added Step 2C [Deep Storage WBS-2.2, Standard Software/Platform WBS-3.2, Performance & Benchmarking WBS-3.3, Implementation/Managed Services WBS-3.4, Full Specialist Deep-Dives & Unified Pursuit Notes/Sketch/Pending/Feedback Hub]; Phase B5 covers Wave D Commercials WBS-4.1 + Always-Available CoS Living Solution Document [.docx + Print-PDF] + .pptx & .xlsx Export Factory)
 
@@ -84,9 +84,16 @@ Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alig
 
 ---
 
-## 5. Pending Queue — Drop 3C: Phase B4 Step 2C (Remaining Engineering Studios, Complete Deep Dives & Unified Notes/Sketch/Pending Hub — Pre-Commercial Gate)
+## 5. Restructured Domain Pillar Execution Queue (Vision & Strategy → Infrastructure [COMPLETE] → Software/Use Cases/Opt → Benchmarks/Services → Analytical Workbench → Finance & CoS Factory)
 
-- [ ] **Deep Storage & Parallel Filesystem Studio (`WBS-2.2` · Meera):**
+### Completed — Infra Completion & Pillar Shell Restructure (Step 1):
+- [x] **Two-Level Executive Pillar Shell (`PursuitCoordinationWorkspace.tsx`):** Reorganized workspace into **Vision & Strategy** (Umbrella) + Big Domain Blocks (**Infrastructure** drilling cleanly into `Compute 2.1 | Storage 2.2 | Network 2.3 | MDC/DC 3.1`, **Optimization**, **Software**, **Use Cases**, **Benchmarks**, **Services**, **Finance**, **Workbench & Dossier**).
+- [x] **Deep Storage & Parallel Filesystem Studio (`WBS-2.2` · Meera — `storageDeepEngineeringEngine.ts`, `StorageDeepEngineeringStudio.tsx`):** Interactive filesystem selector (`WEKA`, `VAST Data`, `DDN EXAScaler / Lustre`, `IBM Spectrum Scale`, `Ceph + MinIO`), Raw-to-Usable RAID/EC overhead, checkpoint burst GB/s vs. write window, per-Pod GPUDirect RDMA striping, 4K CAD `DWG-09` export, and hardware/software licensing BOM.
+- [x] **Optional MDC Acoustic Shield & Noise Mitigation (`WBS-3.1` · Siddharth — `mdcDeepEngineeringEngine.ts`, `MdcDeepEngineeringStudio.tsx`, `PhysicalFacility3DWalkthroughStudio.tsx`):** Selectable `Standard (≤75 dBA)` / `Enhanced Louvers & Isolators (≤65 dBA)` / `Full 4.5m Perimeter Acoustic Shield Wall (≤55 dBA)` with live boundary dBA compliance alerts, PUE penalty integration, yard footprint adder, and 3D perimeter acoustic barrier wall rendering.
+- [x] **Universal Context-to-Screen, On-Demand Spec Tool (`get_infra_engineering_specs`) & Last-Touch Checkpoint Across ALL 4 Infrastructure Pillars:** Uniform real-time speech/narrative routing and zero-preamble checkpoint continuity across Maitreyi, Arjun, Meera, Vikram, and Siddharth.
+
+### Pending — Step 2 (Software, Use Cases & Deep Optimization):
+- [x] **Deep Storage & Parallel Filesystem Studio (`WBS-2.2` · Meera):** *(Completed above — verified in `step2c1InfraPillarStorageAcoustic.test.ts`)*
   - Interactive filesystem & architecture selector (`WEKA`, `VAST Data`, `DDN EXAScaler / Lustre`, `IBM Spectrum Scale`, `Ceph/MinIO` object), raw-to-usable RAID/EC overhead, checkpoint burst GB/s vs. MTBF, per-Pod/Cell GPUDirect RDMA striping, exact NVMe/JBOF server rack & power BOM, and storage software licensing BOM.
 - [ ] **Standard Software & Cloud Platform Stack Studio (`WBS-3.2` · Devika):**
   - Base Linux OS, Cluster Orchestrator (`Slurm`, `Kubernetes`, `Run:ai`, `BCM`), Fabric Manager (`UFM / RoCE telemetry`), AI Software Stack (`NVIDIA AI Enterprise / NIM`, `Open-Weight vLLM / SGLang`), MaaS/GPUaaS multi-tenant metering, DCIM/Observability, and 1–5 yr per-GPU / per-node software licensing BOM.
@@ -94,7 +101,9 @@ Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alig
   - Theoretical Peak vs. Delivered Goodput waterfall (`HPL`, `HPL-MxP`, `MLPerf` Training/Inference, Tokens/sec/GPU, TTFT/TPOT, NCCL AllReduce bus BW, checkpoint stall overhead) + formal **FAT / SAT / Burn-In acceptance test matrix** and pass/fail gates.
 - [ ] **Implementation, Delivery & Managed Services Studio (`WBS-3.4` · Nandini):**
   - Turnkey SI services scope (site survey, factory staging/burn-in, rigging/logistics, cabling labor, DLC hydronic commissioning, SAT), T0 $\rightarrow$ Go-Live Gantt milestones, spares/RMA pool, 24×7 on-site/remote L1–L3 managed ops FTE staffing model, and multi-year AMC/support BOM.
-- [ ] **Full Deep Dives Audit + Unified Pursuit Notes, Freehand Sketch & Pending/Feedback Hub:**
+- [ ] **Generic Analytical Workbench (Customer Inputs & Outputs) + Unified Notes, Freehand Sketch & Pending/Feedback Hub (Step 4 — Pre-Finance Gate):**
+  - Dedicated analytical workbench ingesting messy customer inputs (RFP PDFs/text, BoQ CSV/Excel tables, workload questionnaires, corrigenda) for deterministic + Kosh multi-agent compliance gap analysis, side-by-side comparison against Anchor outputs, and sensitivity runs.
+- [ ] **Full 11-Specialist Deep Dives Audit:**
   - Eliminate remaining Phase A placeholders so **all 11 specialists** expose real step-by-step calculations, formulas, trade-offs, and BOM tables inside their 5-tab Deep Dive.
   - Add a persistent cross-wave **Notes, Sketch & Pending Actions Register** capturing: (a) rough meeting notes & Apple Pencil / touch freehand sketches, (b) customer feedback & RFP corrigenda, and (c) every "sketchy/provisional" assumption & open pending action owned by Customer, Internal, or a named specialist — auto-feeding `CoS`'s per-chapter Pending Lists.
 

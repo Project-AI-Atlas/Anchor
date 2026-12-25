@@ -10,6 +10,7 @@ import type { ComputeStorageDesignInput } from '../../workflow/computeStorageEng
 import type { DealBrandingAndIdentity } from '../../workflow/dealBrandingAndRosterStore';
 import {
   evaluateMdcDeepEngineering,
+  type AcousticShieldTierId,
   type BatteryChemistryId,
   type ContainerPanelTypeId,
   type ElectricalRedundancyId,
@@ -95,7 +96,7 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
     ]
   );
 
-  const { electrical, thermal, container, fireAndIbms, pueFeedback, inconsistencies } = res;
+  const { electrical, thermal, container, fireAndIbms, acoustic, pueFeedback, inconsistencies } = res;
 
   const handleExportCad = async (fmt: 'png' | 'svg') => {
     const targetSvg =
@@ -356,6 +357,30 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
               </select>
             </label>
             <label className="intake-field">
+              <span>Acoustic Shield Option (Noise Mgmt)</span>
+              <select
+                className="shell-input"
+                value={mdcConfig.acousticShieldTier}
+                onChange={(e) => onUpdateMdcConfig({ acousticShieldTier: e.target.value as AcousticShieldTierId })}
+              >
+                <option value="standard_75dba">Standard Industrial (Off · ~75–81 dBA)</option>
+                <option value="enhanced_65dba">Enhanced Acoustic Louvers &amp; Isolators (≤ 65 dBA)</option>
+                <option value="full_shield_55dba">Full 4.5m Perimeter Acoustic Shield Wall (≤ 55 dBA)</option>
+              </select>
+            </label>
+            <label className="intake-field">
+              <span>Site Boundary Noise Limit (@ 10m)</span>
+              <select
+                className="shell-input"
+                value={String(mdcConfig.boundaryNoiseLimitDba)}
+                onChange={(e) => onUpdateMdcConfig({ boundaryNoiseLimitDba: Number(e.target.value) as 55 | 65 | 75 })}
+              >
+                <option value="55">≤ 55 dBA (Urban / Night-Strict / Eco-Zone)</option>
+                <option value="65">≤ 65 dBA (Commercial / Campus Standard)</option>
+                <option value="75">≤ 75 dBA (Industrial Park Zone)</option>
+              </select>
+            </label>
+            <label className="intake-field">
               <span>Elevated RCC Plinth (Monsoon/Flood)</span>
               <select
                 className="shell-input"
@@ -494,7 +519,8 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
                 <tr><td><strong>Under-Floor Plenum</strong></td><td>{container.underFloorPlenumSpec}</td></tr>
                 <tr><td><strong>Overhead Trays</strong></td><td>{container.overheadTraySegregationSpec}</td></tr>
                 <tr><td><strong>VESDA &amp; Clean Agent</strong></td><td>{container.fireSuppressionSpec}</td></tr>
-                <tr><td><strong>BMS / EPMS &amp; Acoustics</strong></td><td>{container.bmsEpmsSpec} · {container.acousticAttenuationDba}</td></tr>
+                <tr><td><strong>Acoustic Shield &amp; Noise</strong></td><td><strong>{acoustic.boundaryDbaAt10m} dBA @ 10m</strong> ({acoustic.compliant ? '✓ COMPLIANT' : `⚠ EXCEEDS ${acoustic.boundaryLimitDba} dBA LIMIT`} · Unmitigated {acoustic.unmitigatedSourceDba} dBA, −{acoustic.attenuationDb} dB attenuation, +{acoustic.acousticPuePenalty} PUE) · {acoustic.barrierWallSpec} · {acoustic.equipmentMitigationSpec}</td></tr>
+                <tr><td><strong>BMS / EPMS Telemetry</strong></td><td>{container.bmsEpmsSpec}</td></tr>
               </tbody>
             </table>
           </div>

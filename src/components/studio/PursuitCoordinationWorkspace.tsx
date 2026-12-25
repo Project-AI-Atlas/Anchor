@@ -47,8 +47,6 @@ import {
 } from '../../platform/personas/specialistVoicePersonas';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import {
-  createDefaultSiteMdcInput,
-  evaluateSiteThermalAndPue,
   type SiteMdcDesignInput,
 } from '../../workflow/siteGeographyAshraeEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
@@ -66,7 +64,15 @@ import {
   type MdcDeepEngineeringConfig,
 } from '../../workflow/mdcDeepEngineeringEngine';
 import { DealBrandingAndIdentityModal } from './DealBrandingAndIdentityModal';
+import {
+  evaluateStorageDeepEngineering,
+  loadStorageDeepConfig,
+  saveStorageDeepConfig,
+  type StorageDeepEngineeringConfig,
+} from '../../workflow/storageDeepEngineeringEngine';
+import type { BigDomainPillarId, InfraSubPillarId } from '../../workflow/viewportContextRouter';
 import { MdcDeepEngineeringStudio } from './MdcDeepEngineeringStudio';
+import { StorageDeepEngineeringStudio } from './StorageDeepEngineeringStudio';
 import { ComputeStorageStudio } from './ComputeStorageStudio';
 import { FacilityLayoutStudio } from './FacilityLayoutStudio';
 import { NetworkFabricStudio } from './NetworkFabricStudio';
@@ -302,6 +308,13 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [facility2dSubView, setFacility2dSubView] = useState<'rack_floor' | 'mdc_land'>('rack_floor');
   const [waveCViewDropdownOpen, setWaveCViewDropdownOpen] = useState<boolean>(false);
   const [physical3dCameraCmd, setPhysical3dCameraCmd] = useState<{ action: string; containerIndex?: number; nonce: number } | null>(null);
+  const [activePillarOverride, setActivePillarOverride] = useState<
+    'none' | 'software' | 'use_cases' | 'optimization' | 'benchmarks' | 'services'
+  >('none');
+  const [infraB1SubTab, setInfraB1SubTab] = useState<'compute' | 'storage'>('compute');
+  const [storageDeepConfig, setStorageDeepConfig] = useState<StorageDeepEngineeringConfig>(() =>
+    loadStorageDeepConfig(branch.branchId)
+  );
   const [headerCollapsed, setHeaderCollapsed] = useState<boolean>(true);
   const [physical3dFocusPreset, setPhysical3dFocusPreset] = useState<
     'hall_fit' | 'single_container' | 'under_floor' | 'yard_electrical' | 'yard_cooling' | 'campus_fit' | 'dlc' | 'ac'
@@ -426,33 +439,150 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   );
 
   useEffect(() => {
+    setStorageDeepConfig(loadStorageDeepConfig(branch.branchId));
+  }, [branch.branchId]);
+
+  const handleUpdateStorageDeepConfig = (patch: Partial<StorageDeepEngineeringConfig>) => {
+    setStorageDeepConfig((prev) => {
+      const next = { ...prev, ...patch };
+      saveStorageDeepConfig(branch.branchId, next);
+      return next;
+    });
+  };
+
+  const liveStorageDeepResult = useMemo(
+    () =>
+      evaluateStorageDeepEngineering({
+        strategyPhysics: branch.strategyPhysics,
+        computeDesign: branch.computeStorageDesign,
+        intakeLedger: branch.intakeLedger,
+        topologyPlan: liveTopologyPlan,
+        config: storageDeepConfig,
+      }),
+    [branch.strategyPhysics, branch.computeStorageDesign, branch.intakeLedger, liveTopologyPlan, storageDeepConfig]
+  );
+
+  const currentBigPillar: BigDomainPillarId =
+    activePillarOverride !== 'none'
+      ? activePillarOverride
+      : activeStageId === 'stage_1_reqs' || activeStageId === 'stage_2_wave_a'
+        ? 'vision_strategy'
+        : activeStageId === 'stage_3_wave_b1' || activeStageId === 'stage_4_wave_b2' || activeStageId === 'stage_5_wave_c'
+          ? 'infrastructure'
+          : activeStageId === 'stage_6_wave_d'
+            ? 'finance'
+            : 'workbench_dossier';
+
+  const currentInfraSubPillar: InfraSubPillarId =
+    activeStageId === 'stage_3_wave_b1'
+      ? infraB1SubTab
+      : activeStageId === 'stage_4_wave_b2'
+        ? 'network'
+        : 'mdc';
+
+  const selectBigPillar = (pillar: BigDomainPillarId) => {
+    if (pillar === 'vision_strategy') {
+      setActivePillarOverride('none');
+      onNavigateView(activeStageId === 'stage_2_wave_a' ? 'stage_2_wave_a' : 'stage_1_reqs', null);
+    } else if (pillar === 'infrastructure') {
+      setActivePillarOverride('none');
+      if (activeStageId !== 'stage_3_wave_b1' && activeStageId !== 'stage_4_wave_b2' && activeStageId !== 'stage_5_wave_c') {
+        onNavigateView('stage_3_wave_b1', null);
+      }
+    } else if (pillar === 'finance') {
+      setActivePillarOverride('none');
+      onNavigateView('stage_6_wave_d', null);
+    } else if (pillar === 'workbench_dossier') {
+      setActivePillarOverride('none');
+      onNavigateView('stage_7_dossier', null);
+    } else {
+      setActivePillarOverride(pillar);
+    }
+  };
+
+  const selectInfraSubPillar = (sub: InfraSubPillarId) => {
+    setActivePillarOverride('none');
+    if (sub === 'compute') {
+      setInfraB1SubTab('compute');
+      onNavigateView('stage_3_wave_b1', null);
+    } else if (sub === 'storage') {
+      setInfraB1SubTab('storage');
+      onNavigateView('stage_3_wave_b1', null);
+    } else if (sub === 'network') {
+      onNavigateView('stage_4_wave_b2', null);
+    } else {
+      onNavigateView('stage_5_wave_c', null);
+    }
+  };
+
+  useEffect(() => {
     if (!activeViewRequest) return;
     const vk = activeViewRequest.viewKey;
     const cIdx = activeViewRequest.containerIndex;
     setWaveCViewDropdownOpen(false);
 
-    if (vk === 'electrical_sld') {
+    if (vk === 'storage_deep') {
+      setActivePillarOverride('none');
+      setPhysical3dModalOpen(false);
+      setFacilityModalOpen(false);
+      setNetworkTwinModalOpen(false);
+      setInfraB1SubTab('storage');
+    } else if (vk === 'compute_racks') {
+      setActivePillarOverride('none');
+      setPhysical3dModalOpen(false);
+      setFacilityModalOpen(false);
+      setNetworkTwinModalOpen(false);
+      setInfraB1SubTab('compute');
+    } else if (vk === 'mdc_acoustic') {
+      setActivePillarOverride('none');
+      setPhysical3dModalOpen(false);
+      setFacilityModalOpen(false);
+      setNetworkTwinModalOpen(false);
+      setWaveCStudioTab('container_spec');
+    } else if (vk === 'optimization_hub') {
+      setPhysical3dModalOpen(false);
+      setFacilityModalOpen(false);
+      setNetworkTwinModalOpen(false);
+      setActivePillarOverride('optimization');
+    } else if (vk === 'software_pillar') {
+      setPhysical3dModalOpen(false);
+      setActivePillarOverride('software');
+    } else if (vk === 'use_cases_pillar') {
+      setPhysical3dModalOpen(false);
+      setActivePillarOverride('use_cases');
+    } else if (vk === 'benchmarks_pillar') {
+      setPhysical3dModalOpen(false);
+      setActivePillarOverride('benchmarks');
+    } else if (vk === 'services_pillar') {
+      setPhysical3dModalOpen(false);
+      setActivePillarOverride('services');
+    } else if (vk === 'electrical_sld') {
+      setActivePillarOverride('none');
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(false);
       setWaveCStudioTab('electrical_sld');
     } else if (vk === 'container_underfloor') {
+      setActivePillarOverride('none');
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(false);
       setWaveCStudioTab('container_spec');
       handleUpdateMdcDeepConfig({ underFloorCutaway: true, inspectionScope: 'single_container' });
     } else if (vk === 'thermal_water_loop') {
+      setActivePillarOverride('none');
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(false);
       setWaveCStudioTab('thermal_water_pue');
     } else if (vk === 'fire_vesda_ibms') {
+      setActivePillarOverride('none');
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(false);
       setWaveCStudioTab('fire_vesda_ibms');
     } else if (vk === 'pue_ashrae_calc') {
+      setActivePillarOverride('none');
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(false);
@@ -463,6 +593,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
       setFacility2dSubView('mdc_land');
       setWaveCStudioTab('facility_layout');
     } else if (vk === 'hall_2d') {
+      setActivePillarOverride('none');
       setPhysical3dModalOpen(false);
       setNetworkTwinModalOpen(false);
       setFacility2dSubView('rack_floor');
@@ -487,6 +618,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(true);
     } else if (vk === 'network_2d' || vk === 'network_pod_cell_qa') {
+      setActivePillarOverride('none');
       setPhysical3dModalOpen(false);
       setNetworkTwinModalOpen(false);
     } else if (vk === 'specialist_math') {
@@ -518,8 +650,12 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
               ? `Wave C MDC & Facility Studio → ${waveCLabelMap[waveCStudioTab]}`
               : activeStageId === 'stage_4_wave_b2'
                 ? `Wave B2 Network Studio → ${liveTopologyPlan.effectiveModeLabel} (${liveTopologyPlan.totalEwSwitches} EW Switches)`
+                : activePillarOverride !== 'none'
+                ? `Domain Pillar → ${activePillarOverride.replace(/_/g, ' ').toUpperCase()}`
                 : activeStageId === 'stage_3_wave_b1'
-                  ? 'Wave B1 Compute & Storage Rack Studio'
+                  ? infraB1SubTab === 'storage'
+                    ? `Infrastructure → Deep Storage (${liveStorageDeepResult.profile.shortLabel} · ${liveStorageDeepResult.totalUsablePb} PB · ${liveStorageDeepResult.deliveredHotWriteGbPerSec} GB/s W)`
+                    : 'Infrastructure → Compute Racks & 42U Elevation (WBS-2.1)'
                   : activeStageId === 'stage_2_wave_a'
                     ? 'Wave A Strategy & Workload Physics Studio'
                     : activeStageId === 'stage_6_wave_d'
@@ -544,6 +680,11 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue,
     liveMdcDeepResult.siteDisplayName,
     physical3dCameraCmd,
+    activePillarOverride,
+    infraB1SubTab,
+    liveStorageDeepResult.deliveredHotWriteGbPerSec,
+    liveStorageDeepResult.profile.shortLabel,
+    liveStorageDeepResult.totalUsablePb,
     physical3dModalOpen,
     waveCStudioTab,
   ]);
@@ -606,55 +747,6 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     [branch.agents]
   );
 
-  const stageTabMeta = useMemo(() => {
-    return STAGE_CATALOG.map((entry) => {
-      if (entry.id === 'stage_1_reqs') {
-        const openCount = branch.requirements.filter(
-          (r) => r.provenance === 'open_clarification'
-        ).length;
-        return {
-          ...entry,
-          countBadge: `${branch.requirements.length}`,
-          state: !isDiscoveryOrClarify ? ('done' as const) : openCount > 0 ? ('warn' as const) : ('todo' as const),
-        };
-      }
-      if (entry.waveId) {
-        const wp = getWaveProgress(entry.waveId);
-        return {
-          ...entry,
-          countBadge: `${wp.done}/${wp.total}`,
-          state:
-            wp.stale > 0
-              ? ('warn' as const)
-              : wp.allDone
-                ? ('done' as const)
-                : ('todo' as const),
-        };
-      }
-      const isFinal = branch.stageStatus === 'proposal_finalized';
-      return {
-        ...entry,
-        countBadge: isFinal ? 'Final' : 'CoS',
-        state: staleOrConflictTotal > 0 ? ('warn' as const) : isFinal ? ('done' as const) : ('todo' as const),
-      };
-    });
-  }, [branch, isDiscoveryOrClarify, staleOrConflictTotal]);
-
-  const activeStageIndex = STAGE_CATALOG.findIndex((s) => s.id === activeStageId);
-  const liveSiteSummary = useMemo(
-    () =>
-      evaluateSiteThermalAndPue({
-        locationCity: branch.intakeLedger?.locationCity,
-        intakeLedger: branch.intakeLedger,
-        strategyPhysics: branch.strategyPhysics,
-        computeDesign: branch.computeStorageDesign,
-        networkDesign: branch.networkFabricDesign,
-        siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
-        physicalFacility: branch.physicalFacility,
-        playbook,
-      }),
-    [branch, playbook]
-  );
 
   const activeStageEntry = STAGE_CATALOG[activeStageIndex] ?? STAGE_CATALOG[0];
   const prevStageEntry = activeStageIndex > 0 ? STAGE_CATALOG[activeStageIndex - 1] : null;
@@ -802,32 +894,84 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
 
   return (
     <section className="pursuit-workspace">
-      <nav className="stage-navigator-bar" aria-label="Pursuit Stages">
+      {/* TWO-LEVEL EXECUTIVE PILLAR NAVIGATION (VISION & STRATEGY ON TOP -> BIG DOMAIN BLOCKS -> DRILL-DOWN!) */}
+      <nav className="stage-navigator-bar" aria-label="Solution Domain Pillars" style={{ display: 'grid', gap: 5 }}>
         <div className="stage-tabs-scroll">
-          {stageTabMeta.map((st) => {
-            const isCurrent = st.id === activeStageId;
+          {(
+            [
+              { id: 'vision_strategy', icon: '🧭', label: 'Vision & Strategy', badge: `${branch.requirements.length}` },
+              { id: 'infrastructure', icon: '🏗', label: 'Infrastructure', badge: '4 Pillars' },
+              { id: 'optimization', icon: '⚡', label: 'Optimization', badge: `${liveMdcDeepResult.inconsistencies.length + liveStorageDeepResult.inconsistencies.length}` },
+              { id: 'software', icon: '💿', label: 'Software', badge: '3.2' },
+              { id: 'use_cases', icon: '🎯', label: 'Use Cases', badge: 'MaaS' },
+              { id: 'benchmarks', icon: '📊', label: 'Benchmarks', badge: '3.3' },
+              { id: 'services', icon: '🛠', label: 'Services', badge: '3.4' },
+              { id: 'finance', icon: '💰', label: 'Finance', badge: '4.1' },
+              { id: 'workbench_dossier', icon: '📄', label: 'Workbench & Dossier', badge: 'CoS' },
+            ] as Array<{ id: BigDomainPillarId; icon: string; label: string; badge: string }>
+          ).map((pil) => {
+            const isCur = currentBigPillar === pil.id;
             return (
               <button
-                key={st.id}
+                key={pil.id}
                 type="button"
-                className={
-                  'stage-nav-tab ' +
-                  (isCurrent ? 'is-current ' : '') +
-                  `badge-${st.state}`
-                }
-                onClick={() => {
-                  onNavigateView(st.id, null);
-                }}
+                className={'stage-nav-tab ' + (isCur ? 'is-current ' : '') + (pil.id === 'infrastructure' || pil.id === 'vision_strategy' ? 'badge-done' : '')}
+                style={{ padding: '4px 10px', fontSize: 11.2 }}
+                onClick={() => selectBigPillar(pil.id)}
               >
-                <span className="stage-nav-dot">
-                  {st.state === 'done' ? '✓' : st.state === 'warn' ? '!' : st.stepNum}
-                </span>
-                <span className="stage-nav-label">{st.shortLabel}</span>
-                <span className="stage-nav-count">{st.countBadge}</span>
+                <span>{pil.icon}</span>
+                <span className="stage-nav-label">{pil.label}</span>
+                <span className="stage-nav-count">{pil.badge}</span>
               </button>
             );
           })}
         </div>
+
+        {currentBigPillar === 'vision_strategy' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', paddingTop: 2 }}>
+            <span className="mono-tag" style={{ fontSize: 9.8, opacity: 0.7 }}>VISION &amp; STRATEGY ▸</span>
+            <button
+              type="button"
+              className={'shell-btn ' + (activeStageId === 'stage_1_reqs' ? 'primary' : '')}
+              style={{ padding: '2px 9px', fontSize: 10.5 }}
+              onClick={() => onNavigateView('stage_1_reqs', null)}
+            >
+              1. Brief &amp; 6-Block Intake
+            </button>
+            <button
+              type="button"
+              className={'shell-btn ' + (activeStageId === 'stage_2_wave_a' ? 'primary' : '')}
+              style={{ padding: '2px 9px', fontSize: 10.5 }}
+              onClick={() => onNavigateView('stage_2_wave_a', null)}
+            >
+              2. Mandate, Workload &amp; Opt-In Specialists
+            </button>
+          </div>
+        )}
+
+        {currentBigPillar === 'infrastructure' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', paddingTop: 2 }}>
+            <span className="mono-tag" style={{ fontSize: 9.8, opacity: 0.7 }}>INFRASTRUCTURE ▸</span>
+            {(
+              [
+                { id: 'compute', lbl: '🖥 Compute (WBS-2.1 · Arjun)' },
+                { id: 'storage', lbl: `💾 Storage (WBS-2.2 · Meera · ${liveStorageDeepResult.profile.shortLabel})` },
+                { id: 'network', lbl: `🌐 Network (WBS-2.3 · Vikram · ${liveTopologyPlan.totalEwSwitches} Sw)` },
+                { id: 'mdc', lbl: `🏢 MDC / DC (WBS-3.1 · Siddharth · PUE ${liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue})` },
+              ] as Array<{ id: InfraSubPillarId; lbl: string }>
+            ).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                className={'shell-btn ' + (currentInfraSubPillar === sub.id ? 'primary' : '')}
+                style={{ padding: '2px 9px', fontSize: 10.5 }}
+                onClick={() => selectInfraSubPillar(sub.id)}
+              >
+                {sub.lbl}
+              </button>
+            ))}
+          </div>
+        )}
       </nav>
 
       <ViewportPopover
@@ -1441,7 +1585,117 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           </div>
         )}
 
-        {inspectingSpec && inspectingRuntime ? (
+        {activePillarOverride !== 'none' ? (
+        <div style={{ display: 'grid', gap: 10 }}>
+          {activePillarOverride === 'optimization' ? (
+            <div className="visual-panel-card" style={{ gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div>
+                  <strong style={{ fontSize: 15 }}>⚡ Cross-Infrastructure Optimization Hub</strong>
+                  <div style={{ fontSize: 11.4, opacity: 0.8 }}>
+                    Live trade-offs across MDC PUE Reinvestment, Network Clos vs. Dragonfly+, Acoustic Shield Compliance &amp; Storage Checkpoint Efficiency.
+                  </div>
+                </div>
+                <button type="button" className="shell-btn primary" style={{ padding: '4px 10px', fontSize: 10.6 }} onClick={() => selectBigPillar('infrastructure')}>
+                  ← Back to Infrastructure
+                </button>
+              </div>
+
+              <div className="studio-kpi-strip">
+                <div className="studio-kpi-box">
+                  <span className="mono-tag">CLOSED-LOOP PUE REINVEST</span>
+                  <strong>{liveMdcDeepResult.pueFeedback.assumedContractualPue} → {liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue}</strong>
+                  <span className="mono-tag" style={{ fontSize: 9.5 }}>
+                    {liveMdcDeepResult.pueFeedback.savedItPowerKw >= 0 ? `+${liveMdcDeepResult.pueFeedback.savedItPowerKw} kW IT (+${liveMdcDeepResult.pueFeedback.potentialExtraGpus} GPUs)` : `${liveMdcDeepResult.pueFeedback.savedItPowerKw} kW IT`}
+                  </span>
+                </div>
+                <div className="studio-kpi-box">
+                  <span className="mono-tag">TOPOLOGY MODE</span>
+                  <strong>{liveTopologyPlan.totalEwSwitches} EW Sw</strong>
+                  <span className="mono-tag" style={{ fontSize: 9.5 }}>{liveTopologyPlan.effectiveModeLabel}</span>
+                </div>
+                <div className="studio-kpi-box">
+                  <span className="mono-tag">ACOUSTIC SHIELD @ 10M</span>
+                  <strong style={{ color: liveMdcDeepResult.acoustic.compliant ? '#15803D' : '#DC2626' }}>
+                    {liveMdcDeepResult.acoustic.boundaryDbaAt10m} dBA
+                  </strong>
+                  <span className="mono-tag" style={{ fontSize: 9.5 }}>
+                    Limit {liveMdcDeepResult.acoustic.boundaryLimitDba} dBA · +{liveMdcDeepResult.acoustic.acousticPuePenalty} PUE
+                  </span>
+                </div>
+                <div className="studio-kpi-box">
+                  <span className="mono-tag">STORAGE CKPT OVERHEAD</span>
+                  <strong>{liveStorageDeepResult.checkpointOverheadPct}% Stall</strong>
+                  <span className="mono-tag" style={{ fontSize: 9.5 }}>
+                    {liveStorageDeepResult.actualCheckpointWriteSec}s write · {liveStorageDeepResult.profile.shortLabel}
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="shell-btn primary" style={{ fontSize: 10.8 }} onClick={() => onApplyPueChoice('adopt_engineered')}>
+                  ⚡ Adopt Engineered PUE ({liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue})
+                </button>
+                <button type="button" className="shell-btn" style={{ fontSize: 10.8 }} onClick={() => { setActivePillarOverride('none'); onNavigateView('stage_4_wave_b2', null); }}>
+                  🌐 Open Clos vs. Dragonfly+ Q&amp;A
+                </button>
+                <button type="button" className="shell-btn" style={{ fontSize: 10.8 }} onClick={() => { setActivePillarOverride('none'); setWaveCStudioTab('container_spec'); onNavigateView('stage_5_wave_c', null); }}>
+                  🔇 Tune Acoustic Shield &amp; Container
+                </button>
+                <button type="button" className="shell-btn" style={{ fontSize: 10.8 }} onClick={() => selectInfraSubPillar('storage')}>
+                  💾 Tune Parallel Storage &amp; Checkpoints
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="visual-panel-card" style={{ gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 15 }}>
+                  {activePillarOverride === 'software'
+                    ? '💿 Software & Cloud Platform Stack (WBS-3.2 · Devika)'
+                    : activePillarOverride === 'use_cases'
+                      ? '🎯 Use Cases, MaaS & GPUaaS Sizing Studio'
+                      : activePillarOverride === 'benchmarks'
+                        ? '📊 Performance, Benchmarking & FAT/SAT Studio (WBS-3.3 · Kabir)'
+                        : '🛠 Implementation, Commissioning & Managed Services (WBS-3.4 · Nandini)'}
+                </strong>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="shell-btn accent"
+                    style={{ padding: '4px 10px', fontSize: 10.6 }}
+                    onClick={() =>
+                      onHandoffToSpecialistVoice(
+                        activePillarOverride === 'software'
+                          ? 'role_8_cloud_fleet'
+                          : activePillarOverride === 'use_cases'
+                            ? 'role_4_workload'
+                            : activePillarOverride === 'benchmarks'
+                              ? 'role_9_benchmark'
+                              : 'role_11_delivery'
+                      )
+                    }
+                  >
+                    🎙 Talk to Pillar Specialist
+                  </button>
+                  <button type="button" className="shell-btn" style={{ padding: '4px 10px', fontSize: 10.6 }} onClick={() => selectBigPillar('infrastructure')}>
+                    ← Infrastructure
+                  </button>
+                </div>
+              </div>
+              <div style={{ fontSize: 12, lineHeight: 1.5, opacity: 0.85 }}>
+                {activePillarOverride === 'software'
+                  ? 'Anchored on your locked Infrastructure baseline (Compute, Deep Storage, Network & MDC). Step 2 adds full interactive OS, Slurm/Kubernetes/Run:ai, Fabric Manager, NIM vs. Open-Weight vLLM/SGLang, MaaS/GPUaaS multi-tenant metering, and 1–5 yr software licensing BOM.'
+                  : activePillarOverride === 'use_cases'
+                    ? 'Connects your locked GPU fleet to explicit Enterprise Use-Case sizing (RAG, Agentic, Fine-Tuning), Serverless MaaS token/s & TTFT/TPOT budgets, and Bare-Metal/MIG GPUaaS pools. Scheduled immediately after Infrastructure completion.'
+                    : activePillarOverride === 'benchmarks'
+                      ? 'Models Theoretical Peak vs. Delivered Goodput (HPL, HPL-MxP, MLPerf Training/Inference, NCCL AllReduce bus bandwidth, checkpoint stall overhead) and formal FAT / SAT / Burn-In acceptance pass/fail gates.'
+                      : 'Models turnkey SI delivery scope (site survey, factory staging/burn-in, rigging, cabling labor, DLC hydronic commissioning, SAT), T0 → Go-Live Gantt milestones, spares/RMA pool, and 24×7 L1–L3 Managed Ops FTE staffing & AMC BOM.'}
+              </div>
+            </div>
+          )}
+        </div>
+        ) : inspectingSpec && inspectingRuntime ? (
           <div style={{ display: 'grid', gap: 12 }}>
             <div className="deepdive-sticky-bar">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1993,7 +2247,19 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                 )}
               </div>
             )}
-            {activeStageEntry.waveId === 'wave_b1' && (
+            {activeStageEntry.waveId === 'wave_b1' && infraB1SubTab === 'storage' && (
+              <StorageDeepEngineeringStudio
+                strategyPhysics={branch.strategyPhysics}
+                computeDesign={branch.computeStorageDesign}
+                intakeLedger={branch.intakeLedger}
+                topologyPlan={liveTopologyPlan}
+                dealBranding={dealBranding}
+                storageConfig={storageDeepConfig}
+                onUpdateStorageConfig={handleUpdateStorageDeepConfig}
+                onHandoffToStorageSpecialist={() => onHandoffToSpecialistVoice('role_5_runtime_storage')}
+              />
+            )}
+            {activeStageEntry.waveId === 'wave_b1' && infraB1SubTab === 'compute' && (
               <div style={{ display: 'grid', gap: 10 }}>
                 <div className="visual-panel-card" style={{ gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

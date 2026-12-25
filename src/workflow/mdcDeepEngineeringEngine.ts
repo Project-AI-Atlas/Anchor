@@ -29,6 +29,7 @@ export type BatteryChemistryId = 'li_ion' | 'vrla';
 export type PowerDistributionId = 'overhead_busway' | 'rpp_whips';
 export type HeatRejectionPlantId = 'adiabatic_cooler' | 'dry_cooler' | 'free_cooling_chiller';
 export type ContainerPanelTypeId = 'rockwool_ei120' | 'puf_pir_insulated';
+export type AcousticShieldTierId = 'standard_75dba' | 'enhanced_65dba' | 'full_shield_55dba';
 
 export interface MdcDeepEngineeringConfig {
   uptimeTier: UptimeTierId;
@@ -50,6 +51,9 @@ export interface MdcDeepEngineeringConfig {
   plinthElevationMm: 600 | 800 | 1000 | 1200;
   inspectionScope: 'single_container' | 'full_hall';
   underFloorCutaway: boolean;
+  /** Optional Acoustic Shield & Noise Mitigation Package */
+  acousticShieldTier: AcousticShieldTierId;
+  boundaryNoiseLimitDba: 55 | 65 | 75;
 }
 
 export interface ElectricalSldEngineeringResult {
@@ -194,12 +198,28 @@ export interface FireAndIbmsEngineeringResult {
   securityEnvelopeSpec: string;
 }
 
+export interface AcousticEngineeringResult {
+  tierLabel: string;
+  unmitigatedSourceDba: number;
+  attenuationDb: number;
+  boundaryDbaAt10m: number;
+  boundaryLimitDba: number;
+  compliant: boolean;
+  acousticPuePenalty: number;
+  yardFootprintAdderPct: number;
+  acousticCapexIndexPct: number;
+  hasPerimeterBarrierWall: boolean;
+  barrierWallSpec: string;
+  equipmentMitigationSpec: string;
+}
+
 export interface MdcDeepEngineeringResult {
   config: MdcDeepEngineeringConfig;
   electrical: ElectricalSldEngineeringResult;
   thermal: ThermalHydronicLoopResult;
   container: ContainerStructuralSpecResult;
   fireAndIbms: FireAndIbmsEngineeringResult;
+  acoustic: AcousticEngineeringResult;
   pueFeedback: ClosedLoopPueFeedback;
   inconsistencies: CrossDomainInconsistencyItem[];
   siteDisplayName: string;
@@ -232,6 +252,8 @@ export function createDefaultMdcDeepConfig(): MdcDeepEngineeringConfig {
     plinthElevationMm: 1000,
     inspectionScope: 'single_container',
     underFloorCutaway: true,
+    acousticShieldTier: 'enhanced_65dba',
+    boundaryNoiseLimitDba: 65,
   };
 }
 
@@ -533,7 +555,7 @@ export function evaluateMdcDeepEngineering(params: {
     seismicDesignSpec: `${siteEval.siteProfile.seismicZone} — IS 1893 Seismic Bracing & M16 Base Anchors + Rack Seismic Tie-Down Kits`,
     windAndRainRoofSpec:
       '2.5° Tropical Monsoon Double-Seam Shed Roof (180 km/h gust wind load, perimeter guttering & concealed downspouts)',
-    acousticAttenuationDba: '≤ 65 dBA @ 10 m Boundary (Acoustic Louvered Air Intakes & Floating Pump Isolation Pads)',
+    acousticAttenuationDba: `Configured Acoustic Shield: ${cfg.acousticShieldTier === 'full_shield_55dba' ? 'Full 4.5m Perimeter Barrier Wall (≤ 55 dBA)' : cfg.acousticShieldTier === 'enhanced_65dba' ? 'Enhanced Acoustic Louvers & Pump Isolators (≤ 65 dBA)' : 'Standard Industrial (≤ 75 dBA)'}`,
     plinthFoundationSpec: `Elevated RCC Plinth +${cfg.plinthElevationMm} mm above FGL (Monsoon flood clearance, concrete piers & galvanized maintenance catwalk + ramp)`,
     falseFloorSpec:
       cfg.raisedFloorHeightMm > 0
@@ -556,8 +578,78 @@ export function evaluateMdcDeepEngineering(params: {
   // =========================================================================
   // 4. CLOSED-LOOP BOTTOM-UP PUE & GPU REINVESTMENT VS PLANT DOWNSIZING
   // =========================================================================
+  // =========================================================================
+  // 3C. OPTIONAL ACOUSTIC SHIELD & BOUNDARY NOISE MITIGATION MODEL
+  // =========================================================================
+  // Unmitigated combined yard source @ 10m scales logarithmically with cooler & DG count (~74–82 dBA)
+  const unmitigatedSourceDba = Number(
+    (73.5 + Math.min(8.5, Math.log10(Math.max(1, coolingPlantUnitCount + dgTotal)) * 7.2)).toFixed(1)
+  );
+  const acousticMap: Record<
+    AcousticShieldTierId,
+    {
+      label: string;
+      attenuationDb: number;
+      puePenalty: number;
+      yardAdderPct: number;
+      capexIdxPct: number;
+      wall: boolean;
+      wallSpec: string;
+      eqSpec: string;
+    }
+  > = {
+    standard_75dba: {
+      label: 'Standard Industrial (No Acoustic Shield)',
+      attenuationDb: 0,
+      puePenalty: 0,
+      yardAdderPct: 0,
+      capexIdxPct: 0,
+      wall: false,
+      wallSpec: 'None (Open MEP utility yard perimeter fence)',
+      eqSpec: 'Standard OEM DG weather canopies & standard-RPM cooler fans (~75–81 dBA @ 10m).',
+    },
+    enhanced_65dba: {
+      label: 'Enhanced Acoustic Package (≤ 65 dBA Commercial/Campus)',
+      attenuationDb: 13.5,
+      puePenalty: 0.003,
+      yardAdderPct: 3,
+      capexIdxPct: 2.5,
+      wall: false,
+      wallSpec: 'Acoustic intake/exhaust splitter louvers on containers & partial equipment screens',
+      eqSpec: 'Low-RPM EC cooler fans, perforated mineral-wool container liners, floating anti-vibration spring isolators under water pumps & residential-grade DG silencers.',
+    },
+    full_shield_55dba: {
+      label: 'Full Acoustic Shield Wall & Night-Quiet Enclosure (≤ 55 dBA Urban/Eco-Zone)',
+      attenuationDb: 24.0,
+      puePenalty: 0.007,
+      yardAdderPct: 10,
+      capexIdxPct: 6.5,
+      wall: true,
+      wallSpec: '4.5 m High Perimeter Acoustic Barrier Shield Wall (Perforated Galvanized Steel + 150 mm High-Density Rockwool Panels, STC 38+) enclosing Outdoor Cooling & DG Yard',
+      eqSpec: 'Oversized low-noise night-mode cooler bank (≤ 600 RPM), double-stage hospital-grade DG exhaust mufflers, acoustic intake louvers & floating inertia pump bases.',
+    },
+  };
+  const acSpec = acousticMap[cfg.acousticShieldTier] ?? acousticMap.enhanced_65dba;
+  const boundaryDbaAt10m = Number(Math.max(46, unmitigatedSourceDba - acSpec.attenuationDb).toFixed(1));
+  const acousticCompliant = boundaryDbaAt10m <= cfg.boundaryNoiseLimitDba;
+
+  const acoustic: AcousticEngineeringResult = {
+    tierLabel: acSpec.label,
+    unmitigatedSourceDba,
+    attenuationDb: acSpec.attenuationDb,
+    boundaryDbaAt10m,
+    boundaryLimitDba: cfg.boundaryNoiseLimitDba,
+    compliant: acousticCompliant,
+    acousticPuePenalty: acSpec.puePenalty,
+    yardFootprintAdderPct: acSpec.yardAdderPct,
+    acousticCapexIndexPct: acSpec.capexIdxPct,
+    hasPerimeterBarrierWall: acSpec.wall,
+    barrierWallSpec: acSpec.wallSpec,
+    equipmentMitigationSpec: acSpec.eqSpec,
+  };
+
   const bottomUpEngineeredPue = Number(
-    (1 + electricalPueContribution + coolingPueContribution + lightingBmsPue).toFixed(3)
+    (1 + electricalPueContribution + coolingPueContribution + lightingBmsPue + acSpec.puePenalty).toFixed(3)
   );
   const pueDelta = Number((bottomUpEngineeredPue - assumedPue).toFixed(3));
   const assumedGrossItKw = Math.round((facilityBudgetMw * 1000) / Math.max(1.01, assumedPue));
@@ -628,6 +720,21 @@ export function evaluateMdcDeepEngineering(params: {
         'Filled 265 kW DLC racks (~1,650 kg with coolant & manifolds) exceed typical commercial Brick & Mortar slab ratings without load-spreader steel frames or ground-floor RCC plinth reinforcement.',
       questionForUser:
         'Can we confirm ground-floor RCC slab reinforcement (≥ 2,000 kg/m²) with the building owner, or switch to factory-reinforced MDC Containers?',
+      ownerAgentId: 'role_7_mdc',
+    });
+  }
+
+  if (!acousticCompliant) {
+    inconsistencies.push({
+      id: 'inc-acoustic-boundary',
+      severity: 'critical',
+      domainPair: 'Site Noise Compliance ↔ MDC Acoustic Shield',
+      title: `Boundary Noise (${boundaryDbaAt10m} dBA @ 10m) Exceeds Site Limit (${cfg.boundaryNoiseLimitDba} dBA)`,
+      detail: `Combined outdoor cooling fans, DGs & primary pumps emit ~${unmitigatedSourceDba} dBA unmitigated; current mitigation leaves ${boundaryDbaAt10m} dBA at 10m boundary.`,
+      questionForUser:
+        cfg.boundaryNoiseLimitDba <= 55
+          ? 'Should Siddharth enable the Full 4.5m Perimeter Acoustic Shield Wall (≤ 55 dBA, +0.007 PUE, +10% yard footprint)?'
+          : 'Should Siddharth upgrade to the Enhanced Acoustic Package (≤ 65 dBA) or Full Acoustic Shield Wall?',
       ownerAgentId: 'role_7_mdc',
     });
   }
@@ -805,6 +912,7 @@ export function evaluateMdcDeepEngineering(params: {
     },
     container,
     fireAndIbms,
+    acoustic,
     pueFeedback: {
       assumedContractualPue: assumedPue,
       bottomUpEngineeredPue,

@@ -142,6 +142,7 @@ import {
 import {
   buildCanonicalDealMemoryPacket,
   buildLiveTelemetryDigest,
+  formatInfraSpecsForTool,
   formatMdcDeepSpecsForTool,
   KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT,
   parseKoshExtractedStateJson,
@@ -608,6 +609,25 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
         },
       },
       required: ['viewKey'],
+    },
+  },
+  {
+    name: 'get_infra_engineering_specs',
+    description:
+      'Universal on-demand deterministic spec reader across ALL 4 Infrastructure pillars: compute (WBS-2.1), storage (WBS-2.2 WEKA/VAST/Lustre/GPFS/Ceph, checkpoint burst GB/s, RDMA ports, licensing), network (WBS-2.3 switches, Pod/DF+, cable BOM), and mdc (WBS-3.1 SLD/UPS/diesel, water loop/pumps/tanks, VESDA/IBMS, acoustic shield dBA, container under-floor). Auto-switches screen to the exact view.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        domain: {
+          type: 'STRING',
+          description: 'One of: compute, storage, network, mdc.',
+        },
+        topic: {
+          type: 'STRING',
+          description: 'Optional sub-topic (e.g. ups_sld_diesel, water_loop_pue, vesda_fire_ibms, acoustic_shield, container_underfloor, all).',
+        },
+      },
+      required: ['domain'],
     },
   },
   {
@@ -1664,6 +1684,9 @@ export default function App() {
         });
         voiceRuntime.queueHandoffGreeting(promptText);
         setActiveVoiceSpecialistId(agentId);
+        recordLastTouchCheckpoint({
+          userTopic: briefNote?.trim() || `Switched to ${humanName} (${sp.shortName})`,
+        });
         flashScreenSyncBadge(
           alreadyMet || cp
             ? `↩ Continuing with ${humanName} · ${sp.shortName}`
@@ -1721,6 +1744,7 @@ export default function App() {
       handleNavigateView,
       mutateActiveBranch,
       principalPersona,
+      recordLastTouchCheckpoint,
       resolvedAdvisor.effectiveBcp47,
       specialistOverrides,
       voiceRuntime,
@@ -2127,10 +2151,43 @@ export default function App() {
       applyViewportIntentToScreen(intent);
       const curB = getLatestActiveBranch();
       const specDetail =
-        vk === 'electrical_sld' || vk === 'thermal_water_loop' || vk === 'fire_vesda_ibms' || vk === 'container_underfloor'
-          ? formatMdcDeepSpecsForTool(curB, vk)
+        vk === 'storage_deep'
+          ? formatInfraSpecsForTool(curB, 'storage', 'all')
+          : vk === 'compute_racks'
+            ? formatInfraSpecsForTool(curB, 'compute', 'all')
+            : vk === 'network_2d' || vk === 'network_pod_cell_qa'
+              ? formatInfraSpecsForTool(curB, 'network', 'all')
+              : vk === 'mdc_acoustic'
+                ? formatInfraSpecsForTool(curB, 'mdc', 'acoustic')
+                : vk === 'electrical_sld' || vk === 'thermal_water_loop' || vk === 'fire_vesda_ibms' || vk === 'container_underfloor'
+                  ? formatMdcDeepSpecsForTool(curB, vk)
           : buildLiveTelemetryDigest(curB, intent.targetStageId);
       return `Switched user screen immediately to "${intent.humanLabel}". Walk through the exact specs visible on screen now without repeating an introduction. ${specDetail}`;
+    }
+
+    if (toolName === 'get_infra_engineering_specs') {
+      const dom = String(args.domain || 'mdc').toLowerCase();
+      const topic = String(args.topic || 'all').toLowerCase();
+      const curB = getLatestActiveBranch();
+      const autoKey = dom.includes('stor')
+        ? 'storage_deep'
+        : dom.includes('comp')
+          ? 'compute_racks'
+          : dom.includes('net')
+            ? 'network_2d'
+            : topic.includes('acoust') || topic.includes('noise')
+              ? 'mdc_acoustic'
+              : topic.includes('ups') || topic.includes('sld') || topic.includes('diesel')
+                ? 'electrical_sld'
+                : topic.includes('water') || topic.includes('pue') || topic.includes('cool')
+                  ? 'thermal_water_loop'
+                  : topic.includes('vesda') || topic.includes('fire') || topic.includes('ibms')
+                    ? 'fire_vesda_ibms'
+                    : topic.includes('container') || topic.includes('floor')
+                      ? 'container_underfloor'
+                      : 'hall_2d';
+      applyViewportIntentToScreen(resolveCanonicalViewportTarget(autoKey));
+      return formatInfraSpecsForTool(curB, dom, topic);
     }
 
     if (toolName === 'get_mdc_engineering_specs') {

@@ -724,6 +724,41 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           },
         ];
         yardBlocks.forEach((yb) => allBoxes.push(yb));
+        if (mdcDeepResult?.acoustic.hasPerimeterBarrierWall) {
+          // 4.5m High Perforated Galvanized Steel + Rockwool Perimeter Acoustic Barrier Shield Wall enclosing Outdoor MEP Yard!
+          const wallH = 4.5;
+          const wallY = wallH * 0.5;
+          const acousticWalls: Box3DSpec[] = [
+            {
+              id: 'yard-acoustic-wall-back',
+              center: { x: -2.0, y: wallY, z: yardZ - 5.4 },
+              size: { x: 35.0, y: wallH, z: 0.35 },
+              baseColor: '#475569',
+              edgeColor: '#0F172A',
+              opacity: 0.72,
+              label: `4.5m Acoustic Shield Wall (${mdcDeepResult.acoustic.boundaryDbaAt10m} dBA @ 10m)`,
+              labelPriority: 74,
+              highlighted: activeSpecialistLayer === 'role_7_mdc',
+            },
+            {
+              id: 'yard-acoustic-wall-left',
+              center: { x: -19.4, y: wallY, z: yardZ + 0.1 },
+              size: { x: 0.35, y: wallH, z: 11.2 },
+              baseColor: '#475569',
+              edgeColor: '#0F172A',
+              opacity: 0.65,
+            },
+            {
+              id: 'yard-acoustic-wall-right',
+              center: { x: 15.4, y: wallY, z: yardZ + 0.1 },
+              size: { x: 0.35, y: wallH, z: 11.2 },
+              baseColor: '#475569',
+              edgeColor: '#0F172A',
+              opacity: 0.65,
+            },
+          ];
+          acousticWalls.forEach((aw) => allBoxes.push(aw));
+        }
       }
 
       scene.obstructions.forEach((ob) => {
