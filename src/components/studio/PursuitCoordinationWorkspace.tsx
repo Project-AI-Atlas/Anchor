@@ -47,6 +47,8 @@ import {
 } from '../../platform/personas/specialistVoicePersonas';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import {
+  createDefaultSiteMdcInput,
+  evaluateSiteThermalAndPue,
   type SiteMdcDesignInput,
 } from '../../workflow/siteGeographyAshraeEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
@@ -747,6 +749,21 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     [branch.agents]
   );
 
+  const activeStageIndex = STAGE_CATALOG.findIndex((s) => s.id === activeStageId);
+  const liveSiteSummary = useMemo(
+    () =>
+      evaluateSiteThermalAndPue({
+        locationCity: branch.intakeLedger?.locationCity,
+        intakeLedger: branch.intakeLedger,
+        strategyPhysics: branch.strategyPhysics,
+        computeDesign: branch.computeStorageDesign,
+        networkDesign: branch.networkFabricDesign,
+        siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+        physicalFacility: branch.physicalFacility,
+        playbook,
+      }),
+    [branch, playbook]
+  );
 
   const activeStageEntry = STAGE_CATALOG[activeStageIndex] ?? STAGE_CATALOG[0];
   const prevStageEntry = activeStageIndex > 0 ? STAGE_CATALOG[activeStageIndex - 1] : null;
@@ -1664,17 +1681,18 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     type="button"
                     className="shell-btn accent"
                     style={{ padding: '4px 10px', fontSize: 10.6 }}
-                    onClick={() =>
-                      onHandoffToSpecialistVoice(
+                    onClick={() => {
+                      const targetWbs =
                         activePillarOverride === 'software'
-                          ? 'role_8_cloud_fleet'
+                          ? 'WBS-3.2'
                           : activePillarOverride === 'use_cases'
-                            ? 'role_4_workload'
+                            ? 'WBS-1.2'
                             : activePillarOverride === 'benchmarks'
-                              ? 'role_9_benchmark'
-                              : 'role_11_delivery'
-                      )
-                    }
+                              ? 'WBS-3.3'
+                              : 'WBS-3.4';
+                      const matched = AGENT_DAG_SPECS.find((s) => s.wbsCode === targetWbs);
+                      onHandoffToSpecialistVoice(matched ? matched.agentId : 'role_4_workload');
+                    }}
                   >
                     🎙 Talk to Pillar Specialist
                   </button>
