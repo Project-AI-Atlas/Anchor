@@ -572,6 +572,26 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
       required: ['enclosureMode'],
     },
   },
+  {
+    name: 'focus_engineering_view',
+    description:
+      'Immediately switches the user screen to the exact engineering view, diagram, SLD, container cutaway, water loop, PUE breakdown, 3D outdoor yard, or specialist deep-dive calculation being discussed. Call this proactively whenever the user asks to see or walk through switchgear/SLD, diesel stock, water pumps/tanks, container structure/false floor, PUE calculation, 3D walkthrough/yard, or network topology.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        viewKey: {
+          type: 'STRING',
+          description:
+            'One of: electrical_sld, container_underfloor, thermal_water_loop, pue_ashrae_calc, hall_2d, hall_3d_single_container, hall_3d_underfloor, hall_3d_electrical_yard, hall_3d_water_yard, hall_3d_campus, network_2d, network_3d, specialist_math.',
+        },
+        specialistId: {
+          type: 'STRING',
+          description: 'Optional specialist WBS/name if opening specialist_math deep dive (e.g. mdc, network, compute).',
+        },
+      },
+      required: ['viewKey'],
+    },
+  },
 ];
 
 export default function App() {
@@ -689,6 +709,9 @@ export default function App() {
 
   // Safe In-App Navigation Stack + Graceful Exit Confirmation Modal State
   const [activeStageId, setActiveStageId] = useState<StageViewId>('stage_1_reqs');
+  const [activeViewRequest, setActiveViewRequest] = useState<{ viewKey: string; nonce: number } | null>(null);
+  const [activeViewportSummary, setActiveViewportSummary] = useState<string>('Stage 1 Brief & Reqs');
+  const introducedAgentsRef = useRef<Set<string>>(new Set());
   const [inspectingAgentId, setInspectingAgentId] = useState<SpecialistAgentId | null>(null);
   const [navStack, setNavStack] = useState<InAppViewPoint[]>([]);
   const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
@@ -971,6 +994,7 @@ export default function App() {
         setAdvisorProfile(hydratedWs.advisorProfile);
       }
       setActiveVoiceSpecialistId(null);
+      introducedAgentsRef.current = new Set();
       setScreenSyncStatus(null);
       setDriveStatus('');
       setDealMemoryEntries([]);
@@ -1038,6 +1062,7 @@ export default function App() {
         ],
       };
       setActiveVoiceSpecialistId(null);
+      introducedAgentsRef.current = new Set();
       setScreenSyncStatus(null);
       setDriveStatus('');
       setDealMemoryEntries([]);
@@ -1094,6 +1119,7 @@ export default function App() {
         ],
       };
       setActiveVoiceSpecialistId(null);
+      introducedAgentsRef.current = new Set();
       setScreenSyncStatus(null);
       setDriveStatus('');
       setDealMemoryEntries([]);
@@ -1509,9 +1535,12 @@ export default function App() {
 
       const executeSwap = () => {
         const latestDigest = buildLiveTelemetryDigest(getLatestActiveBranch(), targetStage);
-        voiceRuntime.queueHandoffGreeting(
-          `[SYSTEM HANDOFF — SPEAK IMMEDIATELY AS ${humanName.toUpperCase()}]: ${principalPersona.name} has just introduced you to the architect and passed you the live floor. You are ${humanName}, the ${sp.title} (${sp.wbsCode}). ${briefNote?.trim() ? `Handoff context from ${principalPersona.name}: "${briefNote.trim()}". ` : ''}Greet the architect warmly in 1-2 crisp, natural sentences matching your exact Voice Fingerprint and regional accent, introduce yourself by your first name (${humanName}), quote 1-2 key verified numbers from your domain below, and ask what they want to examine or refine first. Telemetry: ${latestDigest}`
-        );
+        const alreadyMet = introducedAgentsRef.current.has(agentId);
+        introducedAgentsRef.current.add(agentId);
+        const promptText = alreadyMet
+          ? `[SYSTEM REJOIN — SPEAK IMMEDIATELY AS ${humanName.toUpperCase()}]: You already introduced yourself earlier in this exact session. Do NOT greet or re-introduce yourself and do NOT repeat your opening preamble. Pick up seamlessly in 1-2 crisp sentences from the ongoing thread${briefNote?.trim() ? ` (focus: "${briefNote.trim()}")` : ''}, calling focus_engineering_view whenever pulling up a diagram, SLD, cutaway, or calculation. Telemetry: ${latestDigest}`
+          : `[SYSTEM HANDOFF — SPEAK IMMEDIATELY AS ${humanName.toUpperCase()}]: ${principalPersona.name} has just introduced you to the architect and passed you the live floor. You are ${humanName}, the ${sp.title} (${sp.wbsCode}). ${briefNote?.trim() ? `Handoff context from ${principalPersona.name}: "${briefNote.trim()}". ` : ''}Greet the architect briefly in 1-2 crisp sentences by first name (${humanName}), quote 1-2 verified numbers from your domain, and offer to walk through the relevant diagram/SLD/3D view via focus_engineering_view. Telemetry: ${latestDigest}`;
+        voiceRuntime.queueHandoffGreeting(promptText);
         setActiveVoiceSpecialistId(agentId);
         flashScreenSyncBadge(`🎙 Live with ${humanName} · ${sp.shortName} (${sp.wbsCode})`);
       };
@@ -1584,7 +1613,7 @@ export default function App() {
         if (prevMeta && prevHumanName) {
           const freshDigest = buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
           voiceRuntime.queueHandoffGreeting(
-            `[SYSTEM HANDBACK — SPEAK IMMEDIATELY AS ${principalPersona.name.toUpperCase()}]: ${prevHumanName} (${prevMeta.title}, ${prevMeta.wbsCode}) has just returned the live floor to you (${principalPersona.name}). ${handbackSummary?.trim() ? `Summary from ${prevHumanName}: "${handbackSummary.trim()}". ` : ''}Acknowledge briefly in 1 crisp sentence and ask what stage or refinement to tackle next. Telemetry: ${freshDigest}`
+            `[SYSTEM HANDBACK — CONTINUING SESSION AS ${principalPersona.name.toUpperCase()}]: ${prevHumanName} (${prevMeta.title}) has handed the floor back to you. Do NOT re-introduce yourself or repeat any opening preamble — acknowledge in 1 brief natural sentence${handbackSummary?.trim() ? ` ("${handbackSummary.trim()}")` : ''} and continue directly. Telemetry: ${freshDigest}`
           );
         }
         setActiveVoiceSpecialistId(null);
@@ -1951,6 +1980,24 @@ export default function App() {
       return `Updated PhysicalFacilityModel and recalculated rack cabling & PUE impact. ${buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId)}`;
     }
 
+    if (toolName === 'focus_engineering_view') {
+      const vk = String(args.viewKey || 'hall_2d').trim().toLowerCase();
+      let targetStage: StageViewId = 'stage_5_wave_c';
+      let targetInspect: SpecialistAgentId | null = null;
+      if (vk === 'network_2d' || vk === 'network_3d') {
+        targetStage = 'stage_4_wave_b2';
+      } else if (vk === 'specialist_math') {
+        const spQ = typeof args.specialistId === 'string' ? args.specialistId : 'mdc';
+        const resolvedSp = resolveSpecialistAgentIdFromQuery(spQ, specialistOverrides) ?? activeVoiceSpecialistId ?? 'role_7_mdc';
+        targetStage = stageForSpecialist(resolvedSp);
+        targetInspect = resolvedSp;
+      }
+      handleNavigateView(targetStage, targetInspect);
+      setActiveViewRequest({ viewKey: vk, nonce: Date.now() });
+      flashScreenSyncBadge(`🖥 Opened View: ${vk.replace(/_/g, ' ').toUpperCase()}`);
+      return `Switched user screen immediately to "${vk}" (${targetStage}). Walk through the exact engineering data visible on screen now without repeating an introduction. ${buildLiveTelemetryDigest(getLatestActiveBranch(), targetStage)}`;
+    }
+
     return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
   };
 
@@ -2059,7 +2106,12 @@ export default function App() {
       savedTranscript: workspace.savedVoiceTranscript,
       cumulativeSummary: workspace.cumulativeMemorySummary,
     });
-    const contextSummary = [liveTelemetry, `11-Agent DAG States: ${agentSummary}.`].join(' ');
+    const contextSummary = [
+      `[CURRENT USER SCREEN: ${activeViewportSummary}]`,
+      'CONVERSATION & SCREEN SYNC RULE: Whenever the user asks to walk through switchgear/SLD/diesel, container structure/false floor, water loop/pumps/tanks, PUE 1.14 calculation, 3D yard/container walkthrough, or network topology, ALWAYS call focus_engineering_view immediately so the screen updates in real time. Never restart your introduction or repeat a generic overview once already in the conversation — continue directly from the exact technical point asked, and proactively surface any [ACTIVE INCONSISTENCIES] to ask the user for guidance.',
+      liveTelemetry,
+      `11-Agent DAG States: ${agentSummary}.`,
+    ].join(' ');
 
     liveVoice.setHandlers({
       toolHandler: (name, args) => voiceToolHandlerRef.current(name, args),
@@ -2091,6 +2143,7 @@ export default function App() {
     activeBranch,
     activeGeo,
     activeStageId,
+    activeViewportSummary,
     advisorCfg,
     dealViewMode,
     handleCommentarySubmit,
@@ -2503,6 +2556,8 @@ export default function App() {
             agentSpeaking={Boolean(liveSnap?.agentSpeaking)}
             activeStageId={activeStageId}
             inspectingAgentId={inspectingAgentId}
+            activeViewRequest={activeViewRequest}
+            onActiveViewportChanged={setActiveViewportSummary}
             onNavigateView={handleNavigateView}
             onSwitchBranch={(branchId) => {
             persistWorkspace({ ...workspaceRef.current, activeBranchId: branchId }, false);

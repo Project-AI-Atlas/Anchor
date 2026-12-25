@@ -31,6 +31,7 @@ import {
   type PhysicalFacilityModel,
   type TrailerClassId,
 } from './physicalFacilityModel';
+import { evaluateMdcDeepEngineering } from './mdcDeepEngineeringEngine';
 import {
   createDefaultSiteMdcInput,
   evaluateSiteThermalAndPue,
@@ -208,6 +209,24 @@ export function buildLiveTelemetryDigest(
         physicalFacility: fac,
       });
       return `${siteEval.siteProfile.displayName} (Elev ${siteEval.effectiveElevationMeters}m, ASHRAE 0.4% ${siteEval.effectiveDesignDryBulbC}C DB / ${siteEval.effectiveDesignWetBulbC}C WB, ${siteEval.siteProfile.seismicZone}, ${siteEval.freeCoolingHoursPct}% Free Cooling) | Expected PUE=${c.effectivePueRatio} vs Site-Engineered Annual PUE=${siteEval.engineeredAnnualPue} (Peak ${siteEval.engineeredPeakSummerPue})${siteEval.pueDriftExceedsThreshold ? ` [PUE DRIFT ALERT: ${siteEval.recommendationHeadline} — Ask user whether to keep Expected PUE or adopt Site-Engineered PUE!]` : ''}`;
+    })()}.`,
+    `DEEP MDC / DC ELECTRICAL SLD, WATER LOOP, CONTAINER & INCONSISTENCY ENGINE (WBS-3.1): ${(() => {
+      const mdcDeep = evaluateMdcDeepEngineering({
+        strategyPhysics: branch.strategyPhysics,
+        computeDesign: csInput,
+        networkDesign: netInput,
+        intakeLedger: ledger,
+        physicalFacility: fac,
+        siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+      });
+      const el = mdcDeep.electrical;
+      const th = mdcDeep.thermal;
+      const ct = mdcDeep.container;
+      const pf = mdcDeep.pueFeedback;
+      const incTxt = mdcDeep.inconsistencies
+        .map((x) => `[${x.severity.toUpperCase()}: ${x.title} -> Ask: ${x.questionForUser}]`)
+        .join(' ; ');
+      return `SLD: ${el.uptimeTierLabel} (${el.redundancyLabel}), ${el.htSwitchgearSummary}, ${el.transformerCountTotal}x${el.transformerRatingKva}kVA Tx, ${el.mainLtPccAmpRating}A PCC (${el.acbIncomerCount} ACBs, ${el.atsSyncPanelCount} ATS/Sync), ${el.dgCountTotal}x${el.dgUnitRatingKva}kVA DGs + Bulk Diesel ${el.dieselBulkStockLiters.toLocaleString()}L (${el.dieselBulkTankCount}x${el.dieselTankUnitLiters}L PESO bunded tanks, ${mdcDeep.config.dieselAutonomyHours}h @ ${el.dieselBurnLitersPerHour}L/h), ${el.upsCountTotal}x${el.upsUnitRatingKva}kVA UPS (${el.upsEfficiencyPct}% eff, ${el.batteryEnergyKwh}kWh ${mdcDeep.config.batteryChemistry} / ${el.batteryCabinetCount} cabs), ${el.distributionSummary}, ${el.dualRpduCount} Dual A+B rPDUs | WATER LOOP & PUMPS: ${th.plantLabel}, ${th.coolingPlantUnitCount}x${(th.coolingPlantUnitKw / 1000).toFixed(1)}MW coolers, Primary Pumps=${th.primaryPumpDutyCount}+${th.primaryPumpStandbyCount} (${th.totalPrimaryFlowM3PerHr} m3/h @ ${th.primaryPumpHeadBar} bar, ${th.primaryPumpMotorKwTotal}kW VFD), Buffer Tank=${th.bufferTankLiters}L (${th.bufferRideThroughMin}min flywheel), Makeup Water Storage=${th.makeupWaterStorageM3}m3 (${th.makeupWaterTankCount}x${th.makeupWaterTankUnitM3}m3 tanks, ${th.dailyWaterMakeupM3} m3/day), Piping=${th.headerPipeDnLabel} SS316L (${th.pipeVelocityMps} m/s, ${th.glycolSolutionLiters}L PG, 25um filter, ${th.leakDetectionRopeMeters}m leak rope) | CONTAINER & UNDER-FLOOR: ${ct.scopeLabel}, ${ct.moduleOuterDimensionsM}, ${ct.structuralFrameSpec}, ${ct.wallRoofPanelSpec}, ${ct.fireResistanceRating}, ${ct.plinthFoundationSpec}, ${ct.falseFloorSpec}, ${ct.underFloorPlenumSpec}, ${ct.fireSuppressionSpec} | CLOSED-LOOP PUE FEEDBACK: Assumed ${pf.assumedContractualPue} vs Bottom-Up ${pf.bottomUpEngineeredPue} (Delta IT=${pf.savedItPowerKw}kW => Option 1: +${pf.potentialExtraRacks} racks/+${pf.potentialExtraGpus} GPUs OR Option 2: downsize plant to ${pf.downsizedFacilityMwIfGpusFixed}MW)${incTxt ? ` | ACTIVE INCONSISTENCIES TO FLAG TO USER: ${incTxt}` : ''}`;
     })()}.`,
   ].join(' ');
 }

@@ -32,6 +32,7 @@ import {
 import type { ClusterTopologyPlan } from '../../workflow/clusterTopologyEngine';
 import { downloadCadBlueprintPng4K } from '../../platform/export/cadBlueprintExporter';
 import type { DealBrandingAndIdentity } from '../../workflow/dealBrandingAndRosterStore';
+import type { MdcDeepEngineeringResult } from '../../workflow/mdcDeepEngineeringEngine';
 import type { AnchorPlaybookSet } from '../../workflow/playbooksEngine';
 import type { SpecialistAgentId } from '../../workflow/pursuitTypes';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
@@ -45,6 +46,8 @@ export interface PhysicalFacility3DWalkthroughStudioProps {
   playbook?: AnchorPlaybookSet;
   topologyPlan?: ClusterTopologyPlan;
   dealBranding?: DealBrandingAndIdentity;
+  mdcDeepResult?: MdcDeepEngineeringResult;
+  initialFocusPreset?: 'hall_fit' | 'single_container' | 'under_floor' | 'yard_electrical' | 'yard_cooling' | 'campus_fit';
   isFullScreen?: boolean;
   onCloseFullScreen?: () => void;
   onSwitchTo2dLayout?: () => void;
@@ -76,6 +79,8 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   playbook,
   topologyPlan,
   dealBranding,
+  mdcDeepResult,
+  initialFocusPreset,
   isFullScreen = true,
   onCloseFullScreen,
   onSwitchTo2dLayout,
@@ -104,6 +109,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   const [pointerTool, setPointerTool] = useState<PointerToolMode>('orbit');
   const [showRoof, setShowRoof] = useState<boolean>(false);
   const [showCampusYard, setShowCampusYard] = useState<boolean>(true);
+  const [underFloorXray, setUnderFloorXray] = useState<boolean>(initialFocusPreset === 'under_floor');
   const [showHuman, setShowHuman] = useState<boolean>(true);
   const [carryingDolly, setCarryingDolly] = useState<boolean>(false);
   const [activeSpecialistLayer, setActiveSpecialistLayer] = useState<WalkthroughSpecialistLayerId>('role_7_mdc');
@@ -279,8 +285,50 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
 
   // Focus free camera cleanly on a target zone (DLC Hall, AC Hall, Full Campus, or the 6ft Human)
   const focusZone = useCallback(
-    (zone: 'hall_fit' | 'campus_fit' | 'dlc' | 'ac' | 'human') => {
+    (
+      zone:
+        | 'hall_fit'
+        | 'campus_fit'
+        | 'dlc'
+        | 'ac'
+        | 'human'
+        | 'single_container'
+        | 'under_floor'
+        | 'yard_electrical'
+        | 'yard_cooling'
+    ) => {
       setCameraMode('free_3d');
+      if (zone === 'yard_electrical' || zone === 'yard_cooling') {
+        setShowCampusYard(true);
+        setUnderFloorXray(false);
+        const targetX = zone === 'yard_electrical' ? -11.5 : 10.5;
+        const targetZ = -(scene.boundsMaxZ + 9.5);
+        setFreeCam({
+          yaw: zone === 'yard_electrical' ? 0.55 : -0.48,
+          pitch: 0.44,
+          distance: 19.5,
+          target: { x: targetX, y: 1.6, z: targetZ },
+          fovScale: 1.08,
+        });
+        return;
+      }
+      if (zone === 'single_container' || zone === 'under_floor') {
+        const firstDlc = scene.shells.find((s) => s.role.includes('dlc')) ?? scene.shells[0];
+        setShowRoof(false);
+        setUnderFloorXray(zone === 'under_floor');
+        if (firstDlc) {
+          const cx = (firstDlc.minX + firstDlc.maxX) * 0.5;
+          const cz = (firstDlc.minZ + firstDlc.maxZ) * 0.5;
+          setFreeCam({
+            yaw: 0.58,
+            pitch: zone === 'under_floor' ? 0.24 : 0.42,
+            distance: zone === 'under_floor' ? 11.2 : 13.5,
+            target: { x: cx, y: zone === 'under_floor' ? scene.plinthHeightM + 0.35 : scene.plinthHeightM + 1.2, z: cz },
+            fovScale: 1.12,
+          });
+        }
+        return;
+      }
       if (zone === 'hall_fit') {
         setFreeCam(hallFitCamera);
         return;
@@ -316,8 +364,14 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         });
       }
     },
-    [avatar.x, avatar.z, campusFitCamera, hallFitCamera, scene.plinthHeightM, scene.shells]
+    [avatar.x, avatar.z, campusFitCamera, hallFitCamera, scene.boundsMaxZ, scene.plinthHeightM, scene.shells]
   );
+
+  useEffect(() => {
+    if (initialFocusPreset) {
+      focusZone(initialFocusPreset);
+    }
+  }, [initialFocusPreset, focusZone]);
 
   // WASD / Arrow keyboard controls (moves 6ft engineer cleanly!) + Escape to exit
   useEffect(() => {
@@ -522,6 +576,89 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
             });
           });
         });
+
+        // Detailed 3D Outdoor MEP Utility Yard: HT Switchgear, Transformers, DG Sets, Bunded Bulk Diesel Tanks,
+        // Primary Water Pump Skid, Thermal Buffer Tank, Makeup Water Storage Tanks & Dry/Adiabatic Coolers!
+        const yardZ = -(scene.boundsMaxZ + 9.5);
+        const elec = mdcDeepResult?.electrical;
+        const therm = mdcDeepResult?.thermal;
+        const yardBlocks: Box3DSpec[] = [
+          {
+            id: 'yard-ht-tx',
+            center: { x: -15.5, y: 1.5, z: yardZ - 1.5 },
+            size: { x: 4.4, y: 3.0, z: 3.2 },
+            baseColor: '#DC2626',
+            edgeColor: '#7F1D1D',
+            ledColor: '#FCA5A5',
+            label: elec ? `HT ${mdcDeepResult?.config.htVoltageKv}kV + ${elec.transformerCountTotal}×Tx` : 'HT Switchgear & Tx',
+            labelPriority: 60,
+            highlighted: activeSpecialistLayer === 'role_7_mdc',
+          },
+          {
+            id: 'yard-dg-sets',
+            center: { x: -9.5, y: 1.75, z: yardZ - 1.5 },
+            size: { x: 5.8, y: 3.5, z: 3.4 },
+            baseColor: '#D97706',
+            edgeColor: '#78350F',
+            ledColor: '#FDE68A',
+            label: elec ? `${elec.dgCountTotal}× ${elec.dgUnitRatingKva}kVA DG Sets` : 'Prime DG Sets',
+            labelPriority: 65,
+            highlighted: activeSpecialistLayer === 'role_7_mdc',
+          },
+          {
+            id: 'yard-diesel-tanks',
+            center: { x: -12.0, y: 1.15, z: yardZ + 3.0 },
+            size: { x: 6.4, y: 2.3, z: 2.6 },
+            baseColor: '#78350F',
+            edgeColor: '#451A03',
+            ledColor: '#FDBA74',
+            label: elec
+              ? `Bunded Diesel ${(elec.dieselBulkStockLiters / 1000).toFixed(0)}kL (${mdcDeepResult?.config.dieselAutonomyHours}h)`
+              : 'PESO Bunded Diesel Tanks',
+            labelPriority: 70,
+            highlighted: activeSpecialistLayer === 'role_7_mdc',
+          },
+          {
+            id: 'yard-water-pumps',
+            center: { x: 5.5, y: 1.25, z: yardZ + 2.4 },
+            size: { x: 4.2, y: 2.5, z: 2.6 },
+            baseColor: '#0F766E',
+            edgeColor: '#115E59',
+            ledColor: '#99F6E4',
+            label: therm
+              ? `Water Pumps ${therm.primaryPumpDutyCount}+${therm.primaryPumpStandbyCount} (${therm.totalPrimaryFlowM3PerHr} m³/h)`
+              : 'N+1 Primary Water Pumps',
+            labelPriority: 68,
+            highlighted: activeSpecialistLayer === 'role_7_mdc',
+          },
+          {
+            id: 'yard-water-tanks',
+            center: { x: 11.8, y: 1.8, z: yardZ + 2.4 },
+            size: { x: 5.2, y: 3.6, z: 3.0 },
+            baseColor: '#0284C7',
+            edgeColor: '#075985',
+            ledColor: '#BAE6FD',
+            label: therm
+              ? `Water Tanks ${therm.makeupWaterStorageM3}m³ + ${(therm.bufferTankLiters / 1000).toFixed(0)}kL Buf`
+              : 'Buffer & Makeup Water Tanks',
+            labelPriority: 70,
+            highlighted: activeSpecialistLayer === 'role_7_mdc',
+          },
+          {
+            id: 'yard-coolers',
+            center: { x: 9.0, y: 1.65, z: yardZ - 2.6 },
+            size: { x: 9.8, y: 3.3, z: 3.4 },
+            baseColor: '#0891B2',
+            edgeColor: '#164E63',
+            ledColor: '#A5F3FC',
+            label: therm
+              ? `${therm.coolingPlantUnitCount}× Coolers (${(therm.totalHeatRejectionKw / 1000).toFixed(1)} MWth)`
+              : 'Adiabatic / Dry Coolers',
+            labelPriority: 66,
+            highlighted: activeSpecialistLayer === 'role_7_mdc',
+          },
+        ];
+        yardBlocks.forEach((yb) => allBoxes.push(yb));
       }
 
       scene.obstructions.forEach((ob) => {
@@ -566,6 +703,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
               : item.rack.slotIndexInRow % 3 === 0
                 ? item.rack.label
                 : undefined,
+          opacity: underFloorXray && item.rack.rackType === 'compute_dlc' ? 0.48 : undefined,
           labelPriority: item.rack.rackId === selectedRackId ? 100 : isSpecFocus ? 35 : 5,
         });
       });
@@ -586,6 +724,34 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
       }
 
       hitBoxesRef.current = drawBoxes3D(ctx, basis, cssW, cssH, fov, allBoxes);
+
+      // 4B. Under-False-Floor Cutaway X-Ray: 3D SS316 Supply/Return Piping Headers, Pedestals & Leak Rope!
+      if (underFloorXray) {
+        const pipeY = Math.max(0.25, scene.plinthHeightM - 0.35);
+        scene.shells
+          .filter((s) => s.role.includes('dlc'))
+          .forEach((sh) => {
+            const zMid = (sh.minZ + sh.maxZ) * 0.5;
+            // Blue Supply Header + Red Return Header + Green Addressable Leak Rope under false floor!
+            drawLine3D(ctx, basis, cssW, cssH, fov, { x: sh.minX + 0.4, y: pipeY, z: zMid - 0.35 }, { x: sh.maxX - 0.4, y: pipeY, z: zMid - 0.35 }, '#0284C7', 3.4, false);
+            drawLine3D(ctx, basis, cssW, cssH, fov, { x: sh.minX + 0.4, y: pipeY, z: zMid + 0.35 }, { x: sh.maxX - 0.4, y: pipeY, z: zMid + 0.35 }, '#DC2626', 3.4, false);
+            drawLine3D(ctx, basis, cssW, cssH, fov, { x: sh.minX + 0.4, y: pipeY - 0.12, z: zMid }, { x: sh.maxX - 0.4, y: pipeY - 0.12, z: zMid }, '#15803D', 1.8, true);
+            // Draw vertical SS316 branch whips rising up to each compute rack inside this shell!
+            scene.racks
+              .filter(
+                (rk) =>
+                  rk.rack.rackType === 'compute_dlc' &&
+                  rk.worldX >= sh.minX &&
+                  rk.worldX <= sh.maxX &&
+                  rk.worldZ >= sh.minZ &&
+                  rk.worldZ <= sh.maxZ
+              )
+              .forEach((rk) => {
+                drawLine3D(ctx, basis, cssW, cssH, fov, { x: rk.worldX - 0.12, y: pipeY, z: rk.worldZ }, { x: rk.worldX - 0.12, y: rk.baseY + 0.2, z: rk.worldZ }, '#0284C7', 2.0, false);
+                drawLine3D(ctx, basis, cssW, cssH, fov, { x: rk.worldX + 0.12, y: pipeY, z: rk.worldZ }, { x: rk.worldX + 0.12, y: rk.baseY + 0.2, z: rk.worldZ }, '#DC2626', 2.0, false);
+              });
+          });
+      }
 
       // 5. Cutaway Hall / Right-Sized MDC Container Shells
       scene.shells.forEach((sh) => {
@@ -647,6 +813,8 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     showHuman,
     showRoof,
     topologyPlan,
+    mdcDeepResult,
+    underFloorXray,
   ]);
 
   // Pointer Orbit / Pan / Walk-Human Handlers
@@ -1007,6 +1175,24 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            <button type="button" className="shell-btn" style={{ padding: '2px 7px', fontSize: 10.2 }} onClick={() => focusZone('single_container')}>
+              📦 1 Container
+            </button>
+            <button
+              type="button"
+              className={'shell-btn ' + (underFloorXray ? 'accent' : '')}
+              style={{ padding: '2px 7px', fontSize: 10.2 }}
+              title="Inspect under-false-floor SS316 supply/return headers & leak rope"
+              onClick={() => focusZone('under_floor')}
+            >
+              🔍 Under-Floor
+            </button>
+            <button type="button" className="shell-btn" style={{ padding: '2px 7px', fontSize: 10.2 }} onClick={() => focusZone('yard_electrical')}>
+              ⚡ Elec/Diesel Yard
+            </button>
+            <button type="button" className="shell-btn" style={{ padding: '2px 7px', fontSize: 10.2 }} onClick={() => focusZone('yard_cooling')}>
+              💧 Water/Cool Yard
+            </button>
             <button type="button" className="shell-btn" style={{ padding: '2px 7px', fontSize: 10.2 }} onClick={() => focusZone('dlc')}>
               DLC Hall
             </button>

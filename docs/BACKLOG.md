@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 20.2)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 21.0)
 
 Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alignment before Wave D Commercials: Step 2B-3 split cleanly into Step 2B-3A [3-Mode Interactive Pod/SU/Dragonfly+ Cells, Mid-Pursuit Reiteration, Agent Choreography, 2D/3D Pod-Cell Sync & International Accent Mirroring] + Step 2B-3B [4K CAD Diagram Exporter, Per-Deal Client Logo, Editable Names for ALL Agents & Collapsible Right-Side Wave Controls]; Added Step 2C [Deep Storage WBS-2.2, Standard Software/Platform WBS-3.2, Performance & Benchmarking WBS-3.3, Implementation/Managed Services WBS-3.4, Full Specialist Deep-Dives & Unified Pursuit Notes/Sketch/Pending/Feedback Hub]; Phase B5 covers Wave D Commercials WBS-4.1 + Always-Available CoS Living Solution Document [.docx + Print-PDF] + .pptx & .xlsx Export Factory)
 
@@ -63,6 +63,19 @@ Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alig
   - Extend **`👥 Team Roster`** so **every agent** — including **Principal Advisor** (default Maitreyi) and **Chief of Staff (`CoS`)** in addition to all 11 specialists — has an editable name propagating across UI, voice prompts, and document chapter ownership.
 - [x] **Right-Side Wave Panel UX Declutter (`▴ Collapse / ▾ Expand Controls`):** (collapsible Governance/Stage Header bar, non-sticky scrollable inline `FacilityLayoutStudio` with compact `▾ Tools & KPIs` default & duplicate 3D button removed, collapsible 12-field Network Parameters grid; *Pending 2-file voice micro-patch on `liveVoiceAdapter.ts` [Vikram intermittent stutter] & `geoVoiceLocale.ts` [French native-accent mirroring] once uploaded*)
   - Add clean expand/collapse toggles on the Stage Action Bar and studio parameter panels across Wave A, B1, B2, and C so locked parameter grids fold out of the way, giving generous breathing room to KPIs, diagrams, and specialist deep dives.
+
+---
+
+
+### Completed — Drop A (Step 2B-4A): Deep MDC/DC Electrical SLD, Water Loop, Container Under-Floor, 3D Yard, Closed-Loop PUE & Demand Screen-Sync
+- [x] **Deep MDC / DC Engineering Engine (`mdcDeepEngineeringEngine.ts`, `MdcDeepEngineeringStudio.tsx`):**
+  - **Electrical SLD (`DWG-05` + 4K PNG/SVG):** HT (`11/33 kV` RMU/VCB) $\rightarrow$ Transformers $\rightarrow$ Main LT Switchgear (`PCC/ACB/ATS`) $\leftarrow$ Prime DG Sets + PESO Bunded Bulk Diesel Stock (`24/48/72h`) $\rightarrow$ Modular UPS / DRUPS + Li-Ion/VRLA Batteries $\rightarrow$ Busway/RPP + Dual-Feed `A+B` rPDUs across Uptime Tiers II/III/IV (`N+1 / 4-to-3 / 2N`).
+  - **Thermal, Water Loop, Pumps & Storage Tanks (`DWG-07` + 4K PNG/SVG):** Dry/Adiabatic/Chiller plant, Primary `Duty + Standby (N+1)` VFD water pumps (`m³/hr`, `bar`, kW), insulated Thermal Buffer Tank, `24–72h` Makeup Water Storage Tanks, SS316L `DN100–DN250` piping, glycol %, 25 µm filtration, and addressable leak-detection rope.
+  - **Container Structural & Under-False-Floor Cutaway (`DWG-06` + 4K PNG/SVG):** Single Container vs. Full Hall inspection, Corten/IS 2062 steel frame, Rockwool `EI120` vs. PIR panels, elevated monsoon plinth, `600–1,000 mm` calcium-sulphate false floor exposing under-floor SS316 supply/return headers + branch whips + drip trays + leak rope, VESDA + Novec 1230, and IS 1893 seismic bracing.
+  - **Closed-Loop PUE Reinvestment & Cross-Domain Inconsistency Advisor:** Surfaces freed IT kW (reinvest into `+GPUs` vs. downsize facility MW) and proactively flags PUE drift, `265 kW` slab loads, ambient dry-cooler violations, Tier IV CapEx trade-offs, and Pod-to-container splits.
+- [x] **3D Outdoor Utility Yard & Under-Floor Cutaway (`PhysicalFacility3DWalkthroughStudio.tsx`):** Added 3D HT/Tx, DG, Bunded Diesel Tanks, Water Pumps, Water Storage Tanks & Coolers in the yard + 3D Under-False-Floor SS316 piping X-Ray + instant demand camera presets (`Single Container`, `Under-Floor`, `Elec/Diesel Yard`, `Water/Cool Yard`).
+- [x] **Demand-Driven Voice Screen Switching (`focus_engineering_view`), Deep MDC Telemetry & Anti-Reintroduction Guard (`App.tsx`, `voiceTelemetryDigest.ts`, `PursuitCoordinationWorkspace.tsx`):** Agents know the active viewport, pull up the exact SLD / Container Cutaway / Water Loop / PUE / 3D Yard screen on demand, stop re-introducing themselves mid-session, and Wave C is consolidated into one clean single-row bar.
+- [ ] **Pending — Drop B (Voice Audio & CSS Micro-Polish):** Smooth Vikram intermittent PCM jitter pre-buffer (`liveVoiceAdapter.ts`), add native French/international accent mirroring (`geoVoiceLocale.ts`), and finalize any remaining desktop/iPad CSS scroll refinements (`styles.css`).
 
 ---
 
