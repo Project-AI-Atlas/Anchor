@@ -97,7 +97,7 @@ export interface PursuitCoordinationWorkspaceProps {
   agentSpeaking: boolean;
   activeStageId: StageViewId;
   inspectingAgentId: SpecialistAgentId | null;
-  activeViewRequest?: { viewKey: string; nonce: number } | null;
+  activeViewRequest?: { viewKey: string; containerIndex?: number; nonce: number } | null;
   onActiveViewportChanged?: (summary: string) => void;
   onNavigateView: (nextStageId: StageViewId, nextInspectingAgentId: SpecialistAgentId | null) => void;
   onSwitchBranch: (branchId: string) => void;
@@ -297,12 +297,15 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [networkTwinModalOpen, setNetworkTwinModalOpen] = useState<boolean>(false);
   const [physical3dModalOpen, setPhysical3dModalOpen] = useState<boolean>(false);
   const [waveCStudioTab, setWaveCStudioTab] = useState<
-    'facility_layout' | 'container_spec' | 'electrical_sld' | 'thermal_water_pue' | 'site_ashrae'
+    'facility_layout' | 'container_spec' | 'electrical_sld' | 'thermal_water_pue' | 'fire_vesda_ibms' | 'site_ashrae'
   >('facility_layout');
+  const [facility2dSubView, setFacility2dSubView] = useState<'rack_floor' | 'mdc_land'>('rack_floor');
+  const [waveCViewDropdownOpen, setWaveCViewDropdownOpen] = useState<boolean>(false);
+  const [physical3dCameraCmd, setPhysical3dCameraCmd] = useState<{ action: string; containerIndex?: number; nonce: number } | null>(null);
   const [headerCollapsed, setHeaderCollapsed] = useState<boolean>(true);
   const [physical3dFocusPreset, setPhysical3dFocusPreset] = useState<
-    'hall_fit' | 'single_container' | 'under_floor' | 'yard_electrical' | 'yard_cooling' | 'campus_fit'
-  >('hall_fit');
+    'hall_fit' | 'single_container' | 'under_floor' | 'yard_electrical' | 'yard_cooling' | 'campus_fit' | 'dlc' | 'ac'
+  >('single_container');
   const [brandingModalOpen, setBrandingModalOpen] = useState<boolean>(false);
   const [dealBranding, setDealBranding] = useState<DealBrandingAndIdentity>(() =>
     loadDealBrandingAndIdentity(branch.branchId, {
@@ -422,10 +425,12 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     ]
   );
 
-  // Demand-Driven Voice-to-Screen Router: responds immediately to `focus_engineering_view` from App.tsx!
   useEffect(() => {
     if (!activeViewRequest) return;
     const vk = activeViewRequest.viewKey;
+    const cIdx = activeViewRequest.containerIndex;
+    setWaveCViewDropdownOpen(false);
+
     if (vk === 'electrical_sld') {
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
@@ -442,45 +447,46 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(false);
       setWaveCStudioTab('thermal_water_pue');
+    } else if (vk === 'fire_vesda_ibms') {
+      setPhysical3dModalOpen(false);
+      setFacilityModalOpen(false);
+      setNetworkTwinModalOpen(false);
+      setWaveCStudioTab('fire_vesda_ibms');
     } else if (vk === 'pue_ashrae_calc') {
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(false);
       setWaveCStudioTab('site_ashrae');
+    } else if (vk === 'mdc_land_plan') {
+      setPhysical3dModalOpen(false);
+      setNetworkTwinModalOpen(false);
+      setFacility2dSubView('mdc_land');
+      setWaveCStudioTab('facility_layout');
     } else if (vk === 'hall_2d') {
       setPhysical3dModalOpen(false);
       setNetworkTwinModalOpen(false);
+      setFacility2dSubView('rack_floor');
       setWaveCStudioTab('facility_layout');
-    } else if (vk === 'hall_3d_single_container') {
+    } else if (
+      vk === 'hall_3d_single_container' ||
+      vk === 'hall_3d_underfloor' ||
+      vk === 'hall_3d_electrical_yard' ||
+      vk === 'hall_3d_water_yard' ||
+      vk === 'hall_3d_dlc_hall' ||
+      vk === 'hall_3d_ac_hall' ||
+      vk === 'hall_3d_campus' ||
+      vk === 'hall_3d_zoom_in' ||
+      vk === 'hall_3d_zoom_out'
+    ) {
       setNetworkTwinModalOpen(false);
       setFacilityModalOpen(false);
-      setPhysical3dFocusPreset('single_container');
       setPhysical3dModalOpen(true);
-    } else if (vk === 'hall_3d_underfloor') {
-      setNetworkTwinModalOpen(false);
-      setFacilityModalOpen(false);
-      setPhysical3dFocusPreset('under_floor');
-      setPhysical3dModalOpen(true);
-    } else if (vk === 'hall_3d_electrical_yard') {
-      setNetworkTwinModalOpen(false);
-      setFacilityModalOpen(false);
-      setPhysical3dFocusPreset('yard_electrical');
-      setPhysical3dModalOpen(true);
-    } else if (vk === 'hall_3d_water_yard') {
-      setNetworkTwinModalOpen(false);
-      setFacilityModalOpen(false);
-      setPhysical3dFocusPreset('yard_cooling');
-      setPhysical3dModalOpen(true);
-    } else if (vk === 'hall_3d_campus') {
-      setNetworkTwinModalOpen(false);
-      setFacilityModalOpen(false);
-      setPhysical3dFocusPreset('campus_fit');
-      setPhysical3dModalOpen(true);
+      setPhysical3dCameraCmd({ action: vk, containerIndex: cIdx, nonce: activeViewRequest.nonce });
     } else if (vk === 'network_3d') {
       setPhysical3dModalOpen(false);
       setFacilityModalOpen(false);
       setNetworkTwinModalOpen(true);
-    } else if (vk === 'network_2d') {
+    } else if (vk === 'network_2d' || vk === 'network_pod_cell_qa') {
       setPhysical3dModalOpen(false);
       setNetworkTwinModalOpen(false);
     } else if (vk === 'specialist_math') {
@@ -490,11 +496,18 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     }
   }, [activeViewRequest]);
 
-  // Report active screen back to App.tsx so every voice agent knows EXACTLY what the user sees!
   useEffect(() => {
     if (!onActiveViewportChanged) return;
+    const waveCLabelMap: Record<typeof waveCStudioTab, string> = {
+      facility_layout: facility2dSubView === 'mdc_land' ? 'MDC Campus Land Optimizer (DWG-01B)' : '2D Hall & Container Blueprint (DWG-01A)',
+      container_spec: 'Container Structure & Under-False-Floor Cutaway (DWG-06)',
+      electrical_sld: `Electrical SLD, Switchgear, UPS & Diesel Stock (DWG-05 · ${liveMdcDeepResult.electrical.upsCountTotal}×${liveMdcDeepResult.electrical.upsUnitRatingKva}kVA UPS)`,
+      thermal_water_pue: `Water Loop, Pumps, Buffer/Makeup Tanks & Closed-Loop PUE ${liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue} (DWG-07)`,
+      fire_vesda_ibms: `VESDA-E Fire, Novec 1230 & IBMS/EPMS Security (DWG-08 · ${liveMdcDeepResult.fireAndIbms.ibmsTotalIoPoints} I/O)`,
+      site_ashrae: `Site Geography, ASHRAE Climate & Bottom-Up PUE (${liveMdcDeepResult.siteDisplayName})`,
+    };
     const summary = physical3dModalOpen
-      ? `Full-Screen 3D Physical Hall/MDC Walkthrough (Preset: ${physical3dFocusPreset})`
+      ? `Full-Screen 3D Physical Hall/MDC Walkthrough (Focus: ${physical3dCameraCmd?.action || physical3dFocusPreset})`
       : networkTwinModalOpen
         ? `Full-Screen 3D Logical Network Twin (${liveTopologyPlan.effectiveModeLabel})`
         : facilityModalOpen
@@ -502,8 +515,18 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
           : inspectingAgentId
             ? `Specialist Deep-Dive (${inspectingAgentId} · Tab: ${deepDiveTab})`
             : activeStageId === 'stage_5_wave_c'
-              ? `Wave C MDC & Facility Studio (Active Sub-View: ${waveCStudioTab})`
-              : `Stage ${activeStageId}`;
+              ? `Wave C MDC & Facility Studio → ${waveCLabelMap[waveCStudioTab]}`
+              : activeStageId === 'stage_4_wave_b2'
+                ? `Wave B2 Network Studio → ${liveTopologyPlan.effectiveModeLabel} (${liveTopologyPlan.totalEwSwitches} EW Switches)`
+                : activeStageId === 'stage_3_wave_b1'
+                  ? 'Wave B1 Compute & Storage Rack Studio'
+                  : activeStageId === 'stage_2_wave_a'
+                    ? 'Wave A Strategy & Workload Physics Studio'
+                    : activeStageId === 'stage_6_wave_d'
+                      ? 'Wave D Commercials & Cashflow Studio'
+                      : activeStageId === 'stage_7_dossier'
+                        ? 'Chief of Staff Living Proposal Dossier'
+                        : 'Stage 1 Brief & 6-Block Intake Checklist';
     onActiveViewportChanged(summary);
   }, [
     activeStageId,
@@ -514,6 +537,13 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     networkTwinModalOpen,
     onActiveViewportChanged,
     physical3dFocusPreset,
+    facility2dSubView,
+    liveMdcDeepResult.electrical.upsCountTotal,
+    liveMdcDeepResult.electrical.upsUnitRatingKva,
+    liveMdcDeepResult.fireAndIbms.ibmsTotalIoPoints,
+    liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue,
+    liveMdcDeepResult.siteDisplayName,
+    physical3dCameraCmd,
     physical3dModalOpen,
     waveCStudioTab,
   ]);
@@ -2067,59 +2097,120 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             )}
             {activeStageEntry.waveId === 'wave_c' && (
               <div style={{ display: 'grid', gap: 9 }}>
-                {/* SINGLE CLEAN WAVE C ENGINEERING NAVIGATION BAR */}
-                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    className={'shell-btn ' + (waveCStudioTab === 'facility_layout' ? 'primary' : '')}
-                    style={{ padding: '4px 10px', fontSize: 10.8 }}
-                    onClick={() => setWaveCStudioTab('facility_layout')}
-                  >
-                    📐 2D Hall &amp; Land
-                  </button>
-                  <button
-                    type="button"
-                    className={'shell-btn ' + (waveCStudioTab === 'container_spec' ? 'primary' : '')}
-                    style={{ padding: '4px 10px', fontSize: 10.8 }}
-                    onClick={() => setWaveCStudioTab('container_spec')}
-                  >
-                    📦 Container &amp; Under-Floor
-                  </button>
-                  <button
-                    type="button"
-                    className={'shell-btn ' + (waveCStudioTab === 'electrical_sld' ? 'primary' : '')}
-                    style={{ padding: '4px 10px', fontSize: 10.8 }}
-                    onClick={() => setWaveCStudioTab('electrical_sld')}
-                  >
-                    ⚡ Electrical SLD &amp; Diesel
-                  </button>
-                  <button
-                    type="button"
-                    className={'shell-btn ' + (waveCStudioTab === 'thermal_water_pue' ? 'primary' : '')}
-                    style={{ padding: '4px 10px', fontSize: 10.8 }}
-                    onClick={() => setWaveCStudioTab('thermal_water_pue')}
-                  >
-                    💧 Water Loop, Pumps &amp; PUE ({liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue})
-                  </button>
-                  <button
-                    type="button"
-                    className={'shell-btn ' + (waveCStudioTab === 'site_ashrae' ? 'primary' : '')}
-                    style={{ padding: '4px 10px', fontSize: 10.8 }}
-                    onClick={() => setWaveCStudioTab('site_ashrae')}
-                  >
-                    🌡 Site ASHRAE
-                  </button>
-                  <button
-                    type="button"
-                    className="shell-btn accent"
-                    style={{ padding: '4px 10px', fontSize: 10.8 }}
-                    onClick={() => {
-                      setPhysical3dFocusPreset('hall_fit');
-                      setPhysical3dModalOpen(true);
-                    }}
-                  >
-                    🏢 3D Hall &amp; Yard
-                  </button>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '5px 10px',
+                    borderRadius: 9,
+                    background: '#FFFFFF',
+                    border: '1px solid var(--anvaya-border)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, position: 'relative' }}>
+                    <button
+                      type="button"
+                      className="shell-btn primary"
+                      style={{ padding: '4px 11px', fontSize: 11 }}
+                      onClick={() => setWaveCViewDropdownOpen((o) => !o)}
+                    >
+                      📐 View:{' '}
+                      {waveCStudioTab === 'facility_layout'
+                        ? facility2dSubView === 'mdc_land'
+                          ? 'MDC Land Plan'
+                          : '2D Hall & Containers'
+                        : waveCStudioTab === 'container_spec'
+                          ? 'Container & Under-Floor'
+                          : waveCStudioTab === 'electrical_sld'
+                            ? 'Electrical SLD, UPS & Diesel'
+                            : waveCStudioTab === 'thermal_water_pue'
+                              ? `Water Loop & PUE (${liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue})`
+                              : waveCStudioTab === 'fire_vesda_ibms'
+                                ? 'VESDA Fire & IBMS / Security'
+                                : 'Site ASHRAE & PUE'}{' '}
+                      ▾
+                    </button>
+
+                    {waveCViewDropdownOpen && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          top: 'calc(100% + 5px)',
+                          zIndex: 65,
+                          minWidth: 270,
+                          background: '#FFFFFF',
+                          border: '1px solid var(--anvaya-border)',
+                          borderRadius: 10,
+                          padding: 6,
+                          boxShadow: '0 12px 28px rgba(0,0,0,0.16)',
+                          display: 'grid',
+                          gap: 3,
+                        }}
+                      >
+                        {(
+                          [
+                            { id: 'facility_layout', sub: 'rack_floor', lbl: '📐 2D Hall & Container Blueprint (DWG-01A)' },
+                            { id: 'facility_layout', sub: 'mdc_land', lbl: '🗺 MDC Campus Land Optimizer (DWG-01B)' },
+                            { id: 'container_spec', sub: 'rack_floor', lbl: '📦 Container Structure & Under-Floor (DWG-06)' },
+                            { id: 'electrical_sld', sub: 'rack_floor', lbl: '⚡ Electrical SLD, UPS & Diesel Stock (DWG-05)' },
+                            { id: 'thermal_water_pue', sub: 'rack_floor', lbl: `💧 Water Loop, Pumps & PUE ${liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue} (DWG-07)` },
+                            { id: 'fire_vesda_ibms', sub: 'rack_floor', lbl: '🔥 VESDA Fire, Novec 1230 & IBMS/Security (DWG-08)' },
+                            { id: 'site_ashrae', sub: 'rack_floor', lbl: '🌡 Site Geography & ASHRAE Climate PUE' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={`${opt.id}-${opt.sub}`}
+                            type="button"
+                            className="popover-item-btn"
+                            style={{
+                              background:
+                                waveCStudioTab === opt.id &&
+                                (opt.id !== 'facility_layout' || facility2dSubView === opt.sub)
+                                  ? '#FFF7ED'
+                                  : 'transparent',
+                            }}
+                            onClick={() => {
+                              setWaveCStudioTab(opt.id);
+                              if (opt.id === 'facility_layout') setFacility2dSubView(opt.sub);
+                              setWaveCViewDropdownOpen(false);
+                            }}
+                          >
+                            <span>{opt.lbl}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <span className="mono-tag" style={{ fontSize: 10, opacity: 0.78 }}>
+                      Eng. PUE {liveMdcDeepResult.pueFeedback.bottomUpEngineeredPue} · {liveMdcDeepResult.inconsistencies.length} check(s)
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="shell-btn"
+                      style={{ padding: '4px 10px', fontSize: 10.6 }}
+                      onClick={() => {
+                        setPhysical3dFocusPreset('single_container');
+                        setPhysical3dModalOpen(true);
+                      }}
+                    >
+                      🏢 3D Hall &amp; Yard
+                    </button>
+                    <button
+                      type="button"
+                      className="shell-btn accent"
+                      style={{ padding: '4px 10px', fontSize: 10.6 }}
+                      onClick={() => onHandoffToSpecialistVoice('role_7_mdc')}
+                    >
+                      🎙 {resolveSpecialistHumanName('role_7_mdc', principalCountryCode, principalAdvisorName, specialistOverrides)}
+                    </button>
+                  </div>
                 </div>
 
                 {waveCStudioTab === 'facility_layout' ? (
@@ -2132,6 +2223,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
                     playbook={playbook}
                     topologyPlan={liveTopologyPlan}
                     dealBranding={dealBranding}
+                    externalSubView={facility2dSubView}
                     onOpenFullScreen2d={() => setFacilityModalOpen(true)}
                     onLaunch3dWalkthrough={() => {
                       setPhysical3dFocusPreset('hall_fit');
@@ -2693,6 +2785,7 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
             dealBranding={dealBranding}
             mdcDeepResult={liveMdcDeepResult}
             initialFocusPreset={physical3dFocusPreset}
+            cameraCommand={physical3dCameraCmd}
             isFullScreen={true}
             onCloseFullScreen={() => setPhysical3dModalOpen(false)}
             onSwitchTo2dLayout={() => {

@@ -127,8 +127,20 @@ import {
   type IntakeLedgerPatch,
 } from './workflow/calculationLedger';
 import {
+  buildSessionResumePromptFromCheckpoint,
+  loadConversationCheckpoint,
+  serializeCheckpointIntoSummary,
+  updateConversationCheckpointTurn,
+} from './workflow/conversationCheckpointStore';
+import {
+  resolveCanonicalViewportTarget,
+  resolveViewportIntentFromUtterance,
+  VIEWPORT_REGISTRY_SUMMARY,
+} from './workflow/viewportContextRouter';
+import {
   buildCanonicalDealMemoryPacket,
   buildLiveTelemetryDigest,
+  formatMdcDeepSpecsForTool,
   KOSH_STATE_EXTRACTOR_SYSTEM_PROMPT,
   parseKoshExtractedStateJson,
   parseStructuredFacilityToolArgs,
@@ -575,14 +587,18 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
   {
     name: 'focus_engineering_view',
     description:
-      'Immediately switches the user screen to the exact engineering view, diagram, SLD, container cutaway, water loop, PUE breakdown, 3D outdoor yard, or specialist deep-dive calculation being discussed. Call this proactively whenever the user asks to see or walk through switchgear/SLD, diesel stock, water pumps/tanks, container structure/false floor, PUE calculation, 3D walkthrough/yard, or network topology.',
+      'Immediately switches the user screen to the exact engineering view, diagram, SLD, UPS, container cutaway, water loop, VESDA fire/IBMS, PUE breakdown, 3D hall/container/yard, or specialist deep-dive being discussed. ALWAYS call proactively whenever the user mentions UPS, battery, switchgear, substation, transformer, SLD, diesel, water loop, pumps, tanks, piping, adiabatic, VESDA, Novec fire, IBMS, BMS, EPMS, CCTV, false floor, container, PUE, ASHRAE, 3D yard, zoom, or network topology.',
     parameters: {
       type: 'OBJECT',
       properties: {
         viewKey: {
           type: 'STRING',
           description:
-            'One of: electrical_sld, container_underfloor, thermal_water_loop, pue_ashrae_calc, hall_2d, hall_3d_single_container, hall_3d_underfloor, hall_3d_electrical_yard, hall_3d_water_yard, hall_3d_campus, network_2d, network_3d, specialist_math.',
+            'One of: intake_brief, strategy_workload, compute_racks, network_2d, network_pod_cell_qa, network_3d, hall_2d, mdc_land_plan, container_underfloor, electrical_sld, thermal_water_loop, fire_vesda_ibms, pue_ashrae_calc, hall_3d_single_container, hall_3d_underfloor, hall_3d_electrical_yard, hall_3d_water_yard, hall_3d_dlc_hall, hall_3d_ac_hall, hall_3d_campus, hall_3d_zoom_in, hall_3d_zoom_out, commercials_stage, dossier_stage, specialist_math.',
+        },
+        containerIndex: {
+          type: 'NUMBER',
+          description: 'Optional 1-based container/module number (e.g. 1, 2, 3) when focusing an individual container.',
         },
         specialistId: {
           type: 'STRING',
@@ -590,6 +606,40 @@ const ANCHOR_LIVE_TOOLS: LiveToolDeclaration[] = [
         },
       },
       required: ['viewKey'],
+    },
+  },
+  {
+    name: 'get_mdc_engineering_specs',
+    description:
+      'Reads exact deterministic MDC/DC engineering specifications on demand for UPS/Battery/Switchgear/SLD/Diesel, Water Loop/Pumps/Tanks/Piping, VESDA Fire/Novec 1230/IBMS/EPMS/Security, or Container Structure/Under-False-Floor. Call before answering deep MDC technical probes.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        topic: {
+          type: 'STRING',
+          description: 'One of: ups_sld_diesel, water_loop_pue, vesda_fire_ibms, container_underfloor, all.',
+        },
+      },
+      required: ['topic'],
+    },
+  },
+  {
+    name: 'control_3d_camera',
+    description:
+      'Guides the 3D Data Center / MDC camera interactively based on user demand: zoom_in, zoom_out, single_container (with containerIndex), under_floor, dlc, ac, yard_electrical, yard_cooling, or campus_fit.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          description: 'One of: zoom_in, zoom_out, single_container, under_floor, dlc, ac, yard_electrical, yard_cooling, campus_fit.',
+        },
+        containerIndex: {
+          type: 'NUMBER',
+          description: 'Optional 1-based container number when inspecting an individual container.',
+        },
+      },
+      required: ['action'],
     },
   },
 ];
@@ -709,8 +759,10 @@ export default function App() {
 
   // Safe In-App Navigation Stack + Graceful Exit Confirmation Modal State
   const [activeStageId, setActiveStageId] = useState<StageViewId>('stage_1_reqs');
-  const [activeViewRequest, setActiveViewRequest] = useState<{ viewKey: string; nonce: number } | null>(null);
+  const [activeViewRequest, setActiveViewRequest] = useState<{ viewKey: string; containerIndex?: number; nonce: number } | null>(null);
   const [activeViewportSummary, setActiveViewportSummary] = useState<string>('Stage 1 Brief & Reqs');
+  const activeViewportSummaryRef = useRef<string>('Stage 1 Brief & Reqs');
+  activeViewportSummaryRef.current = activeViewportSummary;
   const introducedAgentsRef = useRef<Set<string>>(new Set());
   const [inspectingAgentId, setInspectingAgentId] = useState<SpecialistAgentId | null>(null);
   const [navStack, setNavStack] = useState<InAppViewPoint[]>([]);
@@ -994,7 +1046,8 @@ export default function App() {
         setAdvisorProfile(hydratedWs.advisorProfile);
       }
       setActiveVoiceSpecialistId(null);
-      introducedAgentsRef.current = new Set();
+      const savedCp = loadConversationCheckpoint(activeDealIdRef.current, workspaceRef.current.cumulativeMemorySummary);
+      introducedAgentsRef.current = new Set(savedCp?.alreadyIntroducedAgents || []);
       setScreenSyncStatus(null);
       setDriveStatus('');
       setDealMemoryEntries([]);
@@ -1470,6 +1523,46 @@ export default function App() {
     ]
   );
 
+  const applyViewportIntentToScreen = useCallback(
+    (intent: ReturnType<typeof resolveCanonicalViewportTarget>) => {
+      handleNavigateView(intent.targetStageId, intent.inspectingAgentId);
+      setActiveViewRequest({
+        viewKey: intent.viewKey,
+        containerIndex: intent.containerIndex,
+        nonce: Date.now(),
+      });
+      flashScreenSyncBadge(`🖥 ${intent.humanLabel}`);
+    },
+    [flashScreenSyncBadge, handleNavigateView]
+  );
+
+  const recordLastTouchCheckpoint = useCallback(
+    (opts: { userTopic?: string; agentTakeaway?: string }) => {
+      const dealId = activeDealIdRef.current;
+      const curWs = workspaceRef.current;
+      const existing = loadConversationCheckpoint(dealId, curWs.cumulativeMemorySummary);
+      const nextCp = updateConversationCheckpointTurn({
+        dealId,
+        existing,
+        activeAgentId: activeVoiceSpecialistId ?? 'principal',
+        activeAgentName: persona.name,
+        stageId: activeStageId,
+        viewportSummary: activeViewportSummaryRef.current,
+        userTopic: opts.userTopic,
+        agentTakeaway: opts.agentTakeaway,
+      });
+      nextCp.alreadyIntroducedAgents.forEach((id) => introducedAgentsRef.current.add(id));
+      const nextSummary = serializeCheckpointIntoSummary(
+        curWs.cumulativeMemorySummary || '',
+        nextCp
+      );
+      if (nextSummary !== curWs.cumulativeMemorySummary) {
+        persistWorkspace({ ...curWs, cumulativeMemorySummary: nextSummary }, false);
+      }
+    },
+    [activeStageId, activeVoiceSpecialistId, persistWorkspace, persona.name]
+  );
+
   const stageForSpecialist = (agentId: SpecialistAgentId): StageViewId => {
     if (agentId === 'role_4_workload' || agentId === 'role_12_research' || agentId === 'role_3_sovereignty') {
       return 'stage_2_wave_a';
@@ -1566,11 +1659,16 @@ export default function App() {
       if (deferForVerbalIntro) {
         // DUAL-SOCKET BATON PASS: Silently pre-connect Socket B (Specialist) in parallel
         // while Socket A (Principal Architect) speaks her warm introduction by first name!
+        const fullBatonContext = [
+          `[CURRENT USER SCREEN: ${activeViewportSummaryRef.current}]`,
+          `CONVERSATION & SCREEN SYNC RULE: ${VIEWPORT_REGISTRY_SUMMARY} ALWAYS call focus_engineering_view and get_mdc_engineering_specs whenever discussing UPS/SLD/switchgear/diesel, water loop/pumps/tanks, VESDA/Novec/IBMS, container/false-floor, or PUE. When opening 3D, NEVER leave the user in a cramped full view — ask which individual container, hall, under-floor cutaway, or yard section they want to zoom into and call control_3d_camera on their cue.`,
+          freshDigest,
+        ].join(' ');
         voiceRuntime.prewarmBatonSocket({
           persona: targetPersona,
           geoDictionInstruction: specialistPrompt,
           sarvamSpeaker: targetSarvamSpeaker,
-          systemContext: freshDigest,
+          systemContext: fullBatonContext,
           persistentMemory: canonicalMem,
         });
         flashScreenSyncBadge(`🎙 ${principalPersona.name} introducing ${humanName} (${sp.shortName})...`);
@@ -1982,20 +2080,71 @@ export default function App() {
 
     if (toolName === 'focus_engineering_view') {
       const vk = String(args.viewKey || 'hall_2d').trim().toLowerCase();
-      let targetStage: StageViewId = 'stage_5_wave_c';
-      let targetInspect: SpecialistAgentId | null = null;
-      if (vk === 'network_2d' || vk === 'network_3d') {
-        targetStage = 'stage_4_wave_b2';
-      } else if (vk === 'specialist_math') {
-        const spQ = typeof args.specialistId === 'string' ? args.specialistId : 'mdc';
-        const resolvedSp = resolveSpecialistAgentIdFromQuery(spQ, specialistOverrides) ?? activeVoiceSpecialistId ?? 'role_7_mdc';
-        targetStage = stageForSpecialist(resolvedSp);
-        targetInspect = resolvedSp;
+      const cIdx = typeof args.containerIndex === 'number' && Number.isFinite(args.containerIndex)
+        ? Math.max(1, Math.round(args.containerIndex))
+        : undefined;
+      const spQ = typeof args.specialistId === 'string' ? args.specialistId : '';
+      const resolvedSp = spQ
+        ? resolveSpecialistAgentIdFromQuery(spQ, specialistOverrides)
+        : activeVoiceSpecialistId;
+      const intent = resolveCanonicalViewportTarget(vk, {
+        containerIndex: cIdx,
+        fallbackSpecialist: resolvedSp,
+      });
+      applyViewportIntentToScreen(intent);
+      const curB = getLatestActiveBranch();
+      const specDetail =
+        vk === 'electrical_sld' || vk === 'thermal_water_loop' || vk === 'fire_vesda_ibms' || vk === 'container_underfloor'
+          ? formatMdcDeepSpecsForTool(curB, vk)
+          : buildLiveTelemetryDigest(curB, intent.targetStageId);
+      return `Switched user screen immediately to "${intent.humanLabel}". Walk through the exact specs visible on screen now without repeating an introduction. ${specDetail}`;
+    }
+
+    if (toolName === 'get_mdc_engineering_specs') {
+      const topic = String(args.topic || 'all');
+      const curB = getLatestActiveBranch();
+      const autoKey =
+        topic.includes('ups') || topic.includes('sld') || topic.includes('diesel')
+          ? 'electrical_sld'
+          : topic.includes('water') || topic.includes('pue') || topic.includes('cool')
+            ? 'thermal_water_loop'
+            : topic.includes('vesda') || topic.includes('fire') || topic.includes('ibms')
+              ? 'fire_vesda_ibms'
+              : topic.includes('container') || topic.includes('floor')
+                ? 'container_underfloor'
+                : null;
+      if (autoKey) {
+        applyViewportIntentToScreen(resolveCanonicalViewportTarget(autoKey));
       }
-      handleNavigateView(targetStage, targetInspect);
-      setActiveViewRequest({ viewKey: vk, nonce: Date.now() });
-      flashScreenSyncBadge(`🖥 Opened View: ${vk.replace(/_/g, ' ').toUpperCase()}`);
-      return `Switched user screen immediately to "${vk}" (${targetStage}). Walk through the exact engineering data visible on screen now without repeating an introduction. ${buildLiveTelemetryDigest(getLatestActiveBranch(), targetStage)}`;
+      return formatMdcDeepSpecsForTool(curB, topic);
+    }
+
+    if (toolName === 'control_3d_camera') {
+      const rawAct = String(args.action || 'single_container').trim().toLowerCase();
+      const cIdx = typeof args.containerIndex === 'number' && Number.isFinite(args.containerIndex)
+        ? Math.max(1, Math.round(args.containerIndex))
+        : 1;
+      const mapKey =
+        rawAct === 'zoom_in'
+          ? 'hall_3d_zoom_in'
+          : rawAct === 'zoom_out'
+            ? 'hall_3d_zoom_out'
+            : rawAct === 'under_floor'
+              ? 'hall_3d_underfloor'
+              : rawAct === 'yard_electrical'
+                ? 'hall_3d_electrical_yard'
+                : rawAct === 'yard_cooling'
+                  ? 'hall_3d_water_yard'
+                  : rawAct === 'dlc'
+                    ? 'hall_3d_dlc_hall'
+                    : rawAct === 'ac'
+                      ? 'hall_3d_ac_hall'
+                      : rawAct === 'campus_fit'
+                        ? 'hall_3d_campus'
+                        : 'hall_3d_single_container';
+      const intent = resolveCanonicalViewportTarget(mapKey, { containerIndex: cIdx });
+      applyViewportIntentToScreen(intent);
+      return `Updated 3D camera immediately to "${intent.humanLabel}". Describe what is visible now and ask if the architect wants to zoom closer, inspect another container, check under the false floor, or step out to the electrical/water yard.`;
     }
 
     return buildLiveTelemetryDigest(getLatestActiveBranch(), activeStageId);
@@ -2005,6 +2154,11 @@ export default function App() {
     async (text: string) => {
       const clean = text.trim();
       if (!clean) return;
+      const typedViewIntent = resolveViewportIntentFromUtterance(clean, activeVoiceSpecialistId);
+      if (typedViewIntent) {
+        applyViewportIntentToScreen(typedViewIntent);
+      }
+      recordLastTouchCheckpoint({ userTopic: clean });
 
       const curSnap = liveSnapRef.current;
       if (
@@ -2108,7 +2262,7 @@ export default function App() {
     });
     const contextSummary = [
       `[CURRENT USER SCREEN: ${activeViewportSummary}]`,
-      'CONVERSATION & SCREEN SYNC RULE: Whenever the user asks to walk through switchgear/SLD/diesel, container structure/false floor, water loop/pumps/tanks, PUE 1.14 calculation, 3D yard/container walkthrough, or network topology, ALWAYS call focus_engineering_view immediately so the screen updates in real time. Never restart your introduction or repeat a generic overview once already in the conversation — continue directly from the exact technical point asked, and proactively surface any [ACTIVE INCONSISTENCIES] to ask the user for guidance.',
+      `CONVERSATION & SCREEN SYNC RULE: ${VIEWPORT_REGISTRY_SUMMARY} Whenever the user asks about UPS, battery, switchgear, SLD, substation, diesel, water loop, pumps, tanks, VESDA fire, Novec, IBMS/EPMS/CCTV, container/false floor, PUE/ASHRAE, 3D walkthrough/yard, or network topology, ALWAYS call focus_engineering_view (and get_mdc_engineering_specs for MDC probes) immediately. When presenting a 3D view, NEVER dump a cramped full-campus shot silently — ask whether they want to zoom in/out, inspect a specific container or hall, check under the false floor, or visit the electrical/water yard, and drive the view via control_3d_camera. Never restart your introduction mid-session; proactively surface [ACTIVE INCONSISTENCIES].`,
       liveTelemetry,
       `11-Agent DAG States: ${agentSummary}.`,
     ].join(' ');
@@ -2120,10 +2274,22 @@ export default function App() {
         const latestB = getLatestActiveBranch();
         return `${persona.name}: ${buildLiveTelemetryDigest(latestB, activeStageId)}`;
       },
-      spokenTurnCompletedHandler: ({ userText, hadToolCall }) => {
+      spokenTurnCompletedHandler: ({ userText, agentText, hadToolCall }) => {
         persistVoiceTranscriptForActiveDeal();
-        if (!hadToolCall && userText && userText.trim().length >= 5) {
-          void syncScreenFromConversation(userText.trim());
+        if (userText || agentText) {
+          recordLastTouchCheckpoint({ userTopic: userText, agentTakeaway: agentText });
+        }
+        if (userText && userText.trim().length >= 3) {
+          const matchedView = resolveViewportIntentFromUtterance(
+            userText.trim(),
+            activeVoiceSpecialistId
+          );
+          if (matchedView) {
+            applyViewportIntentToScreen(matchedView);
+          }
+          if (!hadToolCall && userText.trim().length >= 5) {
+            void syncScreenFromConversation(userText.trim());
+          }
         }
       },
       transcriptNormalizer: (raw, spk) => vault.normalizeTranscriptTurnToEnglish(raw, spk),
@@ -2259,6 +2425,20 @@ export default function App() {
       return;
     }
     setVaultKeyPromptVisible(false);
+    const existingCp = loadConversationCheckpoint(
+      activeDealIdRef.current,
+      workspaceRef.current.cumulativeMemorySummary
+    );
+    if (existingCp) {
+      existingCp.alreadyIntroducedAgents.forEach((id) => introducedAgentsRef.current.add(id));
+      voiceRuntime.queueHandoffGreeting(
+        buildSessionResumePromptFromCheckpoint({
+          checkpoint: existingCp,
+          activeAgentName: persona.name,
+        })
+      );
+      flashScreenSyncBadge(`↩ Resuming from: ${existingCp.lastUserTopic.slice(0, 44)}`);
+    }
     await voiceRuntime.startSession({ startListening });
   }
 
@@ -2710,7 +2890,14 @@ export default function App() {
             setTimeout(() => URL.revokeObjectURL(url), 1500);
           }}
           onDownloadPursuitJson={() => {
-            const blob = new Blob([JSON.stringify(workspace, null, 2)], { type: 'application/json' });
+            const exportPayload = {
+              ...workspace,
+              lastTouchCheckpoint: loadConversationCheckpoint(
+                activeDealIdRef.current,
+                workspace.cumulativeMemorySummary
+              ),
+            };
+            const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;

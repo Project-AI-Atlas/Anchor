@@ -47,7 +47,8 @@ export interface PhysicalFacility3DWalkthroughStudioProps {
   topologyPlan?: ClusterTopologyPlan;
   dealBranding?: DealBrandingAndIdentity;
   mdcDeepResult?: MdcDeepEngineeringResult;
-  initialFocusPreset?: 'hall_fit' | 'single_container' | 'under_floor' | 'yard_electrical' | 'yard_cooling' | 'campus_fit';
+  initialFocusPreset?: 'hall_fit' | 'single_container' | 'under_floor' | 'yard_electrical' | 'yard_cooling' | 'campus_fit' | 'dlc' | 'ac';
+  cameraCommand?: { action: string; containerIndex?: number; nonce: number } | null;
   isFullScreen?: boolean;
   onCloseFullScreen?: () => void;
   onSwitchTo2dLayout?: () => void;
@@ -81,6 +82,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   dealBranding,
   mdcDeepResult,
   initialFocusPreset,
+  cameraCommand,
   isFullScreen = true,
   onCloseFullScreen,
   onSwitchTo2dLayout,
@@ -110,7 +112,8 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
   const [showRoof, setShowRoof] = useState<boolean>(false);
   const [showCampusYard, setShowCampusYard] = useState<boolean>(true);
   const [underFloorXray, setUnderFloorXray] = useState<boolean>(initialFocusPreset === 'under_floor');
-  const [showHuman, setShowHuman] = useState<boolean>(true);
+  const [showHuman, setShowHuman] = useState<boolean>(false);
+  const [showLegendOverlay, setShowLegendOverlay] = useState<boolean>(false);
   const [carryingDolly, setCarryingDolly] = useState<boolean>(false);
   const [activeSpecialistLayer, setActiveSpecialistLayer] = useState<WalkthroughSpecialistLayerId>('role_7_mdc');
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
@@ -171,7 +174,22 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     };
   }, [scene.worldBounds]);
 
-  const [freeCam, setFreeCam] = useState<OrbitCamera3D>(hallFitCamera);
+  const defaultContainerCam = useMemo<OrbitCamera3D>(() => {
+    const firstDlc = scene.shells.find((s) => s.role.includes('dlc')) ?? scene.shells[0];
+    if (!firstDlc) return hallFitCamera;
+    const cx = (firstDlc.minX + firstDlc.maxX) * 0.5;
+    const cz = (firstDlc.minZ + firstDlc.maxZ) * 0.5;
+    const span = Math.max(8, Math.hypot(firstDlc.maxX - firstDlc.minX, firstDlc.maxZ - firstDlc.minZ));
+    return {
+      yaw: 0.56,
+      pitch: 0.44,
+      distance: Math.max(10.5, Math.min(24, Number((span * 1.15).toFixed(1)))),
+      target: { x: cx, y: scene.plinthHeightM + 1.1, z: cz },
+      fovScale: 1.08,
+    };
+  }, [hallFitCamera, scene.plinthHeightM, scene.shells]);
+
+  const [freeCam, setFreeCam] = useState<OrbitCamera3D>(defaultContainerCam);
 
   useEffect(() => {
     setAvatar(scene.defaultAvatarSpawn);
@@ -367,11 +385,58 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     [avatar.x, avatar.z, campusFitCamera, hallFitCamera, scene.worldBounds.minZ, scene.plinthHeightM, scene.shells]
   );
 
+  const focusContainerByIndex = useCallback(
+    (oneBasedIdx: number, showUnderFloor = false) => {
+      const dlcShells = scene.shells.filter((s) => s.role.includes('dlc'));
+      const pool = dlcShells.length > 0 ? dlcShells : scene.shells;
+      const targetShell = pool[Math.max(0, Math.min(pool.length - 1, oneBasedIdx - 1))];
+      setCameraMode('free_3d');
+      setShowRoof(false);
+      setUnderFloorXray(showUnderFloor);
+      if (targetShell) {
+        const cx = (targetShell.minX + targetShell.maxX) * 0.5;
+        const cz = (targetShell.minZ + targetShell.maxZ) * 0.5;
+        setFreeCam({
+          yaw: 0.58,
+          pitch: showUnderFloor ? 0.24 : 0.42,
+          distance: showUnderFloor ? 10.8 : 13.0,
+          target: { x: cx, y: showUnderFloor ? scene.plinthHeightM + 0.35 : scene.plinthHeightM + 1.15, z: cz },
+          fovScale: 1.1,
+        });
+      }
+    },
+    [scene.plinthHeightM, scene.shells]
+  );
+
   useEffect(() => {
     if (initialFocusPreset) {
       focusZone(initialFocusPreset);
     }
   }, [initialFocusPreset, focusZone]);
+
+  useEffect(() => {
+    if (!cameraCommand) return;
+    const act = cameraCommand.action;
+    if (act === 'hall_3d_zoom_in' || act === 'zoom_in') {
+      setFreeCam((c) => ({ ...c, distance: Math.max(4.0, Number((c.distance * 0.72).toFixed(1))) }));
+    } else if (act === 'hall_3d_zoom_out' || act === 'zoom_out') {
+      setFreeCam((c) => ({ ...c, distance: Math.min(96, Number((c.distance * 1.38).toFixed(1))) }));
+    } else if (act === 'hall_3d_single_container' || act === 'single_container') {
+      focusContainerByIndex(cameraCommand.containerIndex ?? 1, false);
+    } else if (act === 'hall_3d_underfloor' || act === 'under_floor') {
+      focusContainerByIndex(cameraCommand.containerIndex ?? 1, true);
+    } else if (act === 'hall_3d_electrical_yard' || act === 'yard_electrical') {
+      focusZone('yard_electrical');
+    } else if (act === 'hall_3d_water_yard' || act === 'yard_cooling') {
+      focusZone('yard_cooling');
+    } else if (act === 'hall_3d_dlc_hall' || act === 'dlc') {
+      focusZone('dlc');
+    } else if (act === 'hall_3d_ac_hall' || act === 'ac') {
+      focusZone('ac');
+    } else if (act === 'hall_3d_campus' || act === 'campus_fit') {
+      focusZone('campus_fit');
+    }
+  }, [cameraCommand, focusContainerByIndex, focusZone]);
 
   // WASD / Arrow keyboard controls (moves 6ft engineer cleanly!) + Escape to exit
   useEffect(() => {
@@ -850,21 +915,24 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
     }
 
     if (down.isPanGesture) {
-      // Smooth ground-plane Pan/Scroll across the hall & campus!
-      const speed = Math.max(0.012, down.cam.distance * 0.0022);
-      const rx = Math.cos(down.cam.yaw);
-      const rz = -Math.sin(down.cam.yaw);
-      const fx = -Math.sin(down.cam.yaw);
-      const fz = -Math.cos(down.cam.yaw);
+      const b = buildCameraBasis(down.cam);
+      const rLen = Math.hypot(b.right.x, b.right.z) || 1;
+      const rx = b.right.x / rLen;
+      const rz = b.right.z / rLen;
+      const fLen = Math.hypot(b.forward.x, b.forward.z) || 1;
+      const fx = b.forward.x / fLen;
+      const fz = b.forward.z / fLen;
+      const speed = Math.max(0.014, down.cam.distance * 0.0024);
       const rightMove = -dx * speed;
       const fwdMove = dy * speed;
+      const padM = 16;
       const nx = Math.max(
-        scene.worldBounds.minX,
-        Math.min(scene.worldBounds.maxX, down.cam.target.x + rx * rightMove + fx * fwdMove)
+        scene.worldBounds.minX - padM,
+        Math.min(scene.worldBounds.maxX + padM, down.cam.target.x + rx * rightMove + fx * fwdMove)
       );
       const nz = Math.max(
-        scene.worldBounds.minZ,
-        Math.min(scene.worldBounds.maxZ, down.cam.target.z + rz * rightMove + fz * fwdMove)
+        scene.worldBounds.minZ - padM,
+        Math.min(scene.worldBounds.maxZ + padM, down.cam.target.z + rz * rightMove + fz * fwdMove)
       );
       setFreeCam((c) => ({
         ...c,
@@ -1317,37 +1385,38 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         )}
 
 
-        {/* TOP-RIGHT VISUAL KEY: SOLID BLOCKS = RACKS · OUTER FRAME = CONTAINERS / HALLS */}
         {!rackElevation && (
-          <div
-            style={{
-              position: 'absolute',
-              right: 12,
-              top: 12,
-              background: 'rgba(255, 255, 255, 0.92)',
-              border: '1px solid var(--anvaya-border)',
-              borderRadius: 8,
-              padding: '5px 9px',
-              fontSize: 9.8,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 3,
-              pointerEvents: 'none',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-            }}
-          >
-            <div className="mono-tag" style={{ fontWeight: 700, color: '#1C1E21' }}>
-              3D VISUAL KEY
-            </div>
-            <div className="mono-tag" style={{ opacity: 0.86 }}>
-              ■ Solid Blocks = Individual Racks &amp; PACs
-            </div>
-            <div className="mono-tag" style={{ opacity: 0.86 }}>
-              ▭ Outer Framed Shells = {scene.isMdc ? 'Shipped MDC Containers / Bays' : 'Data Halls'}
-            </div>
-            {topologyPlan && (
-              <div className="mono-tag" style={{ color: '#0F766E', fontWeight: 700 }}>
-                🧩 {topologyPlan.effectiveModeLabel}
+          <div style={{ position: 'absolute', right: 12, top: 12, zIndex: 14, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+            <button
+              type="button"
+              className="shell-btn"
+              style={{ padding: '3px 9px', fontSize: 10.2, background: 'rgba(255,255,255,0.92)' }}
+              onClick={() => setShowLegendOverlay((v) => !v)}
+            >
+              {showLegendOverlay ? '▴ Hide Legend' : '▾ Legend'}
+            </button>
+            {showLegendOverlay && (
+              <div
+                style={{
+                  background: 'rgba(255, 255, 255, 0.94)',
+                  border: '1px solid var(--anvaya-border)',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                  fontSize: 9.8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 3,
+                  boxShadow: '0 4px 14px rgba(0,0,0,0.1)',
+                }}
+              >
+                <div className="mono-tag" style={{ fontWeight: 700, color: '#1C1E21' }}>3D VISUAL KEY</div>
+                <div className="mono-tag" style={{ opacity: 0.86 }}>■ Solid Blocks = Racks, PACs &amp; Yard Plant</div>
+                <div className="mono-tag" style={{ opacity: 0.86 }}>▭ Outer Shells = {scene.isMdc ? 'MDC Containers / Bays' : 'Data Halls'}</div>
+                {topologyPlan && (
+                  <div className="mono-tag" style={{ color: '#0F766E', fontWeight: 700 }}>
+                    🧩 {topologyPlan.effectiveModeLabel}
+                  </div>
+                )}
               </div>
             )}
           </div>

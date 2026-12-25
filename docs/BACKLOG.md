@@ -1,4 +1,4 @@
-# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 21.0)
+# Anchor — Master Architecture Backlog & Execution Roadmap (Rev 22.0)
 
 Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alignment before Wave D Commercials: Step 2B-3 split cleanly into Step 2B-3A [3-Mode Interactive Pod/SU/Dragonfly+ Cells, Mid-Pursuit Reiteration, Agent Choreography, 2D/3D Pod-Cell Sync & International Accent Mirroring] + Step 2B-3B [4K CAD Diagram Exporter, Per-Deal Client Logo, Editable Names for ALL Agents & Collapsible Right-Side Wave Controls]; Added Step 2C [Deep Storage WBS-2.2, Standard Software/Platform WBS-3.2, Performance & Benchmarking WBS-3.3, Implementation/Managed Services WBS-3.4, Full Specialist Deep-Dives & Unified Pursuit Notes/Sketch/Pending/Feedback Hub]; Phase B5 covers Wave D Commercials WBS-4.1 + Always-Available CoS Living Solution Document [.docx + Print-PDF] + .pptx & .xlsx Export Factory)
 
@@ -75,7 +75,12 @@ Last Updated: 2026-12-24 (Rev 20.0 — Full WBS Engineering & UX Dependency Alig
   - **Closed-Loop PUE Reinvestment & Cross-Domain Inconsistency Advisor:** Surfaces freed IT kW (reinvest into `+GPUs` vs. downsize facility MW) and proactively flags PUE drift, `265 kW` slab loads, ambient dry-cooler violations, Tier IV CapEx trade-offs, and Pod-to-container splits.
 - [x] **3D Outdoor Utility Yard & Under-Floor Cutaway (`PhysicalFacility3DWalkthroughStudio.tsx`):** Added 3D HT/Tx, DG, Bunded Diesel Tanks, Water Pumps, Water Storage Tanks & Coolers in the yard + 3D Under-False-Floor SS316 piping X-Ray + instant demand camera presets (`Single Container`, `Under-Floor`, `Elec/Diesel Yard`, `Water/Cool Yard`).
 - [x] **Demand-Driven Voice Screen Switching (`focus_engineering_view`), Deep MDC Telemetry & Anti-Reintroduction Guard (`App.tsx`, `voiceTelemetryDigest.ts`, `PursuitCoordinationWorkspace.tsx`):** Agents know the active viewport, pull up the exact SLD / Container Cutaway / Water Loop / PUE / 3D Yard screen on demand, stop re-introducing themselves mid-session, and Wave C is consolidated into one clean single-row bar.
-- [ ] **Pending — Drop B (Voice Audio & CSS Micro-Polish):** Smooth Vikram intermittent PCM jitter pre-buffer (`liveVoiceAdapter.ts`), add native French/international accent mirroring (`geoVoiceLocale.ts`), and finalize any remaining desktop/iPad CSS scroll refinements (`styles.css`).
+- [x] **Completed — Drop B (Step 2B-4B: Universal Screen↔Agent↔Speech Sync, Persistent Last-Touch Conversation Checkpoint, Deep UPS/VESDA/IBMS `DWG-08`, Ambient Noise/Bark Gate, Vikram PCM Fix, 2D/3D Panning & Single-Row Dropdown UX):**
+  - Universal `viewportContextRouter.ts` bidirectional mapping across all 25 screens + Layer-2 deterministic speech-to-screen router + fixed `prewarmBatonSocket` screen-sync injection + `get_mdc_engineering_specs` & `control_3d_camera` tools.
+  - Persistent `conversationCheckpointStore.ts` saving last-touch discussion point, screen, and introduced agents inside Deal JSON / Vault summary & `.pursuit.json` so voice sessions resume cleanly (*"Last we left off here — would you like to continue or did you have another question?"*) without restarting or re-introducing.
+  - Deep UPS/Battery Room internals (IGBT bricks, bypass, UL 9540A Li-Ion, UPS room CRACs) + new `🔥 VESDA-E Fire, Novec 1230 & IBMS/EPMS/Security` studio (`DWG-08` SVG + 4K CAD PNG/SVG).
+  - Sample-accurate back-to-back PCM scheduling fixing Vikram micro-stutter + 3-layer Adaptive Ambient Noise / Dog-Bark / Door-Slam / Room-Chatter Rejection Gate (`liveVoiceAdapter.ts`) + French/international native-accent mirroring (`geoVoiceLocale.ts`).
+  - Single-row dropdown command bars (`📐 View ▾`, `⚙ Design ▾`, `⬇ Export ▾`), smooth grab-and-drag 2D panning, true camera-basis 1:1 3D panning across both 3D studios, collapsed 3D `Legend ▾` pills, and agent-guided 3D camera zoom/container/yard navigation.
 
 ---
 

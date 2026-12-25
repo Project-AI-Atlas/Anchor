@@ -171,12 +171,22 @@ registerProcessor('anchor-pcm-capture-processor', AnchorPcmCaptureProcessor);
 function downsampleTo16kPcmBase64(
   input: Float32Array,
   inputSampleRate: number
-): { b64: string; rms: number } {
+): { b64: string; rms: number; crestFactor: number; zcr: number } {
   let sumSq = 0;
+  let peak = 0;
+  let zeroCrossings = 0;
   for (let i = 0; i < input.length; i++) {
-    sumSq += input[i] * input[i];
+    const v = input[i];
+    sumSq += v * v;
+    const av = Math.abs(v);
+    if (av > peak) peak = av;
+    if (i > 0 && ((v >= 0 && input[i - 1] < 0) || (v < 0 && input[i - 1] >= 0))) {
+      zeroCrossings += 1;
+    }
   }
   const rms = Math.sqrt(sumSq / Math.max(1, input.length));
+  const crestFactor = rms > 0.0005 ? peak / rms : 1.0;
+  const zcr = zeroCrossings / Math.max(1, input.length);
 
   const ratio = inputSampleRate / 16000;
   const outLength = Math.max(1, Math.floor(input.length / ratio));
@@ -196,7 +206,7 @@ function downsampleTo16kPcmBase64(
   for (let i = 0; i < bytes.length; i++) {
     bin += String.fromCharCode(bytes[i]);
   }
-  return { b64: btoa(bin), rms };
+  return { b64: btoa(bin), rms, crestFactor, zcr };
 }
 
 function decode24kPcmBase64ToFloat32(b64: string): Float32Array {
@@ -328,6 +338,11 @@ export class LiveVoiceAdapter {
   private readonly epochController = new TurnEpochController();
   private readonly vaqiTracker = new VaqiTracker();
   private userSpeechDetectedInCurrentTurn = false;
+  private ambientNoiseFloorRms = 0.0045;
+  private ambientSpeechGateOpen = false;
+  private ambientOnsetHoldMs = 0;
+  private ambientHangoverMs = 0;
+  private ambientPreRollFrames: string[] = [];
   private listeners = new Set<(snap: LiveSessionSnapshot) => void>();
   private micLevelListeners = new Set<(level: number) => void>();
   private lifecycleListeners = new Set<(ev: VoiceAgentLifecycleEvent) => void>();
@@ -557,6 +572,7 @@ export class LiveVoiceAdapter {
                 text: [
                   opts.geoDictionInstruction,
                   'Keep spoken responses natural, warm, and concise (2 to 3 sentences).',
+                  'STRICT AMBIENT & ROOM NOISE FILTER: Completely ignore environmental and background sounds (dog barking, door opening/closing, furniture dragging, coughing, keyboard clicks, or distant off-mic room chatter). If an audio burst is non-speech noise or not directed to you, stay completely silent — do NOT reply, apologize, or ask whether someone spoke.',
                   opts.systemContext,
                   opts.persistentMemory
                     ? `[PERSISTENT ARCHITECT & DEAL MEMORY — HONOR ACROSS SESSIONS]: ${opts.persistentMemory}`
@@ -874,6 +890,10 @@ export class LiveVoiceAdapter {
     this.state.paused = true;
     this.state.listeningEnabled = false;
     this.state.micTransmitting = false;
+    this.ambientSpeechGateOpen = false;
+    this.ambientOnsetHoldMs = 0;
+    this.ambientHangoverMs = 0;
+    this.ambientPreRollFrames = [];
     this.emitMicLevel(0);
     this.sendAudioStreamEndSignal();
     this.stopAllScheduledPlayback();
@@ -1258,6 +1278,15 @@ export class LiveVoiceAdapter {
       this.playbackDrainTimer = null;
     }
 
+    // Sample-accurate contiguous playback scheduling (eliminates mid-word micro-stutter!):
+    const isContiguous = this.state.agentSpeaking && this.nextPlaybackTime > ctx.currentTime + 0.008;
+    if (!isContiguous && samples.length > 48) {
+      const rampN = Math.min(36, Math.floor(samples.length * 0.2));
+      for (let i = 0; i < rampN; i++) {
+        samples[i] *= i / rampN;
+      }
+    }
+
     const audioBuffer = ctx.createBuffer(1, samples.length, 24000);
     audioBuffer.getChannelData(0).set(samples);
 
@@ -1265,9 +1294,9 @@ export class LiveVoiceAdapter {
     source.buffer = audioBuffer;
     source.connect(ctx.destination);
 
-    // Steady 65ms ongoing lookahead (120ms initial onset) prevents WebAudio underrun micro-stutter
-    const minHorizon = ctx.currentTime + (this.state.agentSpeaking ? 0.065 : 0.12);
-    const startAt = Math.max(minHorizon, this.nextPlaybackTime);
+    const startAt = isContiguous
+      ? this.nextPlaybackTime
+      : ctx.currentTime + (this.state.agentSpeaking ? 0.045 : 0.14);
     this.nextPlaybackTime = startAt + audioBuffer.duration;
     this.scheduledSources.add(source);
     this.armPlaybackWatchdog();
@@ -1416,7 +1445,7 @@ export class LiveVoiceAdapter {
         return;
       }
 
-      const { b64, rms } = downsampleTo16kPcmBase64(inputData, actualRate);
+      const { b64, rms, crestFactor, zcr } = downsampleTo16kPcmBase64(inputData, actualRate);
       const frameDurationMs = Math.max(
         16,
         Math.round((inputData.length / Math.max(8000, actualRate)) * 1000)
@@ -1467,7 +1496,60 @@ export class LiveVoiceAdapter {
         return;
       }
 
-      const nowActive = rms >= 0.009;
+      // 3-Layer Adaptive Ambient Noise & Non-Speech Transient Rejection Gate (blocks dog barks, door slams, drags & distant room chatter!)
+      const isPushToTalkActive = this.state.interactionMode === 'push_to_talk' && this.pttHeld;
+      if (isPushToTalkActive) {
+        this.ambientSpeechGateOpen = true;
+        this.ambientHangoverMs = 400;
+      } else {
+        const dynamicThreshold = Math.max(0.014, this.ambientNoiseFloorRms * 2.75);
+        const isPercussiveOrNonSpeechNoise =
+          crestFactor > 6.8 || (zcr > 0.34 && rms < 0.065) || (zcr < 0.012 && rms < 0.05);
+        const isSpeechLikeEnergy = rms >= dynamicThreshold && !isPercussiveOrNonSpeechNoise;
+
+        if (!this.ambientSpeechGateOpen) {
+          if (rms < dynamicThreshold * 1.15) {
+            this.ambientNoiseFloorRms = Math.max(
+              0.0025,
+              Math.min(0.024, this.ambientNoiseFloorRms * 0.97 + rms * 0.03)
+            );
+          }
+          this.ambientPreRollFrames.push(b64);
+          if (this.ambientPreRollFrames.length > 6) {
+            this.ambientPreRollFrames.shift();
+          }
+          if (isSpeechLikeEnergy) {
+            this.ambientOnsetHoldMs += frameDurationMs;
+            if (this.ambientOnsetHoldMs >= 175) {
+              this.ambientSpeechGateOpen = true;
+              this.ambientHangoverMs = 680;
+              this.ambientOnsetHoldMs = 0;
+              if (this.ws && this.ws.readyState === WebSocket.OPEN && this.setupDone) {
+                for (let p = 0; p < this.ambientPreRollFrames.length; p++) {
+                  this.send16kPcmFrameToActiveSocket(this.ambientPreRollFrames[p]);
+                }
+              }
+              this.ambientPreRollFrames = [];
+            }
+          } else {
+            this.ambientOnsetHoldMs = Math.max(0, this.ambientOnsetHoldMs - frameDurationMs * 1.5);
+          }
+        } else {
+          if (rms >= dynamicThreshold * 0.68 && !isPercussiveOrNonSpeechNoise) {
+            this.ambientHangoverMs = 680;
+          } else {
+            this.ambientHangoverMs -= frameDurationMs;
+            if (this.ambientHangoverMs <= 0) {
+              this.ambientSpeechGateOpen = false;
+              this.ambientHangoverMs = 0;
+              this.ambientOnsetHoldMs = 0;
+              this.ambientPreRollFrames = [];
+            }
+          }
+        }
+      }
+
+      const nowActive = this.ambientSpeechGateOpen;
       if (nowActive && !this.userSpeechDetectedInCurrentTurn && !this.state.agentSpeaking) {
         this.clearNoReplyWatchdog();
         this.userSpeechDetectedInCurrentTurn = true;
@@ -1488,7 +1570,12 @@ export class LiveVoiceAdapter {
       }
 
       if (this.ws && this.ws.readyState === WebSocket.OPEN && this.setupDone) {
-        this.send16kPcmFrameToActiveSocket(b64);
+        if (nowActive) {
+          this.send16kPcmFrameToActiveSocket(b64);
+        } else {
+          this.state.vadSuppressedFrames += 1;
+          this.send16kPcmFrameToActiveSocket(makeZero16kPcmBase64(outSamples16k));
+        }
       }
     };
 
@@ -2175,6 +2262,7 @@ export class LiveVoiceAdapter {
                   this.localeConfig.geoDictionInstruction ||
                     `You are ${this.state.persona.name}, candid executive AI infrastructure co-architect.`,
                   'Keep spoken responses natural, warm, and concise (2 to 3 sentences).',
+                  'STRICT AMBIENT & ROOM NOISE FILTER: Completely ignore environmental and background sounds (dog barking, door opening/closing, furniture dragging, coughing, keyboard clicks, or distant off-mic room chatter). If an audio burst is non-speech noise or not directed to you, stay completely silent — do NOT reply, apologize, or ask whether someone spoke.',
                   'LISTEN-FIRST GATED INTAKE & ZERO-ASSUMPTION PROTOCOL: You are collaborating with a senior HPC/AI infrastructure architect who knows exact engineering math. When building an AI Factory or deal: (1) Record every input the user gives (client, location/city, total MW, PUE ratio/%/MW, SLA %, workload buckets like Use Cases/MaaS/GPUaaS, accelerator & rack form factor with GPUs/rack & kW/rack) immediately via `record_deal_inputs`. (2) NEVER make silent assumptions or fire calculations prematurely when any building block is missing—check the [CALCULATION GATE] returned by the tool and politely ask the user for the missing items, or ask if they are done giving inputs / want you to suggest explicit assumptions. (3) Once all inputs are locked or the user says calculate, call `run_step_by_step_calculation` and walk through ONLY the exact Step 1..Step 6 numbers returned in [AUTHORITATIVE VERIFIED STEP-BY-STEP CALCULATION LEDGER]. Never invent or round away user numbers. Always call `get_current_deal_state` if you are unsure of any locked value from earlier in the session.',
                   this.systemPromptExtra,
                   this.persistentMemoryBlock

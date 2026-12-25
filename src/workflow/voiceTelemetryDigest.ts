@@ -31,7 +31,7 @@ import {
   type PhysicalFacilityModel,
   type TrailerClassId,
 } from './physicalFacilityModel';
-import { evaluateMdcDeepEngineering } from './mdcDeepEngineeringEngine';
+import { evaluateMdcDeepEngineering, loadMdcDeepConfig } from './mdcDeepEngineeringEngine';
 import {
   createDefaultSiteMdcInput,
   evaluateSiteThermalAndPue,
@@ -218,15 +218,17 @@ export function buildLiveTelemetryDigest(
         intakeLedger: ledger,
         physicalFacility: fac,
         siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+        config: loadMdcDeepConfig(branch.branchId),
       });
       const el = mdcDeep.electrical;
       const th = mdcDeep.thermal;
       const ct = mdcDeep.container;
+      const fi = mdcDeep.fireAndIbms;
       const pf = mdcDeep.pueFeedback;
       const incTxt = mdcDeep.inconsistencies
         .map((x) => `[${x.severity.toUpperCase()}: ${x.title} -> Ask: ${x.questionForUser}]`)
         .join(' ; ');
-      return `SLD: ${el.uptimeTierLabel} (${el.redundancyLabel}), ${el.htSwitchgearSummary}, ${el.transformerCountTotal}x${el.transformerRatingKva}kVA Tx, ${el.mainLtPccAmpRating}A PCC (${el.acbIncomerCount} ACBs, ${el.atsSyncPanelCount} ATS/Sync), ${el.dgCountTotal}x${el.dgUnitRatingKva}kVA DGs + Bulk Diesel ${el.dieselBulkStockLiters.toLocaleString()}L (${el.dieselBulkTankCount}x${el.dieselTankUnitLiters}L PESO bunded tanks, ${mdcDeep.config.dieselAutonomyHours}h @ ${el.dieselBurnLitersPerHour}L/h), ${el.upsCountTotal}x${el.upsUnitRatingKva}kVA UPS (${el.upsEfficiencyPct}% eff, ${el.batteryEnergyKwh}kWh ${mdcDeep.config.batteryChemistry} / ${el.batteryCabinetCount} cabs), ${el.distributionSummary}, ${el.dualRpduCount} Dual A+B rPDUs | WATER LOOP & PUMPS: ${th.plantLabel}, ${th.coolingPlantUnitCount}x${(th.coolingPlantUnitKw / 1000).toFixed(1)}MW coolers, Primary Pumps=${th.primaryPumpDutyCount}+${th.primaryPumpStandbyCount} (${th.totalPrimaryFlowM3PerHr} m3/h @ ${th.primaryPumpHeadBar} bar, ${th.primaryPumpMotorKwTotal}kW VFD), Buffer Tank=${th.bufferTankLiters}L (${th.bufferRideThroughMin}min flywheel), Makeup Water Storage=${th.makeupWaterStorageM3}m3 (${th.makeupWaterTankCount}x${th.makeupWaterTankUnitM3}m3 tanks, ${th.dailyWaterMakeupM3} m3/day), Piping=${th.headerPipeDnLabel} SS316L (${th.pipeVelocityMps} m/s, ${th.glycolSolutionLiters}L PG, 25um filter, ${th.leakDetectionRopeMeters}m leak rope) | CONTAINER & UNDER-FLOOR: ${ct.scopeLabel}, ${ct.moduleOuterDimensionsM}, ${ct.structuralFrameSpec}, ${ct.wallRoofPanelSpec}, ${ct.fireResistanceRating}, ${ct.plinthFoundationSpec}, ${ct.falseFloorSpec}, ${ct.underFloorPlenumSpec}, ${ct.fireSuppressionSpec} | CLOSED-LOOP PUE FEEDBACK: Assumed ${pf.assumedContractualPue} vs Bottom-Up ${pf.bottomUpEngineeredPue} (Delta IT=${pf.savedItPowerKw}kW => Option 1: +${pf.potentialExtraRacks} racks/+${pf.potentialExtraGpus} GPUs OR Option 2: downsize plant to ${pf.downsizedFacilityMwIfGpusFixed}MW)${incTxt ? ` | ACTIVE INCONSISTENCIES TO FLAG TO USER: ${incTxt}` : ''}`;
+      return `SLD & UPS: ${el.uptimeTierLabel} (${el.redundancyLabel}), ${el.htSwitchgearSummary}, ${el.transformerCountTotal}x${el.transformerRatingKva}kVA Tx, ${el.mainLtPccAmpRating}A PCC (${el.acbIncomerCount} ACBs, ${el.atsSyncPanelCount} ATS/Sync), ${el.dgCountTotal}x${el.dgUnitRatingKva}kVA DGs + Bulk Diesel ${el.dieselBulkStockLiters.toLocaleString()}L (${el.dieselBulkTankCount}x${el.dieselTankUnitLiters}L PESO bunded tanks, ${mdcDeep.config.dieselAutonomyHours}h @ ${el.dieselBurnLitersPerHour}L/h), UPS=${el.upsCountTotal}x${el.upsUnitRatingKva}kVA (${el.upsInternalModulesPerFrame}, ${el.upsEfficiencyPct}% eff, ${el.upsInputPfAndThdi}, ${el.upsBypassTopology}, Battery ${el.batteryEnergyKwh}kWh ${mdcDeep.config.batteryChemistry} @ ${el.batteryDcBusVoltageV}VDC / ${el.batteryCabinetCount} cabs, ${el.batterySafetyAndVentilation}, UPS Room Heat ${el.upsRoomHeatRejectionKw}kW -> ${el.upsRoomDedicatedCracCount} CRACs), ${el.distributionSummary}, ${el.dualRpduCount} Dual A+B rPDUs | WATER LOOP & PUMPS: ${th.plantLabel}, ${th.coolingPlantUnitCount}x${(th.coolingPlantUnitKw / 1000).toFixed(1)}MW coolers, Primary Pumps=${th.primaryPumpDutyCount}+${th.primaryPumpStandbyCount} (${th.totalPrimaryFlowM3PerHr} m3/h @ ${th.primaryPumpHeadBar} bar, ${th.primaryPumpMotorKwTotal}kW VFD), Buffer Tank=${th.bufferTankLiters}L (${th.bufferRideThroughMin}min flywheel), Makeup Water Storage=${th.makeupWaterStorageM3}m3 (${th.makeupWaterTankCount}x${th.makeupWaterTankUnitM3}m3 tanks, ${th.dailyWaterMakeupM3} m3/day), Piping=${th.headerPipeDnLabel} SS316L (${th.pipeVelocityMps} m/s, ${th.glycolSolutionLiters}L PG, 25um filter, ${th.leakDetectionRopeMeters}m leak rope) | VESDA FIRE & IBMS: ${fi.vesdaDetectorCount}x VESDA-E (${fi.vesdaCapillaryPoints} pts, ${fi.vesdaZoneCoverage}), ${fi.cleanAgentCylinderCount}x${fi.cleanAgentCylinderUnitKg}kg Novec 1230 (${fi.cleanAgentMassKg}kg @ ${fi.cleanAgentDesignConcPct}% for ${fi.protectedVolumeM3}m3, ${fi.dischargeAndInterlockSpec}), IBMS/EPMS=${fi.ibmsTotalIoPoints} I/O pts (${fi.epmsMeteredPoints} power meters, ${fi.tempHumiditySensorCount} T/RH probes, ${fi.leakRopeZoneCount} leak zones, ${fi.ibmsGatewaySpec}), Security=${fi.cctvCameraCount} 4K CCTV + ${fi.accessControlDoors} 2FA biometric doors | CONTAINER & UNDER-FLOOR: ${ct.scopeLabel}, ${ct.moduleOuterDimensionsM}, ${ct.structuralFrameSpec}, ${ct.wallRoofPanelSpec}, ${ct.fireResistanceRating}, ${ct.plinthFoundationSpec}, ${ct.falseFloorSpec}, ${ct.underFloorPlenumSpec} | CLOSED-LOOP PUE FEEDBACK: Assumed ${pf.assumedContractualPue} vs Bottom-Up ${pf.bottomUpEngineeredPue} (Delta IT=${pf.savedItPowerKw}kW => Option 1: +${pf.potentialExtraRacks} racks/+${pf.potentialExtraGpus} GPUs OR Option 2: downsize plant to ${pf.downsizedFacilityMwIfGpusFixed}MW)${incTxt ? ` | ACTIVE INCONSISTENCIES TO FLAG TO USER: ${incTxt}` : ''}`;
     })()}.`,
   ].join(' ');
 }
@@ -1036,4 +1038,47 @@ export function parseStructuredFacilityToolArgs(
   }
 
   return patch;
+}
+
+
+export function formatMdcDeepSpecsForTool(
+  branch: PursuitBranchPayload,
+  topic: string
+): string {
+  const ledger =
+    branch.intakeLedger ?? createEmptyIntakeLedger(branch.strategy.clientName, 'ai_factory');
+  const csIn =
+    branch.computeStorageDesign ?? createDefaultComputeStorageInput(branch.strategyPhysics);
+  const netIn =
+    branch.networkFabricDesign ?? createDefaultNetworkFabricInput(branch.strategyPhysics);
+  const fac = branch.physicalFacility ?? createDefaultPhysicalFacilityModel();
+  const res = evaluateMdcDeepEngineering({
+    strategyPhysics: branch.strategyPhysics,
+    computeDesign: csIn,
+    networkDesign: netIn,
+    intakeLedger: ledger,
+    physicalFacility: fac,
+    siteMdcInput: branch.siteMdcDesign ?? createDefaultSiteMdcInput(),
+    config: loadMdcDeepConfig(branch.branchId),
+  });
+  const t = (topic || 'all').toLowerCase();
+  const el = res.electrical;
+  const th = res.thermal;
+  const ct = res.container;
+  const fi = res.fireAndIbms;
+  const pf = res.pueFeedback;
+
+  if (t.includes('ups') || t.includes('batt') || t.includes('sld') || t.includes('switchgear') || t.includes('diesel') || t.includes('elec')) {
+    return `[MDC ELECTRICAL SLD, UPS & DIESEL SPECS — DWG-05]: Tier=${el.uptimeTierLabel} (${el.redundancyLabel}) | HT Intake=${el.htSwitchgearSummary} (${el.totalFacilityDemandKva} kVA) | Transformers=${el.transformerCountTotal}×${el.transformerRatingKva} kVA (${res.config.transformerType}) | Main LT PCC=${el.mainLtPccAmpRating}A Form 4B (${el.acbIncomerCount} ACBs, ${el.atsSyncPanelCount} ATS/Sync) | Prime DGs=${el.dgCountTotal}×${el.dgUnitRatingKva} kVA + Bulk Diesel=${el.dieselBulkStockLiters.toLocaleString()} L (${el.dieselBulkTankCount}×${el.dieselTankUnitLiters}L PESO bunded tanks, ${res.config.dieselAutonomyHours}h @ ${el.dieselBurnLitersPerHour} L/h, bund ${el.dieselPesoBundAreaM2}m² + ${el.dieselDayTankLitersEach}L day tanks) | UPS=${el.upsCountTotal}×${el.upsUnitRatingKva} kVA (${el.upsCountActive} Active, ${el.upsInternalModulesPerFrame}, ${el.upsEfficiencyPct}% eff, ${el.upsInputPfAndThdi}, ${el.upsBypassTopology}) | Battery Bank=${el.batteryEnergyKwh} kWh ${res.config.batteryChemistry.toUpperCase()} (${res.config.batteryAutonomyMin} min @ ${el.batteryDcBusVoltageV}V DC, ${el.batteryCabinetCount} cabinets; ${el.batterySafetyAndVentilation}) | UPS Room Heat=${el.upsRoomHeatRejectionKw} kW (${el.upsRoomDedicatedCracCount} dedicated CRACs) | Distribution=${el.distributionSummary}, ${el.dualRpduCount} Dual A+B rPDUs | Electrical Loss=${el.electricalLossPct}% (+${el.electricalPueContribution} PUE).`;
+  }
+  if (t.includes('water') || t.includes('pump') || t.includes('tank') || t.includes('pipe') || t.includes('cool') || t.includes('therm') || t.includes('pue')) {
+    return `[MDC WATER LOOP, PUMPS, TANKS & CLOSED-LOOP PUE — DWG-07]: Plant=${th.plantLabel} (${th.coolingPlantUnitCount}×${(th.coolingPlantUnitKw / 1000).toFixed(1)} MW units, ${th.totalHeatRejectionKw} kWth load) | DLC Liquid=${th.dlcLiquidHeatKw} kW (${th.secondaryFlowLpmPerRack} LPM/rack) + Air PACs=${th.airSensibleResidualKw} kW | Primary Water Pumps=${th.primaryPumpDutyCount} Duty + ${th.primaryPumpStandbyCount} Standby (${th.totalPrimaryFlowM3PerHr} m³/hr @ ${th.primaryPumpHeadBar} bar, ${th.primaryPumpMotorKwTotal} kW VFD) | Thermal Buffer Tank=${th.bufferTankLiters.toLocaleString()} L (${th.bufferRideThroughMin}-min DG flywheel) | Makeup Water Storage=${th.makeupWaterStorageM3} m³ (${th.makeupWaterTankCount}×${th.makeupWaterTankUnitM3} m³ tanks, ${res.config.waterMakeupAutonomyHours}h autonomy, ${th.dailyWaterMakeupM3} m³/day draw) | Piping=${th.headerPipeMaterial}, ${th.headerPipeDnLabel} @ ${th.pipeVelocityMps} m/s, ${th.glycolSolutionLiters.toLocaleString()} L propylene glycol, ${th.filtrationSpec}, ${th.leakDetectionRopeMeters} m leak rope | PUE Feedback: Assumed ${pf.assumedContractualPue} vs Bottom-Up ${pf.bottomUpEngineeredPue} (IT Delta ${pf.savedItPowerKw} kW -> +${pf.potentialExtraRacks} racks/+${pf.potentialExtraGpus} GPUs OR downsize plant to ${pf.downsizedFacilityMwIfGpusFixed} MW).`;
+  }
+  if (t.includes('vesda') || t.includes('fire') || t.includes('novec') || t.includes('ibms') || t.includes('bms') || t.includes('epms') || t.includes('cctv') || t.includes('secur')) {
+    return `[MDC VESDA FIRE, NOVEC 1230 & IBMS / EPMS / SECURITY — DWG-08]: Protected Volume=${fi.protectedVolumeM3.toLocaleString()} m³ | VESDA-E=${fi.vesdaDetectorCount}× VEP-A10 aspirating detectors (${fi.vesdaCapillaryPoints} capillary sampling points; ${fi.vesdaZoneCoverage}) | Clean Agent=${fi.cleanAgentName}, ${fi.cleanAgentMassKg.toLocaleString()} kg (${fi.cleanAgentCylinderCount}× ${fi.cleanAgentCylinderUnitKg} kg cylinders @ ${fi.cleanAgentDesignConcPct}% NFPA 2001; ${fi.dischargeAndInterlockSpec}) | IBMS/EPMS=${fi.ibmsTotalIoPoints.toLocaleString()} live I/O points (${fi.epmsMeteredPoints} EPMS power meters, ${fi.tempHumiditySensorCount} T/RH sensors, ${fi.leakRopeZoneCount} leak rope zones; ${fi.ibmsGatewaySpec}) | Physical Security=${fi.cctvCameraCount}× 4K PoE CCTV + ${fi.accessControlDoors}× 2FA biometric mantrap doors (${fi.securityEnvelopeSpec}).`;
+  }
+  if (t.includes('container') || t.includes('floor') || t.includes('plinth') || t.includes('struct') || t.includes('civil')) {
+    return `[MDC CONTAINER STRUCTURE & UNDER-FALSE-FLOOR — DWG-06]: ${ct.scopeLabel} · ${ct.moduleOuterDimensionsM} · Loaded Weight ~${ct.moduleWeightLoadedTons} T | Frame=${ct.structuralFrameSpec} | Panels=${ct.wallRoofPanelSpec} (${ct.fireResistanceRating}, ${ct.ingressProtection}) | Seismic & Roof=${ct.seismicDesignSpec} · ${ct.windAndRainRoofSpec} | Plinth=${ct.plinthFoundationSpec} | False Floor=${ct.falseFloorSpec} (Active Rack Load ${ct.floorLoadKgPerM2} kg/m²) | Under-Floor Plenum=${ct.underFloorPlenumSpec} | Overhead Trays=${ct.overheadTraySegregationSpec}.`;
+  }
+  return res.headlineSummary;
 }

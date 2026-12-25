@@ -26,7 +26,7 @@ import type { SpecialistAgentId } from '../../workflow/pursuitTypes';
 import type { SiteMdcDesignInput } from '../../workflow/siteGeographyAshraeEngine';
 import type { StrategyWorkloadInput } from '../../workflow/strategyWorkloadEngine';
 
-export type MdcDeepViewMode = 'container_spec' | 'electrical_sld' | 'thermal_water_pue';
+export type MdcDeepViewMode = 'container_spec' | 'electrical_sld' | 'thermal_water_pue' | 'fire_vesda_ibms';
 
 export interface MdcDeepEngineeringStudioProps {
   activeSubView: MdcDeepViewMode;
@@ -67,6 +67,7 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
   const sldSvgRef = useRef<SVGSVGElement>(null);
   const containerSvgRef = useRef<SVGSVGElement>(null);
   const waterLoopSvgRef = useRef<SVGSVGElement>(null);
+  const fireIbmsSvgRef = useRef<SVGSVGElement>(null);
 
   const res = useMemo(
     () =>
@@ -94,7 +95,7 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
     ]
   );
 
-  const { electrical, thermal, container, pueFeedback, inconsistencies } = res;
+  const { electrical, thermal, container, fireAndIbms, pueFeedback, inconsistencies } = res;
 
   const handleExportCad = async (fmt: 'png' | 'svg') => {
     const targetSvg =
@@ -102,7 +103,9 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
         ? sldSvgRef.current
         : activeSubView === 'container_spec'
           ? containerSvgRef.current
-          : waterLoopSvgRef.current;
+          : activeSubView === 'fire_vesda_ibms'
+            ? fireIbmsSvgRef.current
+            : waterLoopSvgRef.current;
     if (!targetSvg) return;
     setExporting(true);
     try {
@@ -154,8 +157,30 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
                 branding: dealBranding,
                 filenameSlug: `${dealBranding?.clientDisplayName || 'anchor'}_container_underfloor_section`,
               }
-            : {
-                drawingNumber: 'DWG-07',
+            : activeSubView === 'fire_vesda_ibms'
+              ? {
+                  drawingNumber: 'DWG-08',
+                  drawingTitle: 'VESDA-E Fire Suppression (Novec 1230), IBMS / EPMS & Physical Security',
+                  drawingSubtitle: `Protected Volume ${fireAndIbms.protectedVolumeM3.toLocaleString()} m³ · ${fireAndIbms.ibmsTotalIoPoints.toLocaleString()} IBMS I/O Points`,
+                  wbsCode: 'WBS-3.1',
+                  clientName: dealBranding?.clientDisplayName || 'AI Factory Deal',
+                  siteLabel: res.siteDisplayName,
+                  modeLabel: `${fireAndIbms.vesdaDetectorCount}× VESDA-E · ${fireAndIbms.cleanAgentCylinderCount}×80kg Novec 1230`,
+                  scaleLabel: 'Architecture Schematic (NTS)',
+                  statusStamp: 'PROVISIONAL' as const,
+                  keyMetricsLine1: `VESDA: ${fireAndIbms.vesdaDetectorCount} Detectors (${fireAndIbms.vesdaCapillaryPoints} pts) · Novec: ${fireAndIbms.cleanAgentMassKg} kg (${fireAndIbms.cleanAgentDesignConcPct}%)`,
+                  keyMetricsLine2: `IBMS/EPMS: ${fireAndIbms.ibmsTotalIoPoints.toLocaleString()} I/O · ${fireAndIbms.cctvCameraCount} CCTV · ${fireAndIbms.accessControlDoors} Biometric Doors`,
+                  legendItems: [
+                    { label: 'VESDA-E Laser Aspirating Pipe Network', color: '#DC2626', shape: 'line' as const },
+                    { label: 'Novec 1230 Clean-Agent Manifold', color: '#EA580C', shape: 'box' as const },
+                    { label: 'HA IBMS / DCIM / EPMS Core', color: '#0284C7', shape: 'box' as const },
+                    { label: '2FA Biometric Access & 4K CCTV', color: '#7C3AED', shape: 'box' as const },
+                  ],
+                  branding: dealBranding,
+                  filenameSlug: `${dealBranding?.clientDisplayName || 'anchor'}_fire_vesda_ibms`,
+                }
+              : {
+                  drawingNumber: 'DWG-07',
                 drawingTitle: 'Thermal Heat Rejection, Primary Water Loop, Pumps & Storage Tanks P&ID',
                 drawingSubtitle: `${thermal.plantLabel} · Eng. PUE ${pueFeedback.bottomUpEngineeredPue}`,
                 wbsCode: 'WBS-3.1',
@@ -671,6 +696,25 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
               <text x={886} y={291} textAnchor="middle" fontSize={8.8} fontWeight={700} fill="#EA580C" fontFamily="monospace">EPMS Live kW / PF Telemetry</text>
             </svg>
           </div>
+
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '25%' }}>UPS / Switchgear / Diesel Subsystem</th>
+                  <th>Locked Engineering Specification</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>UPS Frame &amp; Modularity</strong></td><td>{electrical.upsCountTotal}× {electrical.upsUnitRatingKva} kVA ({electrical.upsCountActive} Active) · {electrical.upsInternalModulesPerFrame} · {electrical.upsEfficiencyPct}% Online Eff.</td></tr>
+                <tr><td><strong>Rectifier &amp; Bypass</strong></td><td>{electrical.upsInputPfAndThdi} · {electrical.upsBypassTopology}</td></tr>
+                <tr><td><strong>Battery Bank &amp; Safety</strong></td><td>{electrical.batteryEnergyKwh.toLocaleString()} kWh ({electrical.batteryCabinetCount} Cabinets @ {electrical.batteryDcBusVoltageV}V DC · {mdcConfig.batteryAutonomyMin} min) · {electrical.batterySafetyAndVentilation}</td></tr>
+                <tr><td><strong>UPS Room Cooling Load</strong></td><td>{electrical.upsRoomHeatRejectionKw} kW UPS/Electrical Heat Load → {electrical.upsRoomDedicatedCracCount}× Dedicated Electrical-Room Precision CRACs (N+1)</td></tr>
+                <tr><td><strong>HT Intake &amp; Switchgear</strong></td><td>{electrical.htSwitchgearSummary} · {electrical.transformerCountTotal}× {electrical.transformerRatingKva} kVA Tx · {electrical.mainLtPccAmpRating}A Form 4B PCC ({electrical.acbIncomerCount} ACBs, {electrical.atsSyncPanelCount} ATS/Sync)</td></tr>
+                <tr><td><strong>DG &amp; PESO Bulk Diesel</strong></td><td>{electrical.dgCountTotal}× {electrical.dgUnitRatingKva} kVA Prime DGs · {electrical.dieselBulkStockLiters.toLocaleString()} L Bulk Stock ({electrical.dieselBulkTankCount}× {(electrical.dieselTankUnitLiters / 1000).toFixed(0)}kL Tanks, {mdcConfig.dieselAutonomyHours}h, PESO Bund {electrical.dieselPesoBundAreaM2} m² + {electrical.dieselDayTankLitersEach}L Day Tanks)</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -884,6 +928,109 @@ export const MdcDeepEngineeringStudio: React.FC<MdcDeepEngineeringStudioProps> =
                 <text x={275} y={288} fontSize={9.5} fill="#334155" fontFamily="monospace">• Containment: Under-floor SS316 manifolds + EPDM quick-disconnect whips + {thermal.leakDetectionRopeMeters}m addressable leak rope</text>
               </svg>
             </div>
+          </div>
+        </div>
+      )}
+
+      {activeSubView === 'fire_vesda_ibms' && (
+        <div className="visual-panel-card" style={{ gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div>
+              <strong style={{ fontSize: 13.8 }}>
+                🔥 VESDA-E Early Smoke, Novec 1230 Clean Agent, IBMS / EPMS &amp; Physical Security (DWG-08)
+              </strong>
+              <div style={{ fontSize: 11.2, opacity: 0.8 }}>
+                Protected Volume {fireAndIbms.protectedVolumeM3.toLocaleString()} m³ · {fireAndIbms.vesdaDetectorCount}× VESDA-E ({fireAndIbms.vesdaCapillaryPoints} pts) · {fireAndIbms.cleanAgentCylinderCount}× {fireAndIbms.cleanAgentCylinderUnitKg} kg Novec 1230 · {fireAndIbms.ibmsTotalIoPoints.toLocaleString()} IBMS I/O Points
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+              <button type="button" className="shell-btn" style={{ padding: '3px 8px', fontSize: 10.4 }} disabled={exporting} onClick={() => void handleExportCad('png')}>
+                ⬇ 4K PNG
+              </button>
+              <button type="button" className="shell-btn" style={{ padding: '3px 8px', fontSize: 10.4 }} onClick={() => void handleExportCad('svg')}>
+                ⬇ SVG
+              </button>
+            </div>
+          </div>
+
+          <div className="studio-kpi-strip">
+            <div className="studio-kpi-box">
+              <span className="mono-tag">VESDA-E ASPIRATING</span>
+              <strong>{fireAndIbms.vesdaDetectorCount} Detectors</strong>
+              <span className="mono-tag" style={{ fontSize: 9.5 }}>{fireAndIbms.vesdaCapillaryPoints} capillary sampling pts</span>
+            </div>
+            <div className="studio-kpi-box">
+              <span className="mono-tag">NOVEC 1230 CLEAN AGENT</span>
+              <strong>{fireAndIbms.cleanAgentMassKg.toLocaleString()} kg</strong>
+              <span className="mono-tag" style={{ fontSize: 9.5 }}>{fireAndIbms.cleanAgentCylinderCount}× {fireAndIbms.cleanAgentCylinderUnitKg} kg cylinders ({fireAndIbms.cleanAgentDesignConcPct}%)</span>
+            </div>
+            <div className="studio-kpi-box">
+              <span className="mono-tag">IBMS / EPMS TELEMETRY</span>
+              <strong>{fireAndIbms.ibmsTotalIoPoints.toLocaleString()} I/O</strong>
+              <span className="mono-tag" style={{ fontSize: 9.5 }}>{fireAndIbms.epmsMeteredPoints} EPMS meters · {fireAndIbms.leakRopeZoneCount} leak zones</span>
+            </div>
+            <div className="studio-kpi-box">
+              <span className="mono-tag">CCTV &amp; ACCESS CONTROL</span>
+              <strong>{fireAndIbms.cctvCameraCount} Cameras</strong>
+              <span className="mono-tag" style={{ fontSize: 9.5 }}>{fireAndIbms.accessControlDoors} 2FA biometric doors · 90d NVR</span>
+            </div>
+          </div>
+
+          <div style={{ overflowX: 'auto', borderRadius: 10, border: '1px solid var(--anvaya-border)', background: '#FAF8F3', padding: 8 }}>
+            <svg ref={fireIbmsSvgRef} width="100%" viewBox="0 0 980 295" style={{ display: 'block', minWidth: 740, background: '#FFFFFF', borderRadius: 8 }}>
+              <line x1={235} y1={95} x2={345} y2={95} stroke="#DC2626" strokeWidth={3.5} />
+              <line x1={575} y1={95} x2={685} y2={95} stroke="#0284C7" strokeWidth={3.5} />
+              <line x1={460} y1={160} x2={460} y2={200} stroke="#0F766E" strokeWidth={3} strokeDasharray="5 3" />
+              <line x1={815} y1={160} x2={815} y2={200} stroke="#7C3AED" strokeWidth={3} strokeDasharray="5 3" />
+
+              <rect x={25} y={32} width={210} height={126} rx={7} fill="#FEF2F2" stroke="#DC2626" strokeWidth={2.2} />
+              <text x={130} y={54} textAnchor="middle" fontSize={10.5} fontWeight={800} fill="#991B1B" fontFamily="monospace">VESDA-E LASER SMOKE</text>
+              <text x={130} y={76} textAnchor="middle" fontSize={11.5} fontWeight={800} fill="#0F172A" fontFamily="monospace">{fireAndIbms.vesdaDetectorCount}× VEP-A10 Units</text>
+              <text x={130} y={96} textAnchor="middle" fontSize={9.4} fill="#334155" fontFamily="monospace">{fireAndIbms.vesdaCapillaryPoints} Capillary Points</text>
+              <text x={130} y={114} textAnchor="middle" fontSize={9} fill="#475569" fontFamily="monospace">Ceiling + Aisle + Under-Floor</text>
+              <text x={130} y={132} textAnchor="middle" fontSize={8.8} fontWeight={700} fill="#DC2626" fontFamily="monospace">Alert → Action → Fire-1 → Fire-2</text>
+
+              <rect x={345} y={32} width={230} height={126} rx={7} fill="#FFF7ED" stroke="#EA580C" strokeWidth={2.2} />
+              <text x={460} y={54} textAnchor="middle" fontSize={10.5} fontWeight={800} fill="#9A3412" fontFamily="monospace">NOVEC 1230 SUPPRESSION</text>
+              <text x={460} y={76} textAnchor="middle" fontSize={11.5} fontWeight={800} fill="#0F172A" fontFamily="monospace">{fireAndIbms.cleanAgentCylinderCount}× {fireAndIbms.cleanAgentCylinderUnitKg} kg Cylinders</text>
+              <text x={460} y={96} textAnchor="middle" fontSize={9.4} fill="#334155" fontFamily="monospace">{fireAndIbms.cleanAgentMassKg.toLocaleString()} kg @ {fireAndIbms.cleanAgentDesignConcPct}% NFPA 2001</text>
+              <text x={460} y={114} textAnchor="middle" fontSize={9} fill="#475569" fontFamily="monospace">Vol: {fireAndIbms.protectedVolumeM3.toLocaleString()} m³ · 10s Release</text>
+              <text x={460} y={132} textAnchor="middle" fontSize={8.8} fontWeight={700} fill="#EA580C" fontFamily="monospace">Auto Fire-Damper + Relief Vents</text>
+
+              <rect x={685} y={32} width={265} height={126} rx={7} fill="#E0F2FE" stroke="#0284C7" strokeWidth={2.3} />
+              <text x={817} y={54} textAnchor="middle" fontSize={10.5} fontWeight={800} fill="#0369A1" fontFamily="monospace">HA IBMS / EPMS / DCIM</text>
+              <text x={817} y={76} textAnchor="middle" fontSize={11.5} fontWeight={800} fill="#0F172A" fontFamily="monospace">{fireAndIbms.ibmsTotalIoPoints.toLocaleString()} Live I/O Points</text>
+              <text x={817} y={96} textAnchor="middle" fontSize={9.4} fill="#334155" fontFamily="monospace">BACnet/IP · Modbus TCP · SNMPv3</text>
+              <text x={817} y={114} textAnchor="middle" fontSize={9} fill="#475569" fontFamily="monospace">{fireAndIbms.epmsMeteredPoints} Power Meters · {fireAndIbms.tempHumiditySensorCount} T/RH Probes</text>
+              <text x={817} y={132} textAnchor="middle" fontSize={8.8} fontWeight={700} fill="#0369A1" fontFamily="monospace">Air-Gapped OOB + BMS NOC Feed</text>
+
+              <rect x={25} y={198} width={550} height={76} rx={7} fill="#F0FDF4" stroke="#15803D" strokeWidth={1.8} />
+              <text x={42} y={220} fontSize={10} fontWeight={800} fill="#166534" fontFamily="monospace">LIQUID LEAK DETECTION &amp; MEP SAFETY INTERLOCKS</text>
+              <text x={42} y={240} fontSize={9.3} fill="#334155" fontFamily="monospace">• {thermal.leakDetectionRopeMeters} m Addressable Leak-Detection Rope across {fireAndIbms.leakRopeZoneCount} Zones (CDUs + Under-Floor Manifolds)</text>
+              <text x={42} y={258} fontSize={9.3} fill="#334155" fontFamily="monospace">• EPO + Cross-Zone Fire-2 Auto-Shutoff Interlock to PACs, Motorized Dampers &amp; Alarm Strobes</text>
+
+              <rect x={600} y={198} width={350} height={76} rx={7} fill="#F3E8FF" stroke="#7C3AED" strokeWidth={1.8} />
+              <text x={618} y={220} fontSize={10} fontWeight={800} fill="#5B21B6" fontFamily="monospace">PHYSICAL SECURITY &amp; ACCESS</text>
+              <text x={618} y={240} fontSize={9.3} fill="#334155" fontFamily="monospace">• {fireAndIbms.cctvCameraCount}× 4K PoE CCTV (Aisles + Yard · 90d NVR)</text>
+              <text x={618} y={258} fontSize={9.3} fill="#334155" fontFamily="monospace">• {fireAndIbms.accessControlDoors}× 2FA Biometric Mantraps + Rack Locks</text>
+            </svg>
+          </div>
+
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '24%' }}>Safety / IBMS Layer</th>
+                  <th>Engineering Specification</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>VESDA-E Coverage</strong></td><td>{fireAndIbms.vesdaZoneCoverage}</td></tr>
+                <tr><td><strong>Clean Agent Discharge</strong></td><td>{fireAndIbms.cleanAgentName} · {fireAndIbms.dischargeAndInterlockSpec}</td></tr>
+                <tr><td><strong>IBMS / DCIM / EPMS</strong></td><td>{fireAndIbms.ibmsGatewaySpec}</td></tr>
+                <tr><td><strong>Physical Security</strong></td><td>{fireAndIbms.securityEnvelopeSpec}</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       )}

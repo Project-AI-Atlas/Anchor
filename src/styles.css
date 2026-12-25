@@ -1818,3 +1818,22 @@ body {
   display: grid;
   gap: 8px;
 }
+
+
+/* =========================================================================
+   Phase B4 Drop B — Uncluttered Scroll-First Workspace & Compact Dropdowns
+   ========================================================================= */
+.pursuit-workspace {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pursuit-scroll-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}

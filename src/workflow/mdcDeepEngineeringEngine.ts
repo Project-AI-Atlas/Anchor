@@ -85,6 +85,14 @@ export interface ElectricalSldEngineeringResult {
   electricalLossPct: number;
   electricalPueContribution: number;
   electricalCapexIndexPct: number;
+  upsModuleBrickKw: number;
+  upsInternalModulesPerFrame: string;
+  upsInputPfAndThdi: string;
+  upsBypassTopology: string;
+  batteryDcBusVoltageV: number;
+  batterySafetyAndVentilation: string;
+  upsRoomHeatRejectionKw: number;
+  upsRoomDedicatedCracCount: number;
 }
 
 export interface ThermalHydronicLoopResult {
@@ -165,11 +173,33 @@ export interface CrossDomainInconsistencyItem {
   ownerAgentId: 'role_7_mdc' | 'role_6a_compute' | 'role_6b_network' | 'role_5_runtime_storage';
 }
 
+export interface FireAndIbmsEngineeringResult {
+  protectedVolumeM3: number;
+  vesdaDetectorCount: number;
+  vesdaCapillaryPoints: number;
+  vesdaZoneCoverage: string;
+  cleanAgentName: string;
+  cleanAgentDesignConcPct: number;
+  cleanAgentMassKg: number;
+  cleanAgentCylinderCount: number;
+  cleanAgentCylinderUnitKg: number;
+  dischargeAndInterlockSpec: string;
+  ibmsTotalIoPoints: number;
+  ibmsGatewaySpec: string;
+  epmsMeteredPoints: number;
+  tempHumiditySensorCount: number;
+  leakRopeZoneCount: number;
+  cctvCameraCount: number;
+  accessControlDoors: number;
+  securityEnvelopeSpec: string;
+}
+
 export interface MdcDeepEngineeringResult {
   config: MdcDeepEngineeringConfig;
   electrical: ElectricalSldEngineeringResult;
   thermal: ThermalHydronicLoopResult;
   container: ContainerStructuralSpecResult;
+  fireAndIbms: FireAndIbmsEngineeringResult;
   pueFeedback: ClosedLoopPueFeedback;
   inconsistencies: CrossDomainInconsistencyItem[];
   siteDisplayName: string;
@@ -633,6 +663,69 @@ export function evaluateMdcDeepEngineering(params: {
     }
   }
 
+  const upsModuleBrickKw = upsUnitRatingKva >= 1000 ? 100 : 50;
+  const bricksPerFrame = Math.max(4, Math.ceil(upsUnitRatingKva / upsModuleBrickKw));
+  const upsInternalModulesPerFrame =
+    cfg.upsArchitecture === 'rotary_drups'
+      ? `Rotary Kinetic Flywheel + Synchronous Alternator (${upsUnitRatingKva} kVA integrated frame)`
+      : `${bricksPerFrame}+1 Hot-Swap ${upsModuleBrickKw} kW IGBT Modular Bricks per Frame`;
+  const upsInputPfAndThdi = '≥ 0.99 Input PF · < 3% THDi (IGBT Active Front-End Rectifier)';
+  const upsBypassTopology =
+    'Dual Static Transfer Bypass (0 ms) + Key-Interlocked External Wrap-Around Maintenance Bypass Breaker (MBB)';
+  const batteryDcBusVoltageV = cfg.batteryChemistry === 'li_ion' ? 512 : 480;
+  const batterySafetyAndVentilation =
+    cfg.batteryChemistry === 'li_ion'
+      ? 'UL 9540A Tested Li-Ion LFP Racks · Rack-Level BMS + Off-Gas Early Thermal Runaway Detection + Dedicated Exhaust'
+      : 'VRLA AGM Battery Strings · Hydrogen Gas Sensor + 6 ACH Mechanical Exhaust + Acid Spill Containment';
+  const upsRoomHeatRejectionKw = Math.round(criticalItLoadKw * ((100 - upsEfficiencyPct) / 100));
+  const upsRoomDedicatedCracCount = Math.max(2, Math.ceil(upsRoomHeatRejectionKw / 120) + 1);
+
+  const hallAreaM2 = Math.max(120, Math.round(fac.dlcHall.lengthM * fac.dlcHall.widthM + (fac.acHall.lengthM * fac.acHall.widthM * 0.5)));
+  const protectedVolumeM3 = Math.round(hallAreaM2 * Math.max(3.5, fac.dlcHall.clearHeightM));
+  const vesdaDetectorCount = Math.max(2, Math.ceil(hallAreaM2 / 180) + 1);
+  const vesdaCapillaryPoints = Math.max(24, totalItRacks * 2 + 12);
+  const cleanAgentDesignConcPct = 5.6;
+  const cleanAgentMassKg = Math.round(protectedVolumeM3 * 0.78 * 1.1);
+  const cleanAgentCylinderUnitKg = 80;
+  const cleanAgentCylinderCount = Math.max(2, Math.ceil(cleanAgentMassKg / cleanAgentCylinderUnitKg));
+  const leakRopeZoneCount = Math.max(2, Math.ceil(totalComputeRacks / 8));
+  const tempHumiditySensorCount = Math.max(12, Math.ceil(totalItRacks / 2) + 8);
+  const epmsMeteredPoints = totalItRacks * 2 + txTotal + dgTotal + upsTotal + acbIncomerCount;
+  const ibmsTotalIoPoints =
+    epmsMeteredPoints * 6 +
+    totalComputeRacks * 4 +
+    (primaryPumpDutyCount + primaryPumpStandbyCount) * 8 +
+    coolingPlantUnitCount * 6 +
+    vesdaDetectorCount * 10 +
+    tempHumiditySensorCount * 2 +
+    leakRopeZoneCount * 4;
+  const cctvCameraCount = Math.max(10, Math.ceil(totalItRacks / 5) + 8);
+  const accessControlDoors = Math.max(4, (isMdc ? Math.ceil(totalComputeRacks / 8) + 2 : 4) + 2);
+
+  const fireAndIbms: FireAndIbmsEngineeringResult = {
+    protectedVolumeM3,
+    vesdaDetectorCount,
+    vesdaCapillaryPoints,
+    vesdaZoneCoverage: `3-Level Aspirating Network: Ceiling Void + Cold/Hot Aisle Returns + ${cfg.raisedFloorHeightMm > 0 ? `${cfg.raisedFloorHeightMm}mm Under-Floor Plenum` : 'Cable Tray Void'} + Electrical/UPS Room`,
+    cleanAgentName: 'Novec 1230 (FK-5-1-12) Clean Agent (Zero ODP · Safe for Energized GPUs)',
+    cleanAgentDesignConcPct,
+    cleanAgentMassKg,
+    cleanAgentCylinderCount,
+    cleanAgentCylinderUnitKg,
+    dischargeAndInterlockSpec:
+      'Cross-Zoned VESDA Fire-2 + Point Smoke Detection → 30s Pre-Discharge Alarm → 10s Total-Flooding Discharge + Auto Motorized Fire-Damper Shutoff & Pressure-Relief Vents',
+    ibmsTotalIoPoints,
+    ibmsGatewaySpec:
+      'Dual-Redundant HA IBMS/DCIM Servers (BACnet/IP + Modbus TCP + SNMPv3 + Redfish) with OpenTelemetry & Air-Gapped OOB Integration',
+    epmsMeteredPoints,
+    tempHumiditySensorCount,
+    leakRopeZoneCount,
+    cctvCameraCount,
+    accessControlDoors,
+    securityEnvelopeSpec:
+      '2FA Biometric + RFID Mantrap Access Control · Perimeter & Aisle 4K PoE CCTV (90-Day NVR Retention) · Cabinet-Level Electronic Rack Locks',
+  };
+
   return {
     config: cfg,
     electrical: {
@@ -671,6 +764,14 @@ export function evaluateMdcDeepEngineering(params: {
       electricalLossPct,
       electricalPueContribution,
       electricalCapexIndexPct,
+      upsModuleBrickKw,
+      upsInternalModulesPerFrame,
+      upsInputPfAndThdi,
+      upsBypassTopology,
+      batteryDcBusVoltageV,
+      batterySafetyAndVentilation,
+      upsRoomHeatRejectionKw,
+      upsRoomDedicatedCracCount,
     },
     thermal: {
       plantLabel,
@@ -703,6 +804,7 @@ export function evaluateMdcDeepEngineering(params: {
       ambientExceedsDryCoolerCeiling,
     },
     container,
+    fireAndIbms,
     pueFeedback: {
       assumedContractualPue: assumedPue,
       bottomUpEngineeredPue,

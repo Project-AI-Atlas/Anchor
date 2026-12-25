@@ -175,6 +175,8 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
   const [colorMode, setColorMode] = useState<ColorMode>('plane_isolation');
   const [guideTab, setGuideTab] = useState<GuideTab>('none');
   const [exportingCad, setExportingCad] = useState<boolean>(false);
+  const [pointerTool, setPointerTool] = useState<'orbit' | 'pan'>('orbit');
+  const [showTierLegend, setShowTierLegend] = useState<boolean>(false);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('ew-pod-1');
   const [failureSimActive, setFailureSimActive] = useState<boolean>(false);
@@ -202,6 +204,9 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
     y: number;
     yaw: number;
     pitch: number;
+    target: { x: number; y: number; z: number };
+    distance: number;
+    isPan: boolean;
     moved: boolean;
   } | null>(null);
   const pinchRef = useRef<{ startDist: number; startCamDist: number } | null>(null);
@@ -435,11 +440,15 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     setAutoOrbit(false);
+    const isPan = pointerTool === 'pan' || e.button === 2 || e.shiftKey;
     pointerDownRef.current = {
       x: e.clientX,
       y: e.clientY,
       yaw: camera.yaw,
       pitch: camera.pitch,
+      target: { ...camera.target },
+      distance: camera.distance,
+      isPan,
       moved: false,
     };
     try {
@@ -457,13 +466,25 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
     const dy = e.clientY - down.y;
     if (Math.hypot(dx, dy) > 4) down.moved = true;
     if (down.moved) {
-      const nextYaw = down.yaw - dx * 0.0085;
-      const nextPitch = Math.max(0.08, Math.min(1.46, down.pitch + dy * 0.007));
-      setCamera((c) => ({
-        ...c,
-        yaw: nextYaw,
-        pitch: nextPitch,
-      }));
+      if (down.isPan) {
+        const b = buildCameraBasis({ ...camera, yaw: down.yaw, pitch: down.pitch, distance: down.distance, target: down.target });
+        const speed = Math.max(0.012, down.distance * 0.0022);
+        const nx = down.target.x - dx * speed * b.right.x + dy * speed * b.up.x;
+        const ny = Math.max(-2, Math.min(14, down.target.y - dx * speed * b.right.y + dy * speed * b.up.y));
+        const nz = down.target.z - dx * speed * b.right.z + dy * speed * b.up.z;
+        setCamera((c) => ({
+          ...c,
+          target: { x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)), z: Number(nz.toFixed(2)) },
+        }));
+      } else {
+        const nextYaw = down.yaw - dx * 0.0085;
+        const nextPitch = Math.max(0.08, Math.min(1.46, down.pitch + dy * 0.007));
+        setCamera((c) => ({
+          ...c,
+          yaw: nextYaw,
+          pitch: nextPitch,
+        }));
+      }
     }
   };
 
@@ -731,6 +752,10 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            <div style={{ display: 'inline-flex', gap: 1, border: '1px solid var(--anvaya-border)', borderRadius: 6, padding: 1 }}>
+              <button type="button" className={'shell-btn ' + (pointerTool === 'orbit' ? 'primary' : '')} style={{ padding: '1px 7px', fontSize: 10, border: 'none' }} onClick={() => setPointerTool('orbit')}>🔄 Orbit</button>
+              <button type="button" className={'shell-btn ' + (pointerTool === 'pan' ? 'primary' : '')} style={{ padding: '1px 7px', fontSize: 10, border: 'none' }} onClick={() => setPointerTool('pan')}>🖐 Pan</button>
+            </div>
             <button type="button" className="shell-btn" style={{ padding: '2px 7px', fontSize: 10.2 }} onClick={() => applyCameraPreset('iso')}>
               ⊡ Fit Iso
             </button>
@@ -783,6 +808,7 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
       >
         <canvas
           ref={canvasRef}
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={handleCanvasPointerDown}
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
@@ -801,10 +827,21 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
             top: 12,
             display: 'flex',
             flexDirection: 'column',
-            gap: 5,
-            pointerEvents: 'none',
+            alignItems: 'flex-start',
+            gap: 4,
+            zIndex: 14,
           }}
         >
+          <button
+            type="button"
+            className="shell-btn"
+            style={{ padding: '3px 8px', fontSize: 10, background: 'rgba(255,255,255,0.92)' }}
+            onClick={() => setShowTierLegend((v) => !v)}
+          >
+            {showTierLegend ? '▴ Hide Tier Key' : '▾ Tier Legend'}
+          </button>
+          {showTierLegend && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, pointerEvents: 'none' }}>
           {graph.isDragonflyPlus && (planeFilter === 'ALL' || planeFilter === 'EW') ? (
             <>
               <div className="mono-tag" style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 7px', borderRadius: 6, background: 'rgba(15,118,110,0.92)', color: '#FFFFFF' }}>
@@ -837,6 +874,8 @@ export const NetworkLogical3DTwinStudio: React.FC<NetworkLogical3DTwinStudioProp
                 TIER 0 · {effectiveTopologyPlan.units.length} Units ({effectiveTopologyPlan.totalGpus.toLocaleString()} GPUs)
               </div>
             </>
+          )}
+          </div>
           )}
         </div>
 

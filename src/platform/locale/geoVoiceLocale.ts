@@ -686,9 +686,9 @@ export function buildGeoDictionSystemInstruction(params: {
 
   if (profile.multilingualRoomAutoDetect) {
     lines.push(
-      `MULTILINGUAL ROOM HOSPITALITY: Keep your baseline ${geo.shortLabel} accent (${
+      `MULTILINGUAL & ACCENT MIRRORING HOSPITALITY: Keep your baseline ${geo.shortLabel} accent (${
         profile.languageMode === 'native_local' ? geo.nativeBcp47 : geo.englishBcp47
-      }) by default. Whenever someone in the room addresses you in another language (Hindi, Marathi, Tamil, Telugu, Bengali, Punjabi, Assamese, French, German, Spanish, Mandarin, Japanese, etc.), immediately pause, greet them warmly in their spoken language, and answer their point in that language.`
+      }) by default. Whenever a colleague in the room addresses you in another language (Hindi, French, German, Spanish, Marathi, Tamil, Telugu, Bengali, Japanese, etc.), respond fluently and naturally in that language with authentic native prosody and phrasing (for French speakers, respond in natural Parisian executive French or warm French-accented English if they speak English with a French accent). Always keep structured tool-call parameters, technical SKUs, and on-screen specifications in canonical English.`
     );
   }
 

@@ -57,6 +57,7 @@ export interface FacilityLayoutStudioProps {
   playbook?: AnchorPlaybookSet;
   topologyPlan?: ClusterTopologyPlan;
   dealBranding?: DealBrandingAndIdentity;
+  externalSubView?: 'rack_floor' | 'mdc_land';
   isFullScreen?: boolean;
   onOpenFullScreen2d?: () => void;
   onCloseFullScreen?: () => void;
@@ -112,6 +113,7 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
   playbook,
   topologyPlan,
   dealBranding,
+  externalSubView,
   isFullScreen = false,
   onOpenFullScreen2d,
   onCloseFullScreen,
@@ -235,6 +237,14 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
   const [showSettingsDrawer, setShowSettingsDrawer] = useState<boolean>(false);
   const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(!isFullScreen);
   const [exportingCad, setExportingCad] = useState<boolean>(false);
+  const [openMenu, setOpenMenu] = useState<'none' | 'design' | 'export'>('none');
+  const panDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number; active: boolean } | null>(null);
+
+  useEffect(() => {
+    if (externalSubView) {
+      setSubView(externalSubView);
+    }
+  }, [externalSubView]);
   const [showSiteGates, setShowSiteGates] = useState<boolean>(false);
   const [showRackSpecsEditor, setShowRackSpecsEditor] = useState<boolean>(false);
   const [interactionMode, setInteractionMode] = useState<'pan' | 'move_racks'>('pan');
@@ -807,63 +817,139 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
             </select>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', position: 'relative' }}>
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={'shell-btn ' + (openMenu === 'design' || showSettingsDrawer ? 'primary' : '')}
+                style={{ padding: '4px 9px', fontSize: 10.5 }}
+                onClick={() => setOpenMenu((m) => (m === 'design' ? 'none' : 'design'))}
+              >
+                ⚙ Design ▾
+              </button>
+              {openMenu === 'design' && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 4px)',
+                    zIndex: 60,
+                    minWidth: 205,
+                    background: '#FFFFFF',
+                    border: '1px solid var(--anvaya-border)',
+                    borderRadius: 9,
+                    padding: 6,
+                    boxShadow: '0 10px 24px rgba(0,0,0,0.14)',
+                    display: 'grid',
+                    gap: 4,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="popover-item-btn"
+                    onClick={() => {
+                      setControlsCollapsed((c) => !c);
+                      setOpenMenu('none');
+                    }}
+                  >
+                    <span>{controlsCollapsed ? '▾ Show Zoom, Move & KPIs' : '▴ Hide Zoom, Move & KPIs'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="popover-item-btn"
+                    onClick={() => {
+                      setShowSettingsDrawer((s) => !s);
+                      setOpenMenu('none');
+                    }}
+                  >
+                    <span>⚙ {showSettingsDrawer ? 'Hide Hall/CDU Settings' : 'Hall / CDU / Trailer Settings'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="popover-item-btn"
+                    onClick={() => {
+                      setInteractionMode((m) => (m === 'pan' ? 'move_racks' : 'pan'));
+                      setOpenMenu('none');
+                    }}
+                  >
+                    <span>{interactionMode === 'pan' ? '✥ Switch to Move Racks' : '🖐 Switch to Pan Mode'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={'shell-btn ' + (openMenu === 'export' ? 'primary' : '')}
+                style={{ padding: '4px 9px', fontSize: 10.5 }}
+                disabled={exportingCad}
+                onClick={() => setOpenMenu((m) => (m === 'export' ? 'none' : 'export'))}
+              >
+                {exportingCad ? '⏳ 4K…' : '⬇ Export ▾'}
+              </button>
+              {openMenu === 'export' && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 4px)',
+                    zIndex: 60,
+                    minWidth: 185,
+                    background: '#FFFFFF',
+                    border: '1px solid var(--anvaya-border)',
+                    borderRadius: 9,
+                    padding: 6,
+                    boxShadow: '0 10px 24px rgba(0,0,0,0.14)',
+                    display: 'grid',
+                    gap: 4,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="popover-item-btn"
+                    onClick={() => {
+                      setOpenMenu('none');
+                      void handleExport2dCad('png');
+                    }}
+                  >
+                    <span>🖼 4K CAD Blueprint PNG</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="popover-item-btn"
+                    onClick={() => {
+                      setOpenMenu('none');
+                      void handleExport2dCad('svg');
+                    }}
+                  >
+                    <span>📐 Vector CAD Sheet SVG</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
             {!isFullScreen && onOpenFullScreen2d && (
               <button
                 type="button"
                 className="shell-btn primary"
-                style={{ padding: '4px 9px', fontSize: 10.6 }}
+                style={{ padding: '4px 9px', fontSize: 10.5 }}
                 onClick={onOpenFullScreen2d}
               >
-                ⛶ Full-Screen 2D
+                ⛶ Full-Screen
               </button>
             )}
             {isFullScreen && onLaunch3dWalkthrough && (
               <button
                 type="button"
                 className="shell-btn primary"
-                style={{ padding: '4px 9px', fontSize: 10.6 }}
+                style={{ padding: '4px 9px', fontSize: 10.5 }}
                 onClick={onLaunch3dWalkthrough}
               >
-                🏢 3D Walkthrough
+                🏢 3D View
               </button>
             )}
-            <button
-              type="button"
-              className="shell-btn"
-              style={{ padding: '4px 8px', fontSize: 10.4 }}
-              disabled={exportingCad}
-              title="Download 4K (3840×2160) print-ready CAD Blueprint PNG with border, legend & dual-logo title block"
-              onClick={() => void handleExport2dCad('png')}
-            >
-              {exportingCad ? '⏳ 4K…' : '⬇ 4K PNG'}
-            </button>
-            <button
-              type="button"
-              className="shell-btn"
-              style={{ padding: '4px 8px', fontSize: 10.4 }}
-              title="Download infinite-zoom Vector SVG CAD Sheet with border, legend & title block"
-              onClick={() => void handleExport2dCad('svg')}
-            >
-              ⬇ SVG
-            </button>
-            <button
-              type="button"
-              className={'shell-btn ' + (showSettingsDrawer ? 'accent' : '')}
-              style={{ padding: '4px 8px', fontSize: 10.4 }}
-              onClick={() => setShowSettingsDrawer((s) => !s)}
-            >
-              ⚙ {showSettingsDrawer ? 'Hide' : 'Settings'}
-            </button>
-            <button
-              type="button"
-              className="shell-btn"
-              style={{ padding: '4px 8px', fontSize: 10.4 }}
-              onClick={() => setControlsCollapsed((c) => !c)}
-            >
-              {controlsCollapsed ? '▾ Tools & KPIs' : '▴ Hide Tools'}
-            </button>
-            {onHandoffToMdcSpecialist && (
+            {isFullScreen && onHandoffToMdcSpecialist && (
               <button
                 type="button"
                 className="shell-btn accent"
@@ -1339,15 +1425,41 @@ export const FacilityLayoutStudio: React.FC<FacilityLayoutStudioProps> = ({
               onTouchStart={handleCanvasTouchStart}
               onTouchMove={handleCanvasTouchMove}
               onTouchEnd={handleCanvasTouchEnd}
+              onPointerDown={(e) => {
+                if (interactionMode !== 'pan' || draggingRackId || calibrating || e.pointerType === 'touch') return;
+                const el = canvasScrollRef.current;
+                if (!el) return;
+                panDragRef.current = {
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  scrollLeft: el.scrollLeft,
+                  scrollTop: el.scrollTop,
+                  active: true,
+                };
+              }}
+              onPointerMove={(e) => {
+                const pd = panDragRef.current;
+                const el = canvasScrollRef.current;
+                if (!pd || !pd.active || !el) return;
+                el.scrollLeft = pd.scrollLeft - (e.clientX - pd.startX);
+                el.scrollTop = pd.scrollTop - (e.clientY - pd.startY);
+              }}
+              onPointerUp={() => {
+                if (panDragRef.current) panDragRef.current.active = false;
+              }}
+              onPointerLeave={() => {
+                if (panDragRef.current) panDragRef.current.active = false;
+              }}
               style={{
                 width: '100%',
                 overflow: 'auto',
                 WebkitOverflowScrolling: 'touch',
-                maxHeight: isFullScreen ? 'calc(100vh - 210px)' : '68vh',
+                maxHeight: isFullScreen ? 'calc(100vh - 180px)' : '72vh',
                 background: '#FAF8F3',
                 borderRadius: 10,
                 border: '1px solid var(--anvaya-border)',
                 padding: 6,
+                cursor: interactionMode === 'pan' && !calibrating ? 'grab' : 'default',
               }}
             >
               <svg
