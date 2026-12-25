@@ -302,7 +302,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         setShowCampusYard(true);
         setUnderFloorXray(false);
         const targetX = zone === 'yard_electrical' ? -11.5 : 10.5;
-        const targetZ = -(scene.boundsMaxZ + 9.5);
+        const targetZ = scene.worldBounds.minZ + 4.5;
         setFreeCam({
           yaw: zone === 'yard_electrical' ? 0.55 : -0.48,
           pitch: 0.44,
@@ -364,7 +364,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
         });
       }
     },
-    [avatar.x, avatar.z, campusFitCamera, hallFitCamera, scene.boundsMaxZ, scene.plinthHeightM, scene.shells]
+    [avatar.x, avatar.z, campusFitCamera, hallFitCamera, scene.worldBounds.minZ, scene.plinthHeightM, scene.shells]
   );
 
   useEffect(() => {
@@ -579,7 +579,7 @@ export const PhysicalFacility3DWalkthroughStudio: React.FC<PhysicalFacility3DWal
 
         // Detailed 3D Outdoor MEP Utility Yard: HT Switchgear, Transformers, DG Sets, Bunded Bulk Diesel Tanks,
         // Primary Water Pump Skid, Thermal Buffer Tank, Makeup Water Storage Tanks & Dry/Adiabatic Coolers!
-        const yardZ = -(scene.boundsMaxZ + 9.5);
+        const yardZ = scene.worldBounds.minZ + 4.5;
         const elec = mdcDeepResult?.electrical;
         const therm = mdcDeepResult?.thermal;
         const yardBlocks: Box3DSpec[] = [

@@ -296,6 +296,9 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
   const [facilityModalOpen, setFacilityModalOpen] = useState<boolean>(false);
   const [networkTwinModalOpen, setNetworkTwinModalOpen] = useState<boolean>(false);
   const [physical3dModalOpen, setPhysical3dModalOpen] = useState<boolean>(false);
+  const [waveCStudioTab, setWaveCStudioTab] = useState<
+    'facility_layout' | 'container_spec' | 'electrical_sld' | 'thermal_water_pue' | 'site_ashrae'
+  >('facility_layout');
   const [headerCollapsed, setHeaderCollapsed] = useState<boolean>(true);
   const [physical3dFocusPreset, setPhysical3dFocusPreset] = useState<
     'hall_fit' | 'single_container' | 'under_floor' | 'yard_electrical' | 'yard_cooling' | 'campus_fit'
@@ -514,9 +517,6 @@ export const PursuitCoordinationWorkspace: React.FC<PursuitCoordinationWorkspace
     physical3dModalOpen,
     waveCStudioTab,
   ]);
-  const [waveCStudioTab, setWaveCStudioTab] = useState<
-    'facility_layout' | 'container_spec' | 'electrical_sld' | 'thermal_water_pue' | 'site_ashrae'
-  >('facility_layout');
   const [showReqsDrawer, setShowReqsDrawer] = useState<boolean>(false);
 
   const [storyMenuOpen, setStoryMenuOpen] = useState<boolean>(false);
